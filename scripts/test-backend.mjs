@@ -1332,7 +1332,7 @@ try {
     }), null)
   })
 
-  await test("weekly windows start Sunday 00:00 UTC and remain exactly 168 hours across DST changes", () => {
+  await test("legacy weekly windows start Sunday 00:00 UTC and remain exactly 168 hours across DST changes", () => {
     const regular = utcSundayWindow(Date.parse("2026-11-02T18:00:00.000Z"))
     assert.equal(regular.startAt, "2026-11-01T00:00:00.000Z")
     assert.equal(regular.endAt, "2026-11-08T00:00:00.000Z")
@@ -1340,6 +1340,27 @@ try {
     const dstSunday = utcSundayWindow(Date.parse("2026-03-08T07:30:00.000Z"))
     assert.equal(dstSunday.startAt, "2026-03-08T00:00:00.000Z")
     assert.equal(Date.parse(dstSunday.endAt) - Date.parse(dstSunday.startAt), 168 * 60 * 60 * 1000)
+  })
+
+  await test("weekly faction windows start Sunday 19:10 fixed EST / Monday 00:10 UTC and preserve the prior baseline once", () => {
+    assert.equal(FIRST_EST_WEEKLY_BOUNDARY_AT, Date.parse("2026-11-30T00:10:00.000Z"))
+    assert.equal(EST_WEEKLY_TRANSITION_START_AT, Date.parse("2026-11-22T00:00:00.000Z"))
+    assert.equal(weeklyFactionBoundaryStart(Date.parse("2026-11-30T00:09:59.999Z")), Date.parse("2026-11-23T00:10:00.000Z"))
+    assert.equal(weeklyFactionBoundaryStart(Date.parse("2026-11-30T00:10:00.000Z")), FIRST_EST_WEEKLY_BOUNDARY_AT)
+    assert.equal(weeklyFactionPreviousBoundaryStart(FIRST_EST_WEEKLY_BOUNDARY_AT), EST_WEEKLY_TRANSITION_START_AT)
+    assert.equal(weeklyFactionWindowStart(Date.parse("2026-11-25T12:00:00.000Z")), EST_WEEKLY_TRANSITION_START_AT)
+
+    const transition = weeklyFactionWindow(Date.parse("2026-11-25T12:00:00.000Z"))
+    assert.equal(transition.startAt, "2026-11-22T00:00:00.000Z")
+    assert.equal(transition.endAt, "2026-11-30T00:10:00.000Z")
+    assert.equal(transition.transition, true)
+    assert.equal(Date.parse(transition.endAt) - Date.parse(transition.startAt), 8 * 24 * 60 * 60 * 1000 + 10 * 60 * 1000)
+
+    const regular = weeklyFactionWindow(Date.parse("2026-12-02T18:00:00.000Z"))
+    assert.equal(regular.startAt, "2026-11-30T00:10:00.000Z")
+    assert.equal(regular.endAt, "2026-12-07T00:10:00.000Z")
+    assert.equal(regular.transition, false)
+    assert.equal(Date.parse(regular.endAt) - Date.parse(regular.startAt), WEEK_MS)
   })
 
   await test("weekly deltas use Sunday baseline snapshots, keep Xanax and LSD separate, and allow negative networth change", () => {
