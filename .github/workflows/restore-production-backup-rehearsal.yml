@@ -13,13 +13,23 @@ on:
         type: choice
         options:
           - gpg
+          - github-artifact
           - d1-sql
       archive_sha256:
         description: SHA-256 of the selected backup source; for d1-sql, this is the raw SQL export digest
         required: true
         type: string
+      artifact_run_id:
+        description: Successful production backup workflow run ID (required for github-artifact)
+        required: false
+        type: string
+      artifact_id:
+        description: Encrypted production backup artifact ID (required for github-artifact)
+        required: false
+        type: string
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -43,10 +53,13 @@ jobs:
         env:
           CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
           GITHUB_SHA: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
           BACKUP_URL: ${{ secrets.PRODUCTION_D1_BACKUP_URL }}
           BACKUP_PASSWORD: ${{ secrets.PRODUCTION_D1_BACKUP_PASSWORD }}
           BACKUP_FORMAT: ${{ inputs.backup_format }}
           ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -54,13 +67,22 @@ jobs:
           test "$CANDIDATE_COMMIT" = "$GITHUB_SHA"
           [[ "$CANDIDATE_COMMIT" =~ ^[a-fA-F0-9]{40}$ ]]
           [[ "$ARCHIVE_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
-          [[ "$BACKUP_URL" == https://* ]]
           case "$BACKUP_FORMAT" in
             gpg)
+              [[ "$BACKUP_URL" == https://* ]]
               test -n "$BACKUP_PASSWORD"
               command -v gpg
               ;;
+            github-artifact)
+              [[ "$ARTIFACT_RUN_ID" =~ ^[0-9]+$ ]]
+              [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+              test -n "$GITHUB_TOKEN"
+              test -n "$BACKUP_PASSWORD"
+              command -v gpg
+              command -v unzip
+              ;;
             d1-sql)
+              [[ "$BACKUP_URL" == https://* ]]
               python3 - "$BACKUP_URL" <<'PY'
           import sys
           from urllib.parse import urlparse
@@ -82,34 +104,67 @@ jobs:
 
       - name: Download and verify the selected backup source
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           BACKUP_URL: ${{ secrets.PRODUCTION_D1_BACKUP_URL }}
           BACKUP_FORMAT: ${{ inputs.backup_format }}
           ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
         shell: bash
         run: |
           set -euo pipefail
           set +x
           source_file="$RUNNER_TEMP/production-d1-backup.source"
-          download_url="$BACKUP_URL"
-
-          if [[ "$BACKUP_FORMAT" == "gpg" && "$BACKUP_URL" == https://drive.google.com/uc\?* ]]; then
-            # Drive's legacy /uc endpoint can return a viewer/interstitial response
-            # to non-browser clients. Force its binary download host.
-            download_url="https://drive.usercontent.google.com/download?${BACKUP_URL#*\?}"
-            [[ "$download_url" == *confirm=* ]] || download_url="${download_url}&confirm=t"
-            [[ "$download_url" == *authuser=* ]] || download_url="${download_url}&authuser=0"
+          if [[ "$BACKUP_FORMAT" == "github-artifact" ]]; then
+            api="https://api.github.com/repos/SharpSplinter/NFP-Naughty-Family-Portal"
+            artifact_name="production-d1-backup-$ARTIFACT_RUN_ID"
+            metadata="$(curl --fail --silent --show-error --retry 2 --retry-delay 2 \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              "$api/actions/runs/$ARTIFACT_RUN_ID/artifacts?per_page=100")"
+            jq -e --argjson id "$ARTIFACT_ID" --arg name "$artifact_name" \
+              '.artifacts[] | select(.id == $id and .name == $name and .expired == false)' \
+              <<<"$metadata" >/dev/null || {
+                echo "::error::The selected encrypted backup artifact is missing, expired, or does not belong to the declared run."
+                exit 1
+              }
+            curl --fail --location --silent --show-error --retry 3 --retry-delay 2 \
+              -H "Authorization: Bearer $GITHUB_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              --output "$source_file" "$api/actions/artifacts/$ARTIFACT_ID/zip"
+          else
+            download_url="$BACKUP_URL"
+            if [[ "$BACKUP_FORMAT" == "gpg" && "$BACKUP_URL" == https://drive.google.com/uc\?* ]]; then
+              download_url="https://drive.usercontent.google.com/download?${BACKUP_URL#*\?}"
+              [[ "$download_url" == *confirm=* ]] || download_url="${download_url}&confirm=t"
+              [[ "$download_url" == *authuser=* ]] || download_url="${download_url}&authuser=0"
+            fi
+            curl --fail --location --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 \
+              --connect-timeout 30 --max-time 1800 \
+              --header 'Accept: application/octet-stream' \
+              --output "$source_file" "$download_url"
           fi
-
-          content_type="$(curl --fail --location --silent --show-error --retry 2 --retry-delay 3 \
-            --header 'Accept: application/octet-stream' \
-            --output "$source_file" --write-out '%{content_type}' "$download_url")"
+          test -s "$source_file"
           actual="$(sha256sum "$source_file" | awk '{print $1}')"
           actual_bytes="$(stat -c '%s' "$source_file")"
           if [[ "$actual" != "$ARCHIVE_SHA256" ]]; then
-            echo "::error::Backup source checksum mismatch (expected $ARCHIVE_SHA256, received $actual, bytes $actual_bytes, content type $content_type)."
+            echo "::error::Backup source checksum mismatch (expected $ARCHIVE_SHA256, received $actual, bytes $actual_bytes)."
             exit 1
           fi
-          echo "Selected backup source downloaded into ephemeral runner storage and SHA-256 verified."
+          if [[ "$BACKUP_FORMAT" == "github-artifact" ]]; then
+            artifact_dir="$RUNNER_TEMP/production-d1-backup-artifact"
+            mkdir -p "$artifact_dir"
+            unzip -q "$source_file" -d "$artifact_dir"
+            gpg_file="$artifact_dir/production-d1-backup.sql.gpg"
+            sidecar="$artifact_dir/production-export.sql.sha256"
+            test -s "$gpg_file"
+            test -s "$sidecar"
+            expected_sql_sha="$(awk '{print $1}' "$sidecar")"
+            [[ "$expected_sql_sha" =~ ^[a-fA-F0-9]{64}$ ]]
+            printf '%s' "$expected_sql_sha" > "$RUNNER_TEMP/expected-sql.sha256"
+            cp "$gpg_file" "$RUNNER_TEMP/production-d1-backup.sql.gpg"
+          fi
+          echo "Selected backup source downloaded and its SHA-256 verified; source bytes=$actual_bytes."
 
       - name: Prepare normalized SQL export in ephemeral runner storage
         env:
@@ -126,22 +181,33 @@ jobs:
             cp "$source_file" "$restore_dir/production-export.sql"
             echo "Signed Cloudflare D1 SQL export copied to ephemeral runner storage."
           else
-            decrypted="$RUNNER_TEMP/production-d1-backup.tar.gz"
-            printf '%s\n' "$BACKUP_PASSWORD" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --decrypt --output "$decrypted" "$source_file"
-            tar -xzf "$decrypted" -C "$restore_dir"
-            echo "Encrypted GPG archive decrypted successfully in ephemeral runner storage."
+            if [[ "$BACKUP_FORMAT" == "github-artifact" ]]; then
+              encrypted_file="$RUNNER_TEMP/production-d1-backup.sql.gpg"
+            else
+              encrypted_file="$source_file"
+            fi
+            printf '%s\n' "$BACKUP_PASSWORD" | gpg --batch --yes --pinentry-mode loopback \
+              --passphrase-fd 0 --decrypt --output "$restore_dir/production-export.sql" "$encrypted_file"
+            echo "Encrypted SQL export decrypted successfully in ephemeral runner storage."
           fi
           test -s "$restore_dir/production-export.sql"
 
-      - name: Calculate SQL export digest from the verified archive
+      - name: Calculate and verify SQL export digest
         shell: bash
         run: |
           set -euo pipefail
           sql_file="$RUNNER_TEMP/production-d1-restore/production-export.sql"
           actual="$(sha256sum "$sql_file" | awk '{print $1}')"
           [[ "$actual" =~ ^[a-fA-F0-9]{64}$ ]]
+          if [[ -f "$RUNNER_TEMP/expected-sql.sha256" ]]; then
+            expected="$(cat "$RUNNER_TEMP/expected-sql.sha256")"
+            [[ "$actual" == "$expected" ]] || {
+              echo "::error::Decrypted SQL digest does not match the encrypted backup's SQL sidecar."
+              exit 1
+            }
+          fi
           echo "SQL_EXPORT_SHA256=$actual" >> "$GITHUB_ENV"
-          echo "Normalized SQL export digest calculated from the archive whose encrypted SHA-256 was verified before decryption." >> "$GITHUB_STEP_SUMMARY"
+          echo "Normalized SQL export SHA-256 verified."
 
       - name: Replay migrations 0013-0041 and verify restored data locally
         env:
@@ -164,10 +230,13 @@ jobs:
       - name: Add sanitized verification summary
         run: |
           echo "## Local production-data migration rehearsal" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "${{ inputs.backup_format }}" == "d1-sql" ]]; then
+          if [[ "${{ inputs.backup_format }}" == "github-artifact" ]]; then
+            echo "- GitHub encrypted backup artifact SHA-256 verified; the identical archive bytes are retained in private Google Drive." >> "$GITHUB_STEP_SUMMARY"
+            echo "- GPG decryption completed and the plaintext SQL SHA-256 matched the encrypted archive sidecar." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${{ inputs.backup_format }}" == "d1-sql" ]]; then
             echo "- Short-lived signed Cloudflare D1 SQL export SHA-256 verified before replay." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "- Encrypted GPG archive SHA-256 verified against the operator-supplied Drive sidecar value before extraction." >> "$GITHUB_STEP_SUMMARY"
+            echo "- Encrypted GPG source SHA-256 verified before decryption." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "- Normalized SQL export SHA-256 rechecked by the offline replay tool." >> "$GITHUB_STEP_SUMMARY"
           echo "- Migrations 0013 through 0041 replayed in filename order; production already records 0038, 0039, and 0040, leaving only additive migration 0041 pending." >> "$GITHUB_STEP_SUMMARY"
