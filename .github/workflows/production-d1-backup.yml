@@ -80,11 +80,15 @@ jobs:
               jq -c '{errors:.errors}' <<<"$response"
               exit 1
             fi
-            next="$(jq -r '.result.at_bookmark // .result.bookmark // empty' <<<"$response")"
-            [[ -z "$next" ]] || bookmark="$next"
-            url="$(jq -r '.result.result // .result.url // .result.signed_url // empty' <<<"$response")"
-            if [[ "$url" == https://* ]]; then
-              complete="$url"
+            status="$(jq -r '.result.status // "pending"' <<<"$response")"
+            if [[ "$status" == "error" ]]; then
+              echo "::error::Cloudflare D1 export failed."
+              jq -c '{error:.result.error,messages:.result.messages}' <<<"$response"
+              exit 1
+            fi
+            if [[ "$status" == "complete" ]]; then
+              complete="$(jq -r '.result.result.signed_url // empty' <<<"$response")"
+              [[ "$complete" == https://* ]] || { echo "::error::Completed export omitted its signed URL."; exit 1; }
               break
             fi
             sleep 10
