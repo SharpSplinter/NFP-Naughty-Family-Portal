@@ -33,7 +33,7 @@ import { officialSnapshotSourceTime, manualRecoverySnapshotSourceTime } from "./
 import { refreshThenCaptureWeeklyFactionSnapshot, weeklyFactionReportingDay } from "./weekly-faction-snapshot"
 import { withRollingWeeklyProfit, type DailyProfitHistoryPoint } from "./company-history"
 import { buildFactionCompanyRankSnapshots, isFactionDirectorySnapshotEligible, type FactionDirectorRankingInput } from "./ranking-snapshots"
-import { assertCompanySnapshotCompleteness, parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } from "./company-snapshot"
+import { assertCompanySnapshotCompleteness, companySnapshotReportingDay, parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } from "./company-snapshot"
 import { buildGlobalStarIncomeBuffers, type GlobalStarIncomeBuffer, type GlobalStarIncomeBufferInput } from "../lib/company/star-income-buffers"
 import { withDailySnapshotReadCache, type DailyReadCacheKV } from "./daily-read-cache"
 import { D1RequestReadMeter, type D1Database } from "./d1-read-accounting"
@@ -1624,7 +1624,9 @@ async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: st
   ).first<{ companyCount: number | null }>()
   assertCompanySnapshotCompleteness(companies.length, previousSnapshot?.companyCount ?? null)
   const sourceCompletedAt = new Date().toISOString()
-  const reportingDay = weeklyFactionReportingDay(scheduledAt)
+  // 00:10 UTC is 19:10 EST / 20:10 EDT on the prior Eastern calendar date.
+  // It captures the UTC/TCT company day that just ended, not the date the cron fires.
+  const reportingDay = companySnapshotReportingDay(scheduledAt)
 
   // Full global rows stay in Worker memory. D1 only keeps connected companies
   // and current confirmed Naughty Souls faction directors.
