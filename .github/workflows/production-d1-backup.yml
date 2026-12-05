@@ -1,0 +1,157 @@
+name: Create encrypted production D1 backup
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_database:
+        description: Type naughty-company-dashboard to confirm the production backup target
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-d1-backup
+  cancel-in-progress: false
+
+jobs:
+  export-and-encrypt:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_database == 'naughty-company-dashboard'
+    environment:
+      name: production-backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Validate protected secrets and target
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BACKUP_PASSWORD: ${{ secrets.PRODUCTION_D1_BACKUP_PASSWORD }}
+          CONFIRM_DATABASE: ${{ inputs.confirm_database }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          test "$CONFIRM_DATABASE" = "naughty-company-dashboard"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$BACKUP_PASSWORD"
+          command -v curl
+          command -v jq
+          command -v gpg
+
+      - name: Request and poll Cloudflare D1 export
+        id: export
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          api="https://api.cloudflare.com/client/v4/accounts/6c03b978ed9a59adc3f61c715bdad45c/d1/database/bbbe128a-c5cc-46ec-b8ef-93860183e795/export"
+          headers=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json")
+          start="$(curl --fail --silent --show-error --retry 3 --retry-delay 2 "${headers[@]}" \
+            -X POST "$api" --data '{"output_format":"polling","dump_options":{"compatibility":"d1"}}')"
+          if [[ "$(jq -r '.success' <<<"$start")" != "true" ]]; then
+            echo "::error::Cloudflare rejected the D1 export request."
+            jq -c '{errors:.errors}' <<<"$start"
+            exit 1
+          fi
+          bookmark="$(jq -r '.result.at_bookmark // empty' <<<"$start")"
+          if [[ -z "$bookmark" ]]; then
+            echo "::error::Cloudflare export response did not contain a polling bookmark."
+            exit 1
+          fi
+
+          complete=""
+          for attempt in $(seq 1 180); do
+            response="$(curl --fail --silent --show-error --retry 2 --retry-delay 2 "${headers[@]}" \
+              -X POST "$api" --data "$(jq -nc --arg bookmark "$bookmark" '{output_format:"polling",current_bookmark:$bookmark}')")"
+            if [[ "$(jq -r '.success' <<<"$response")" != "true" ]]; then
+              echo "::error::Cloudflare D1 export polling returned an API error."
+              jq -c '{errors:.errors}' <<<"$response"
+              exit 1
+            fi
+            status="$(jq -r '.result.status // "pending"' <<<"$response")"
+            if [[ "$status" == "error" ]]; then
+              echo "::error::Cloudflare D1 export failed."
+              jq -c '{error:.result.error,messages:.result.messages}' <<<"$response"
+              exit 1
+            fi
+            if [[ "$status" == "complete" ]]; then
+              complete="$(jq -r '.result.result.signed_url // empty' <<<"$response")"
+              [[ "$complete" == https://* ]] || { echo "::error::Completed export omitted its signed URL."; exit 1; }
+              break
+            fi
+            sleep 10
+          done
+          if [[ -z "$complete" ]]; then
+            echo "::error::D1 export did not return a signed download URL within 30 minutes."
+            exit 1
+          fi
+          printf '%s' "$complete" > "$RUNNER_TEMP/d1-export-url"
+          printf '%s' "$bookmark" > "$RUNNER_TEMP/d1-export-bookmark"
+          echo "Cloudflare reports export assembly complete; signed URL kept out of logs."
+
+      - name: Download SQL export with retry and verify
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          url="$(cat "$RUNNER_TEMP/d1-export-url")"
+          sql="$RUNNER_TEMP/production-export.sql"
+          curl --fail --location --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 \
+            --connect-timeout 30 --max-time 1800 -H 'Accept: application/octet-stream' \
+            --output "$sql" "$url"
+          test -s "$sql"
+          bytes="$(stat -c '%s' "$sql")"
+          digest="$(sha256sum "$sql" | awk '{print $1}')"
+          [[ "$digest" =~ ^[a-fA-F0-9]{64}$ ]]
+          printf '%s  production-export.sql\n' "$digest" > "$RUNNER_TEMP/production-export.sql.sha256"
+          printf 'bytes=%s\nsha256=%s\n' "$bytes" "$digest" > "$RUNNER_TEMP/backup-metadata.txt"
+          echo "sql_sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "sql_bytes=$bytes" >> "$GITHUB_OUTPUT"
+          echo "Downloaded production SQL export: $bytes bytes; SHA-256 calculated."
+
+      - name: Encrypt backup before artifact upload
+        env:
+          BACKUP_PASSWORD: ${{ secrets.PRODUCTION_D1_BACKUP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          printf '%s' "$BACKUP_PASSWORD" | gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-fd 0 --symmetric --cipher-algo AES256 \
+            --output "$RUNNER_TEMP/production-d1-backup.sql.gpg" "$RUNNER_TEMP/production-export.sql"
+          gpg --batch --list-packets "$RUNNER_TEMP/production-d1-backup.sql.gpg" >/dev/null
+          rm -f "$RUNNER_TEMP/production-export.sql" "$RUNNER_TEMP/d1-export-url"
+          test -s "$RUNNER_TEMP/production-d1-backup.sql.gpg"
+          echo "Backup encrypted; plaintext SQL and signed URL removed from runner storage."
+
+      - name: Upload encrypted backup and verification metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-d1-backup-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/production-d1-backup.sql.gpg
+            ${{ runner.temp }}/production-export.sql.sha256
+            ${{ runner.temp }}/backup-metadata.txt
+            ${{ runner.temp }}/d1-export-bookmark
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Publish sanitized backup summary
+        env:
+          SQL_SHA256: ${{ steps.verify.outputs.sql_sha256 }}
+          SQL_BYTES: ${{ steps.verify.outputs.sql_bytes }}
+        run: |
+          {
+            echo "## Production D1 backup completed"
+            echo "- Database: naughty-company-dashboard"
+            echo "- SQL export bytes: $SQL_BYTES"
+            echo "- SQL export SHA-256: `$SQL_SHA256`"
+            echo "- Backup artifact: encrypted with AES-256 GPG before upload"
+            echo "- Temporary transfer artifact retention: 1 day"
+            echo "- No SQL content or signed download URL is published in logs or artifacts."
+            echo "- No D1 writes, migrations, Worker deployment, or Pages deployment were performed."
+          } >> "$GITHUB_STEP_SUMMARY"
