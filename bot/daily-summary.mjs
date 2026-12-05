@@ -25,10 +25,9 @@ export function isDailySummaryDue(value = new Date()) {
   return minutesIntoReportingDay >= 20;
 }
 
-export function calculateRankingMetrics(company, rankingRows) {
+export function calculateRankingMetrics(company, rankingRows, starIncomeBuffers = []) {
   const weeklyIncome = isFiniteNumber(company?.weeklyIncome) ? company.weeklyIncome : null;
   const starLevel = isFiniteNumber(company?.starLevel) ? company.starLevel : null;
-  if (!Array.isArray(rankingRows) || rankingRows.length === 0) return { companyRank: null, starIncomeGap: null };
 
   const sameType = row => {
     if (!row || typeof row !== "object") return false;
@@ -39,7 +38,10 @@ export function calculateRankingMetrics(company, rankingRows) {
     const rowName = String(row.companyType ?? row.company_type ?? row.typeName ?? "").trim().toLocaleLowerCase();
     return Boolean(targetName && rowName && targetName === rowName);
   };
-  const peers = rankingRows.filter(row => sameType(row) && isFiniteNumber(row.weeklyIncome ?? row.weekly_income));
+
+  const peers = Array.isArray(rankingRows)
+    ? rankingRows.filter(row => sameType(row) && isFiniteNumber(row.weeklyIncome ?? row.weekly_income))
+    : [];
   let companyRank = null;
   if (weeklyIncome !== null && peers.length > 0) {
     companyRank = 1 + peers.filter(row =>
@@ -53,17 +55,24 @@ export function calculateRankingMetrics(company, rankingRows) {
   }
 
   let starIncomeGap = null;
-  if (weeklyIncome !== null && starLevel !== null) {
-    const higherStarPeers = peers.filter(row => {
-      const rowStar = row.starRating ?? row.star_rating ?? row.rating;
-      return isFiniteNumber(rowStar) && rowStar > starLevel;
+  if (weeklyIncome !== null && starLevel !== null && Array.isArray(starIncomeBuffers)) {
+    const targetId = company?.companyTypeId == null ? null : Number(company.companyTypeId);
+    const targetName = String(company?.companyType ?? "").trim().toLocaleLowerCase();
+    const matchingBuffers = starIncomeBuffers.filter(row => {
+      if (!row || typeof row !== "object") return false;
+      if (targetId !== null && Number.isFinite(targetId) && targetId > 0) {
+        return Number(row.companyTypeId ?? row.company_type_id) === targetId;
+      }
+      const rowName = String(row.companyType ?? row.company_type ?? "").trim().toLocaleLowerCase();
+      return Boolean(targetName && rowName && targetName === rowName);
     });
-    if (higherStarPeers.length) {
-      const nextStar = Math.min(...higherStarPeers.map(row => Number(row.starRating ?? row.star_rating ?? row.rating)));
-      const nextStarIncome = Math.min(...higherStarPeers
-        .filter(row => Number(row.starRating ?? row.star_rating ?? row.rating) === nextStar)
-        .map(row => Number(row.weeklyIncome ?? row.weekly_income)));
-      starIncomeGap = Math.max(0, nextStarIncome - weeklyIncome);
+    const nextStar = matchingBuffers
+      .filter(row => isFiniteNumber(row.starRating ?? row.star_rating) &&
+        Number(row.starRating ?? row.star_rating) > starLevel &&
+        isFiniteNumber(row.minWeeklyIncome ?? row.min_weekly_income))
+      .sort((a, b) => Number(a.starRating ?? a.star_rating) - Number(b.starRating ?? b.star_rating))[0] ?? null;
+    if (nextStar) {
+      starIncomeGap = Math.max(0, Number(nextStar.minWeeklyIncome ?? nextStar.min_weekly_income) - weeklyIncome);
     }
   }
   return { companyRank, starIncomeGap };
@@ -146,7 +155,7 @@ export function buildDailySummaryMessage({ reportingDay, companies }) {
   return blocks.join("\n").slice(0, 1900);
 }
 
-export function summaryMetricValues(point, rankingRows, company) {
+export function summaryMetricValues(point, rankingRows, company, starIncomeBuffers = []) {
   if (!point || typeof point !== "object") return {
     dailyIncome: null, dailyProfit: null, starLevel: null, starIncomeGap: null, companyRank: null, stockQuantity: null, weeklyIncome: null,
   };
@@ -158,7 +167,7 @@ export function summaryMetricValues(point, rankingRows, company) {
     companyTypeId: company.companyTypeId,
     weeklyIncome,
     starLevel,
-  }, rankingRows);
+  }, rankingRows, starIncomeBuffers);
   return {
     dailyIncome: isFiniteNumber(point.dailyIncome) ? point.dailyIncome : null,
     dailyProfit: isFiniteNumber(point.dailyProfit) ? point.dailyProfit : null,

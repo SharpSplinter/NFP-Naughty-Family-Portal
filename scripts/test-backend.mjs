@@ -29,6 +29,7 @@ const sourceFiles = [
   "src/worker/weekly-faction-snapshot.ts",
   "src/worker/company-history.ts",
   "src/worker/ranking-snapshots.ts",
+  "src/worker/company-snapshot.ts",
   "src/worker/daily-read-cache.ts",
   "src/worker/d1-read-accounting.ts",
   "src/components/floor/ranking-utils.ts",
@@ -97,6 +98,7 @@ try {
   ]
   const worker = require(join(temp, "worker/index.js")).default
   const { buildGlobalStarIncomeBuffers, mergeGlobalStarIncomeBuffers, resolveStarIncomeProgress, isExpectedWeeklyStarIncomeSchedule, isBeforeWeeklyStarIncomeScheduleChange } = require(join(temp, "lib/company/star-income-buffers.js"))
+  const { assertCompanySnapshotCompleteness, companySnapshotReportingDay, parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } = require(join(temp, "worker/company-snapshot.js"))
   const { dailyReportingDay, dailyCacheTtlSeconds, cacheableDailySnapshotTables, withDailySnapshotReadCache } = require(join(temp, "worker/daily-read-cache.js"))
   const { D1RequestReadMeter, buildFirstRowSql } = require(join(temp, "worker/d1-read-accounting.js"))
   const { SESSION_ACCESS_SQL, loadSessionAccess, sessionAccessIsDenied, readAutomationPreferences, DEFAULT_AUTOMATION_PREFERENCES, reserveHalloweenRequestSlot } = require(join(temp, "worker/d1-optimizations.js"))
@@ -516,6 +518,39 @@ try {
     assert.deepEqual(factionRows.map(row=>[row.companyId,row.factionRank,row.typeRank]),[["oil-a",1,1],["faction-tv",2,1],["oil-b",3,2]])
     assert.equal(factionRows[0].memberCheckedAt,"2026-11-13T17:00:00.000Z")
     assert.equal(factionRows.every(row=>row.factionId==="8317"),true)
+  })
+
+  await test("daily Torn company snapshot rejects incomplete row counts before publishing", () => {
+    assert.doesNotThrow(() => assertCompanySnapshotCompleteness(100, null), "the first complete snapshot has no baseline")
+    assert.doesNotThrow(() => assertCompanySnapshotCompleteness(100, 100))
+    assert.doesNotThrow(() => assertCompanySnapshotCompleteness(80, 100), "exactly 80 percent of the prior count is accepted")
+    assert.throws(() => assertCompanySnapshotCompleteness(79, 100), /snapshot is incomplete/)
+    assert.throws(() => assertCompanySnapshotCompleteness(100, 0), /previous global company snapshot count is invalid/)
+  })
+
+  await test("daily Torn company snapshot ranks all stars in memory and returns tracked IDs only", () => {
+    const csv = [
+      "id,name,type,rating,daily_income,weekly_income",
+      '1,"Alpha, Inc",28,8,20,100',
+      '2,"Beta ""Two""",28,10,30,100',
+      "3,Gamma,28,2,10,50",
+      "4,Other Type,10,5,45,200",
+      "5,No Income,28,1,,",
+    ].join("\r\n")
+    const rows = parseCompanySnapshotCsv(csv, new Map([[28, "Oil Rig"], [10, "Television Network"]]))
+    assert.equal(rows.length, 5)
+    assert.equal(rows[0].companyName, "Alpha, Inc")
+    assert.equal(rows[1].companyName, 'Beta "Two"')
+    assert.equal(rows[4].weeklyIncome, null)
+    const ranked = rankTrackedCompanySnapshotRows(rows, new Set(["1", "3", "4", "5"]))
+    assert.deepEqual(ranked.map((row) => [row.companyId, row.globalRank, row.typeRank, row.companyTypeCount]), [
+      ["1", 2, 1, 4], ["3", 4, 3, 4], ["4", 1, 1, 1],
+    ], "ties share rank and every star level contributes to the denominator")
+    assert.equal(ranked.some((row) => row.companyId === "2"), false, "untracked rows are not returned for persistence")
+    assert.equal(ranked.some((row) => row.companyId === "5"), false, "missing weekly income stays unranked, not zero")
+    assert.throws(() => parseCompanySnapshotCsv("id,name,type,rating,daily_income,weekly_income\n1,A,28,1,1,10\n1,B,28,2,2,20"), /duplicate company ID/)
+    assert.throws(() => parseCompanySnapshotCsv("id,name,type,rating,weekly_income\n1,A,28,1,10"), /missing the required daily_income column/)
+    assert.throws(() => parseCompanySnapshotCsv('id,name,type,rating,daily_income,weekly_income\n1,"unterminated,28,1,1,1'), /inside a quoted field/)
   })
 
   await test("weekly star-income buffers aggregate by type and nearest observed star level", () => {
@@ -2280,23 +2315,47 @@ try {
     assert.throws(() => weeklyFactionReportingDay("not-a-date"), /timestamp is invalid/)
   })
 
-  await test("weekly global star-income buffers run Monday 00:10 UTC and company collection stays daily 18:10 UTC", () => {
+  await test("daily global company ranks use the 00:10 UTC snapshot window", () => {
     const workerSource = readFileSync(join(root, "src/worker/index.ts"), "utf8")
     const wranglerSource = readFileSync(join(root, "wrangler.toml"), "utf8")
     const configuredCrons = wranglerSource.match(/crons\s*=\s*\[([^\]]*)\]/)?.[1]
       .match(/"([^"]+)"/g)?.map((value) => value.slice(1, -1)) ?? []
-    assert.ok(configuredCrons.includes("10 18 * * *"), "daily company collection remains at 18:10 UTC")
-    assert.ok(configuredCrons.includes("10 0 * * 1"), "weekly global buffers run Monday 00:10 UTC / Sunday 19:10 EST")
+    assert.ok(configuredCrons.includes("10 18 * * *"), "daily company profile/history collection remains at 18:10 UTC")
+    assert.ok(configuredCrons.includes("10 0 * * *"), "daily global Torn company CSV snapshot runs at 00:10 UTC")
+    assert.equal(companySnapshotReportingDay("2026-12-06T00:10:00.000Z"), "2026-12-05", "Sunday 00:10 UTC / Saturday 19:10 EST captures Saturday's company day")
+    assert.equal(companySnapshotReportingDay("2026-12-05T00:10:00.000Z"), "2026-12-04", "Saturday 00:10 UTC / Friday 19:10 EST belongs to Friday's company day")
+    assert.throws(() => companySnapshotReportingDay("not-a-date"), /timestamp is invalid/)
+    const sevenCompanyDays = [
+      ["Sunday", "2026-12-06", "2026-12-07T00:10:00.000Z"],
+      ["Monday", "2026-12-07", "2026-12-08T00:10:00.000Z"],
+      ["Tuesday", "2026-12-08", "2026-12-09T00:10:00.000Z"],
+      ["Wednesday", "2026-12-09", "2026-12-10T00:10:00.000Z"],
+      ["Thursday", "2026-12-10", "2026-12-11T00:10:00.000Z"],
+      ["Friday", "2026-12-11", "2026-12-12T00:10:00.000Z"],
+      ["Saturday", "2026-12-12", "2026-12-13T00:10:00.000Z"],
+    ]
+    for (const [weekday, companyDay, scheduledAt] of sevenCompanyDays) {
+      assert.equal(companySnapshotReportingDay(scheduledAt), companyDay, `${weekday} company day must be captured at 19:10 EST the same local evening`)
+    }
+    assert.match(workerSource, /companySnapshotReportingDay\(scheduledAt\)/, "global CSV persistence must use the explicit company-day reporting key")
+    assert.ok(configuredCrons.includes("10 0 * * 1"), "weekly faction directory and star counts remain Monday 00:10 UTC / Sunday 19:10 EST")
     assert.ok(configuredCrons.includes("*/5 * * * *"), "the Halloween five-minute scheduler remains configured")
-    assert.equal(configuredCrons.includes("10 0 * * *"), false, "the old daily midnight verifier is retired")
     const scheduledStart = workerSource.indexOf("async function runScheduledAutomation")
     const scheduledEnd = workerSource.indexOf("type AdminRefreshEndpoint", scheduledStart)
     const scheduled = workerSource.slice(scheduledStart, scheduledEnd)
     assert.match(scheduled, /controller\.cron\.trim\(\) === "10 18 \* \* \*"/)
+    assert.match(scheduled, /controller\.cron\.trim\(\) === "10 0 \* \* \*"/)
     assert.match(scheduled, /controller\.cron\.trim\(\) === "10 0 \* \* 1"/)
     assert.match(scheduled, /isDailyCompanyCaptureWindow \? refreshRankingProfiles\(env, true/)
+    assert.match(scheduled, /isDailyGlobalCompanySnapshotWindow \? Promise\.resolve\(null\) : refreshDirectory\(\)/)
+    assert.match(scheduled, /isDailyGlobalCompanySnapshotWindow\) tasks\.push\(captureDailyGlobalCompanySnapshot\(env, startedAt\)\)/)
+    assert.doesNotMatch(scheduled, /startGlobalRankingRefresh/, "the weekly page collector is no longer scheduled")
+    assert.match(workerSource, /https:\/\/api\.torn\.com\/v2\/company\/snapshot/)
+    assert.match(workerSource, /rankTrackedCompanySnapshotRows\(companies, trackedIds\)/)
+    assert.match(workerSource, /company_type_count, star_rating, weekly_income/)
     assert.match(scheduled, /const captureWeeklyFactionCounts = \(\) => refreshThenCaptureWeeklyFactionSnapshot/)
-    assert.match(scheduled, /isWeeklyStarIncomeBufferWindow \? captureWeeklyFactionCounts\(\) : refreshDirectory\(\)/)
+    assert.match(scheduled, /isWeeklyStarIncomeBufferWindow \? captureWeeklyFactionCounts\(\)/)
+    assert.match(scheduled, /isDailyGlobalCompanySnapshotWindow \? Promise\.resolve\(null\) : refreshDirectory\(\)/)
     assert.match(scheduled, /refreshFactionDirectoryFromServiceKey\(env, factionDirectoryLimit, isWeeklyStarIncomeBufferWindow, isWeeklyStarIncomeBufferWindow\)/)
     assert.match(workerSource, /if \(!forceRefreshAll && checked && now - checked < freshnessWindowMs\) continue/, "the weekly snapshot must bypass the routine freshness skip and refresh every member")
     assert.match(workerSource, /const pendingCount = Math\.max\(pending \+ failedMemberCount, 0\)/)
@@ -2313,7 +2372,17 @@ try {
     assert.match(wranglerSource, /binding = "GLOBAL_RANKINGS_QUEUE"/)
     assert.match(wranglerSource, /dead_letter_queue = "ncd-global-rankings-refresh-dlq"/)
     assert.doesNotMatch(workerSource, /verifyGlobalRankingsAgainstOfficialSnapshot|refreshGlobalRankingCache|global_rankings_cache/)
-    assert.doesNotMatch(workerSource, /INSERT INTO global_company_rank_snapshots|UPDATE global_company_rank_snapshots/)
+    const snapshotStart = workerSource.indexOf("async function captureDailyGlobalCompanySnapshot")
+    const snapshotEnd = workerSource.indexOf("async function startGlobalRankingRefresh", snapshotStart)
+    const dailySnapshotBody = workerSource.slice(snapshotStart, snapshotEnd)
+    assert.match(dailySnapshotBody, /https:\/\/api\.torn\.com\/v2\/company\/snapshot/)
+    assert.match(dailySnapshotBody, /rankTrackedCompanySnapshotRows\(companies, trackedIds\)/)
+    assert.match(dailySnapshotBody, /assertCompanySnapshotCompleteness\(companies\.length, previousSnapshot\?\.companyCount \?\? null\)/)
+    assert.ok(dailySnapshotBody.indexOf("assertCompanySnapshotCompleteness") < dailySnapshotBody.indexOf("await db.batch"), "completeness validation must happen before D1 publishing")
+    assert.match(dailySnapshotBody, /INSERT INTO global_company_rank_snapshots/)
+    assert.match(dailySnapshotBody, /DELETE FROM global_company_rank_snapshots/)
+    assert.doesNotMatch(dailySnapshotBody, /global_rankings_refresh_pages|GLOBAL_RANKINGS_QUEUE|sendBatch/)
+    assert.doesNotMatch(workerSource, /verifyGlobalRankingsAgainstOfficialSnapshot|refreshGlobalRankingCache|global_rankings_cache/)
   })
 
   await test("inactive faction memberships are revalidated in bounded scheduled batches", () => {
@@ -5221,7 +5290,7 @@ try {
     assert.deepEqual(otherPlayer, { reservedAt: 10_000, waitMs: 0 }, "reservations must be isolated by player ID")
   })
 
-  await test("weekly star-income buffers publish compact aggregates and retain legacy history", () => {
+  await test("daily star-income buffers publish compact aggregates and retain legacy history", () => {
     const workerSource = readFileSync(join(root, "src/worker/index.ts"), "utf8")
     const helperSource = readFileSync(join(root, "src/lib/company/star-income-buffers.ts"), "utf8")
     const floorSource = readFileSync(join(root, "src/components/floor/floor-app.tsx"), "utf8")

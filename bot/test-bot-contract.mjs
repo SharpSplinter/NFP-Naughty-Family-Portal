@@ -180,7 +180,8 @@ test("an opted-in account receives exactly one private daily-summary DM and is m
       const payload = path === "/api/me/discord-link" ? { linked: true, alertsEnabled: true }
         : path === "/api/me/automation-preferences" ? { preferences: { quietHoursEnabled: false } }
         : path === "/api/me/companies" ? { companies: [] }
-        : path === "/api/rankings" ? { companies: [] } : {};
+        : path === "/api/rankings" ? { companies: [] }
+        : path === "/api/faction/directors" ? { starIncomeBuffers: [] } : {};
       return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } });
     } }
   };
@@ -203,7 +204,7 @@ test("an opted-in account receives exactly one private daily-summary DM and is m
     assert.match(discordCalls[1].body.content, /DAILY COMPANY SUMMARY/);
     assert.equal(discordCalls[1].body.allowed_mentions.parse.length, 0);
     assert.ok(statements.some(item => /SET status='delivered'/.test(item.sql)));
-    assert.deepEqual(dashboardCalls, ["/api/me/discord-link", "/api/me/automation-preferences", "/api/me/companies", "/api/rankings"]);
+    assert.deepEqual(dashboardCalls, ["/api/me/discord-link", "/api/me/automation-preferences", "/api/me/companies", "/api/rankings", "/api/faction/directors"]);
   } finally { globalThis.fetch = originalFetch; }
 });
 
