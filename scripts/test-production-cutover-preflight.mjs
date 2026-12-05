@@ -29,6 +29,10 @@ assert.doesNotMatch(workflow, /^\s{2}(?:push|pull_request):/m, "Production deplo
 assert.match(workflow, /environment:\s+name: production/);
 assert.match(workflow, /inputs\.release_authorization/);
 assert.match(workflow, /inputs\.queue_configuration_ack/);
+assert.ok(workflow.includes("preflight_only:"));
+assert.ok(workflow.includes("default: true"));
+assert.ok(workflow.includes("if: ${{ !inputs.preflight_only }}"));
+assert.ok(workflow.includes("Finish preflight-only run without production changes"));
 assert.match(workflow, /inputs\.backup_sha256/);
 assert.match(workflow, /inputs\.d1_usage_checked_at/);
 assert.match(workflow, /inputs\.restore_rehearsal_run_url/);
@@ -196,6 +200,13 @@ assert.equal(verified.treeSha, treeSha);
 assert.equal(verified.restoreRehearsalCommit, restoreCommitSha);
 assert.equal(verified.cutoverEvidenceRunId, "105");
 assert.equal(verified.serviceKeyRunId, "106");
+assert.equal(verified.preflightOnly, false);
+
+const preflightOnlyEnv = validEnv();
+preflightOnlyEnv.PREFLIGHT_ONLY = "true";
+preflightOnlyEnv.RELEASE_AUTHORIZATION = "";
+preflightOnlyEnv.QUEUE_CONFIGURATION_ACK = "";
+assert.deepEqual(validateProductionCutoverInputs(preflightOnlyEnv, now).errors, []);
 assert.equal(verified.restoreMigrationReplayFilesCompared, 2);
 assert.equal(verified.d1RowsRead, 3500000);
 
