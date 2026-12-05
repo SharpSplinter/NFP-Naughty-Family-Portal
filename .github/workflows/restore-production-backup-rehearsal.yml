@@ -170,7 +170,7 @@ jobs:
             echo "- Encrypted GPG archive SHA-256 verified against the operator-supplied Drive sidecar value before extraction." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "- Normalized SQL export SHA-256 rechecked by the offline replay tool." >> "$GITHUB_STEP_SUMMARY"
-          echo "- Migrations 0013 through 0040 replayed in filename order; production already records 0038, 0039, and 0040, leaving only additive migration 0041 pending." >> "$GITHUB_STEP_SUMMARY"
+          echo "- Migrations 0013 through 0041 replayed in filename order; production already records 0038, 0039, and 0040, leaving only additive migration 0041 pending." >> "$GITHUB_STEP_SUMMARY"
           echo "- SQLite integrity check, foreign-key check, final migration ledger, and non-decreasing pre-existing table counts verified." >> "$GITHUB_STEP_SUMMARY"
           echo "- Only the sanitized report is retained as a workflow artifact; backup, SQL, and database remain in ephemeral runner storage." >> "$GITHUB_STEP_SUMMARY"
           echo "- This workflow uses local SQLite only. It makes no Cloudflare, D1, Worker, Torn, or Queue API calls." >> "$GITHUB_STEP_SUMMARY"
