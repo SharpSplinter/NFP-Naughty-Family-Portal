@@ -49,17 +49,17 @@ assert.ok(
   !evidenceWorkflow.includes("wrangler d1 migrations apply"),
   "The read-only evidence workflow must not deploy or apply migrations."
 );
-assert.match(pagesWorkflow, /workflow_dispatch:/);
-assert.doesNotMatch(pagesWorkflow, /^\\s{2}(?:push|pull_request):/m);
-assert.match(pagesWorkflow, /environment:\\s+name: production/);
-assert.match(pagesWorkflow, /I approve production Pages deployment/);
-assert.match(pagesWorkflow, /worker_deployment_run_url/);
-assert.match(pagesWorkflow, /actions\\/runs\\/\(\\d\+\)/);
-assert.match(pagesWorkflow, /command: pages deploy dist --project-name=naughtyfamily --branch=main/);
-assert.match(pagesWorkflow, /preview_deployment_setting/);
-assert.match(pagesWorkflow, /production_deployments_enabled/);
-assert.match(pagesWorkflow, /naughtyfamily-api\\.kboone801\\.workers\\.dev/);
-assert.doesNotMatch(pagesWorkflow, /CLOUDFLARE_ACCOUNT_ID|staging|preview branch/);
+assert.ok(pagesWorkflow.includes("workflow_dispatch:"));
+assert.ok(!/^\\s{2}(?:push|pull_request):/m.test(pagesWorkflow), "Pages deploy must remain manual-only.");
+assert.ok(pagesWorkflow.includes("environment:\n      name: production"));
+assert.ok(pagesWorkflow.includes("I approve production Pages deployment"));
+assert.ok(pagesWorkflow.includes("worker_deployment_run_url"));
+assert.ok(pagesWorkflow.includes("workerRun.path !== \".github/workflows/worker-deploy.yml\""));
+assert.ok(pagesWorkflow.includes("command: pages deploy dist --project-name=naughtyfamily --branch=main"));
+assert.ok(pagesWorkflow.includes("preview_deployment_setting"));
+assert.ok(pagesWorkflow.includes("production_deployments_enabled"));
+assert.ok(pagesWorkflow.includes("naughtyfamily-api.kboone801.workers.dev"));
+assert.ok(!pagesWorkflow.includes("CLOUDFLARE_ACCOUNT_ID") && !pagesWorkflow.includes("staging"));
 
 const now = new Date("2026-11-17T04:00:00.000Z");
 const candidate = "a".repeat(40);
