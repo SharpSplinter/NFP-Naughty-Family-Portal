@@ -2325,6 +2325,18 @@ try {
     assert.equal(companySnapshotReportingDay("2026-12-06T00:10:00.000Z"), "2026-12-05", "Sunday 00:10 UTC / Saturday 19:10 EST captures Saturday's company day")
     assert.equal(companySnapshotReportingDay("2026-12-05T00:10:00.000Z"), "2026-12-04", "Saturday 00:10 UTC / Friday 19:10 EST belongs to Friday's company day")
     assert.throws(() => companySnapshotReportingDay("not-a-date"), /timestamp is invalid/)
+    const sevenCompanyDays = [
+      ["Sunday", "2026-12-06", "2026-12-07T00:10:00.000Z"],
+      ["Monday", "2026-12-07", "2026-12-08T00:10:00.000Z"],
+      ["Tuesday", "2026-12-08", "2026-12-09T00:10:00.000Z"],
+      ["Wednesday", "2026-12-09", "2026-12-10T00:10:00.000Z"],
+      ["Thursday", "2026-12-10", "2026-12-11T00:10:00.000Z"],
+      ["Friday", "2026-12-11", "2026-12-12T00:10:00.000Z"],
+      ["Saturday", "2026-12-12", "2026-12-13T00:10:00.000Z"],
+    ]
+    for (const [weekday, companyDay, scheduledAt] of sevenCompanyDays) {
+      assert.equal(companySnapshotReportingDay(scheduledAt), companyDay, `${weekday} company day must be captured at 19:10 EST the same local evening`)
+    }
     assert.match(workerSource, /companySnapshotReportingDay\(scheduledAt\)/, "global CSV persistence must use the explicit company-day reporting key")
     assert.ok(configuredCrons.includes("10 0 * * 1"), "weekly faction directory and star counts remain Monday 00:10 UTC / Sunday 19:10 EST")
     assert.ok(configuredCrons.includes("*/5 * * * *"), "the Halloween five-minute scheduler remains configured")
