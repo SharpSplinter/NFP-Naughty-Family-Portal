@@ -59,13 +59,13 @@ jobs:
           api="https://api.cloudflare.com/client/v4/accounts/6c03b978ed9a59adc3f61c715bdad45c/d1/database/bbbe128a-c5cc-46ec-b8ef-93860183e795/export"
           headers=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json")
           start="$(curl --fail --silent --show-error --retry 3 --retry-delay 2 "${headers[@]}" \
-            -X POST "$api" --data '{"output_format":"polling","dump_options":{"format":"sql"}}')"
+            -X POST "$api" --data '{"output_format":"polling","dump_options":{"compatibility":"d1"}}')"
           if [[ "$(jq -r '.success' <<<"$start")" != "true" ]]; then
             echo "::error::Cloudflare rejected the D1 export request."
             jq -c '{errors:.errors}' <<<"$start"
             exit 1
           fi
-          bookmark="$(jq -r '.result.at_bookmark // .result.bookmark // empty' <<<"$start")"
+          bookmark="$(jq -r '.result.at_bookmark // empty' <<<"$start")"
           if [[ -z "$bookmark" ]]; then
             echo "::error::Cloudflare export response did not contain a polling bookmark."
             exit 1
@@ -143,7 +143,7 @@ jobs:
             ${{ runner.temp }}/backup-metadata.txt
             ${{ runner.temp }}/d1-export-bookmark
           if-no-files-found: error
-          retention-days: ${{ inputs.retention_days }}
+          retention-days: 1
 
       - name: Publish sanitized backup summary
         env:
