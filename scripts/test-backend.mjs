@@ -2313,7 +2313,7 @@ try {
     const configuredCrons = wranglerSource.match(/crons\s*=\s*\[([^\]]*)\]/)?.[1]
       .match(/"([^"]+)"/g)?.map((value) => value.slice(1, -1)) ?? []
     assert.ok(configuredCrons.includes("10 18 * * *"), "daily company collection remains at 18:10 UTC")
-    assert.ok(configuredCrons.includes("10 0 * * 1"), "weekly global buffers run Monday 00:10 UTC / Sunday 19:10 EST")
+    assert.ok(configuredCrons.includes("10 0 * * 1"), "weekly faction directory and star counts remain Monday 00:10 UTC / Sunday 19:10 EST")
     assert.ok(configuredCrons.includes("*/5 * * * *"), "the Halloween five-minute scheduler remains configured")
     assert.equal(configuredCrons.includes("10 0 * * *"), false, "the old daily midnight verifier is retired")
     const scheduledStart = workerSource.indexOf("async function runScheduledAutomation")
@@ -2345,7 +2345,15 @@ try {
     assert.match(wranglerSource, /binding = "GLOBAL_RANKINGS_QUEUE"/)
     assert.match(wranglerSource, /dead_letter_queue = "ncd-global-rankings-refresh-dlq"/)
     assert.doesNotMatch(workerSource, /verifyGlobalRankingsAgainstOfficialSnapshot|refreshGlobalRankingCache|global_rankings_cache/)
-    assert.doesNotMatch(workerSource, /INSERT INTO global_company_rank_snapshots|UPDATE global_company_rank_snapshots/)
+    const snapshotStart = workerSource.indexOf("async function captureDailyGlobalCompanySnapshot")
+    const snapshotEnd = workerSource.indexOf("async function startGlobalRankingRefresh", snapshotStart)
+    const dailySnapshotBody = workerSource.slice(snapshotStart, snapshotEnd)
+    assert.match(dailySnapshotBody, /https:\/\/api\.torn\.com\/v2\/company\/snapshot/)
+    assert.match(dailySnapshotBody, /rankTrackedCompanySnapshotRows\(companies, trackedIds\)/)
+    assert.match(dailySnapshotBody, /INSERT INTO global_company_rank_snapshots/)
+    assert.match(dailySnapshotBody, /DELETE FROM global_company_rank_snapshots/)
+    assert.doesNotMatch(dailySnapshotBody, /global_rankings_refresh_pages|GLOBAL_RANKINGS_QUEUE|sendBatch/)
+    assert.doesNotMatch(workerSource, /verifyGlobalRankingsAgainstOfficialSnapshot|refreshGlobalRankingCache|global_rankings_cache/)
   })
 
   await test("inactive faction memberships are revalidated in bounded scheduled batches", () => {
