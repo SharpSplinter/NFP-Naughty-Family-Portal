@@ -54,14 +54,8 @@ jobs:
           const hasCompanyProfile = Array.isArray(selections.company) && selections.company.includes("profile");
           const hasUserJob = Array.isArray(selections.user) && selections.user.includes("job");
 
-          const owner = await tornGet("/user/", "basic");
-          const factionId = String(
-            owner.faction?.faction_id ??
-            owner.faction?.id ??
-            owner.faction_id ??
-            owner.factionId ??
-            ""
-          );
+          const faction = await tornGet("/faction/", "basic");
+          const factionId = String(faction.ID ?? faction.faction_id ?? faction.id ?? "");
 
           console.log(
             `Torn service key audit -> access_type=${accessType || "not returned"}; access_level=${Number.isFinite(accessLevel) ? accessLevel : "not returned"}; factionId=${factionId || "not returned"}; required selections: faction.members=${hasFactionMembers}, company.profile=${hasCompanyProfile}, user.job=${hasUserJob}`
@@ -82,7 +76,7 @@ jobs:
               [
                 "## Torn service-key permission audit",
                 "",
-                "- Read-only Torn key/info and user/basic requests: passed",
+                "- Read-only Torn key/info and faction/basic requests: passed",
                 "- Access tier: Full Access",
                 "- Required selections: faction.members, company.profile, user.job",
                 "- Owner faction: Naughty Souls (8317)",
