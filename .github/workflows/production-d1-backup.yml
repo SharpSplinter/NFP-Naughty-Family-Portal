@@ -123,7 +123,8 @@ jobs:
           printf '%s' "$BACKUP_PASSWORD" | gpg --batch --yes --pinentry-mode loopback \
             --passphrase-fd 0 --symmetric --cipher-algo AES256 \
             --output "$RUNNER_TEMP/production-d1-backup.sql.gpg" "$RUNNER_TEMP/production-export.sql"
-          gpg --batch --list-packets "$RUNNER_TEMP/production-d1-backup.sql.gpg" >/dev/null
+          printf '%s' "$BACKUP_PASSWORD" | gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-fd 0 --output /dev/null --decrypt "$RUNNER_TEMP/production-d1-backup.sql.gpg"
           rm -f "$RUNNER_TEMP/production-export.sql" "$RUNNER_TEMP/d1-export-url"
           test -s "$RUNNER_TEMP/production-d1-backup.sql.gpg"
           echo "Backup encrypted; plaintext SQL and signed URL removed from runner storage."
