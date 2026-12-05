@@ -116,7 +116,7 @@ def replay_backup(
         numbers = [int(path.name.split("_", 1)[0]) for path in candidate_files]
         if numbers != EXPECTED_MIGRATION_NUMBERS:
             raise RuntimeError(
-                "The checked-out migration directory must contain exactly one ordered migration for every prefix 0013 through 0040."
+                "The checked-out migration directory must contain exactly one ordered migration for every prefix 0013 through 0041."
             )
 
         # Production already has 0038_global_company_rank_snapshot_meta.sql,
@@ -144,7 +144,7 @@ def replay_backup(
         if len(applied) != EXPECTED_RESTORED_MIGRATION_COUNT:
             raise RuntimeError(
                 "Expected the production backup to contain "
-                f"{EXPECTED_RESTORED_MIGRATION_COUNT} applied migrations through 0039; "
+                f"{EXPECTED_RESTORED_MIGRATION_COUNT} applied migrations through 0040; "
                 f"found {len(applied)} entries."
             )
 
