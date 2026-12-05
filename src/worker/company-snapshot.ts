@@ -1,3 +1,14 @@
+/**
+ * Torn publishes the company CSV shortly after UTC midnight. The 00:10 UTC
+ * capture belongs to the UTC/TCT company day that just ended (the prior UTC date).
+ */
+export function companySnapshotReportingDay(scheduledAt: string | number | Date): string {
+  const scheduled = new Date(scheduledAt)
+  if (!Number.isFinite(scheduled.getTime())) throw new Error("Daily company snapshot schedule timestamp is invalid.")
+  scheduled.setUTCDate(scheduled.getUTCDate() - 1)
+  return scheduled.toISOString().slice(0, 10)
+}
+
 export type CompanySnapshotRow = {
   companyId: string
   companyName: string
