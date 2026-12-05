@@ -40,8 +40,8 @@ assert.ok(preflightPosition >= 0 && firstCloudflarePosition > preflightPosition,
   "Evidence preflight must run before the first Cloudflare action.");
 assert.match(workflow, /confirm_target == 'naughtyfamily-api'/);
 assert.match(evidenceWorkflow, /workflow_dispatch:/);
-assert.match(evidenceWorkflow, /environment:\\s+name: production/);
-assert.match(evidenceWorkflow, /production-cutover-evidence\\.mjs/);
+assert.match(evidenceWorkflow, /environment:\s+name: production/);
+assert.match(evidenceWorkflow, /production-cutover-evidence\.mjs/);
 assert.ok(
   !evidenceWorkflow.includes("cloudflare/wrangler-action@v4") &&
   !evidenceWorkflow.includes("pages deploy") &&
