@@ -14,6 +14,7 @@ assert.match(restoreWorkflow, /PRODUCTION_D1_BACKUP_PASSWORD/);
 assert.match(restoreWorkflow, /GPG AES-256|gpg/i);
 assert.match(restoreWorkflow, /tar -xzf/);
 assert.match(restoreWorkflow, /SQL_EXPORT_SHA256/);
+assert.match(restoreWorkflow, /Replay migrations 0013-0041/);
 assert.match(restoreWorkflow, /replay-production-backup-migrations.py/);
 assert.doesNotMatch(restoreWorkflow, /7z x|p7zip/);
 assert.ok(!restoreWorkflow.includes("cloudflare/wrangler-action@v4") && !restoreWorkflow.includes("api.cloudflare.com"),
