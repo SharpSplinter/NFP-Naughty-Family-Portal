@@ -29,6 +29,7 @@ const sourceFiles = [
   "src/worker/weekly-faction-snapshot.ts",
   "src/worker/company-history.ts",
   "src/worker/ranking-snapshots.ts",
+  "src/worker/company-snapshot.ts",
   "src/worker/daily-read-cache.ts",
   "src/worker/d1-read-accounting.ts",
   "src/components/floor/ranking-utils.ts",
@@ -97,6 +98,7 @@ try {
   ]
   const worker = require(join(temp, "worker/index.js")).default
   const { buildGlobalStarIncomeBuffers, mergeGlobalStarIncomeBuffers, resolveStarIncomeProgress, isExpectedWeeklyStarIncomeSchedule, isBeforeWeeklyStarIncomeScheduleChange } = require(join(temp, "lib/company/star-income-buffers.js"))
+  const { parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } = require(join(temp, "worker/company-snapshot.js"))
   const { dailyReportingDay, dailyCacheTtlSeconds, cacheableDailySnapshotTables, withDailySnapshotReadCache } = require(join(temp, "worker/daily-read-cache.js"))
   const { D1RequestReadMeter, buildFirstRowSql } = require(join(temp, "worker/d1-read-accounting.js"))
   const { SESSION_ACCESS_SQL, loadSessionAccess, sessionAccessIsDenied, readAutomationPreferences, DEFAULT_AUTOMATION_PREFERENCES, reserveHalloweenRequestSlot } = require(join(temp, "worker/d1-optimizations.js"))
@@ -516,6 +518,31 @@ try {
     assert.deepEqual(factionRows.map(row=>[row.companyId,row.factionRank,row.typeRank]),[["oil-a",1,1],["faction-tv",2,1],["oil-b",3,2]])
     assert.equal(factionRows[0].memberCheckedAt,"2026-11-13T17:00:00.000Z")
     assert.equal(factionRows.every(row=>row.factionId==="8317"),true)
+  })
+
+  await test("daily Torn company snapshot ranks all stars in memory and returns tracked IDs only", () => {
+    const csv = [
+      "id,name,type,rating,daily_income,weekly_income",
+      '1,"Alpha, Inc",28,8,20,100',
+      '2,"Beta ""Two""",28,10,30,100',
+      "3,Gamma,28,2,10,50",
+      "4,Other Type,10,5,45,200",
+      "5,No Income,28,1,,",
+    ].join("\r\n")
+    const rows = parseCompanySnapshotCsv(csv, new Map([[28, "Oil Rig"], [10, "Television Network"]]))
+    assert.equal(rows.length, 5)
+    assert.equal(rows[0].companyName, "Alpha, Inc")
+    assert.equal(rows[1].companyName, 'Beta "Two"')
+    assert.equal(rows[4].weeklyIncome, null)
+    const ranked = rankTrackedCompanySnapshotRows(rows, new Set(["1", "3", "4", "5"]))
+    assert.deepEqual(ranked.map((row) => [row.companyId, row.globalRank, row.typeRank, row.companyTypeCount]), [
+      ["1", 2, 1, 4], ["3", 4, 3, 4], ["4", 1, 1, 1],
+    ], "ties share rank and every star level contributes to the denominator")
+    assert.equal(ranked.some((row) => row.companyId === "2"), false, "untracked rows are not returned for persistence")
+    assert.equal(ranked.some((row) => row.companyId === "5"), false, "missing weekly income stays unranked, not zero")
+    assert.throws(() => parseCompanySnapshotCsv("id,name,type,rating,daily_income,weekly_income\n1,A,28,1,1,10\n1,B,28,2,2,20"), /duplicate company ID/)
+    assert.throws(() => parseCompanySnapshotCsv("id,name,type,rating,weekly_income\n1,A,28,1,10"), /missing the required daily_income column/)
+    assert.throws(() => parseCompanySnapshotCsv('id,name,type,rating,daily_income,weekly_income\n1,"unterminated,28,1,1,1'), /inside a quoted field/)
   })
 
   await test("weekly star-income buffers aggregate by type and nearest observed star level", () => {
@@ -2280,7 +2307,7 @@ try {
     assert.throws(() => weeklyFactionReportingDay("not-a-date"), /timestamp is invalid/)
   })
 
-  await test("weekly global star-income buffers run Monday 00:10 UTC and company collection stays daily 18:10 UTC", () => {
+  await test("daily global company ranks use the 18:10 UTC reporting boundary", () => {
     const workerSource = readFileSync(join(root, "src/worker/index.ts"), "utf8")
     const wranglerSource = readFileSync(join(root, "wrangler.toml"), "utf8")
     const configuredCrons = wranglerSource.match(/crons\s*=\s*\[([^\]]*)\]/)?.[1]
@@ -2295,6 +2322,11 @@ try {
     assert.match(scheduled, /controller\.cron\.trim\(\) === "10 18 \* \* \*"/)
     assert.match(scheduled, /controller\.cron\.trim\(\) === "10 0 \* \* 1"/)
     assert.match(scheduled, /isDailyCompanyCaptureWindow \? refreshRankingProfiles\(env, true/)
+    assert.match(scheduled, /isDailyCompanyCaptureWindow\) tasks\.push\(captureDailyGlobalCompanySnapshot\(env, startedAt\)\)/)
+    assert.doesNotMatch(scheduled, /startGlobalRankingRefresh/, "the weekly page collector is no longer scheduled")
+    assert.match(workerSource, /https:\/\/api\.torn\.com\/v2\/company\/snapshot/)
+    assert.match(workerSource, /rankTrackedCompanySnapshotRows\(companies, trackedIds\)/)
+    assert.match(workerSource, /company_type_count, star_rating, weekly_income/)
     assert.match(scheduled, /const captureWeeklyFactionCounts = \(\) => refreshThenCaptureWeeklyFactionSnapshot/)
     assert.match(scheduled, /isWeeklyStarIncomeBufferWindow \? captureWeeklyFactionCounts\(\) : refreshDirectory\(\)/)
     assert.match(scheduled, /refreshFactionDirectoryFromServiceKey\(env, factionDirectoryLimit, isWeeklyStarIncomeBufferWindow, isWeeklyStarIncomeBufferWindow\)/)
@@ -5221,7 +5253,7 @@ try {
     assert.deepEqual(otherPlayer, { reservedAt: 10_000, waitMs: 0 }, "reservations must be isolated by player ID")
   })
 
-  await test("weekly star-income buffers publish compact aggregates and retain legacy history", () => {
+  await test("daily star-income buffers publish compact aggregates and retain legacy history", () => {
     const workerSource = readFileSync(join(root, "src/worker/index.ts"), "utf8")
     const helperSource = readFileSync(join(root, "src/lib/company/star-income-buffers.ts"), "utf8")
     const floorSource = readFileSync(join(root, "src/components/floor/floor-app.tsx"), "utf8")

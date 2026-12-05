@@ -32,7 +32,7 @@ import { parsePrivateLiveBars, parsePrivateLiveCooldowns, parsePrivateLiveNetwor
 import { officialSnapshotSourceTime, manualRecoverySnapshotSourceTime } from "./snapshot-provenance"
 import { refreshThenCaptureWeeklyFactionSnapshot, weeklyFactionReportingDay } from "./weekly-faction-snapshot"
 import { withRollingWeeklyProfit, type DailyProfitHistoryPoint } from "./company-history"
-import { buildFactionCompanyRankSnapshots, isFactionDirectorySnapshotEligible, type FactionDirectorRankingInput } from "./ranking-snapshots"
+import { buildFactionCompanyRankSnapshots, isFactionDirectorySnapshotEligible, type FactionDirectorRankingInput } from "./ranking-snapshots"\nimport { parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } from "./company-snapshot"
 import { buildGlobalStarIncomeBuffers, type GlobalStarIncomeBuffer, type GlobalStarIncomeBufferInput } from "../lib/company/star-income-buffers"
 import { withDailySnapshotReadCache, type DailyReadCacheKV } from "./daily-read-cache"
 import { D1RequestReadMeter, type D1Database } from "./d1-read-accounting"
@@ -1575,6 +1575,90 @@ async function getGlobalRankingApiKey(env: WorkerEnv): Promise<string> {
   const customAccess = env.TORN_API_KEY_CUSTOM?.trim()
   if (customAccess) return customAccess
   throw Object.assign(new Error("No Worker-owned Torn service API key is configured for shared company-ranking requests."), { status: 503 })
+}
+
+
+type LatestGlobalCompanyRankRow = {
+  reportingDay: string; companyId: string; companyName: string; companyType: string; companyTypeId: number
+  globalRank: number; typeRank: number; companyTypeCount: number; starRating: number | null
+  weeklyIncome: number; dailyIncome: number | null; sourceFetchedAt: string; capturedAt: string
+}
+
+async function getLatestGlobalCompanyRankRows(db: D1Database): Promise<LatestGlobalCompanyRankRow[]> {
+  const latest = await db.prepare("SELECT MAX(reporting_day) AS reportingDay FROM global_company_rank_snapshots")
+    .first<{ reportingDay: string | null }>()
+  if (!latest?.reportingDay) return []
+  const result = await db.prepare(
+    "SELECT reporting_day AS reportingDay, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, global_rank AS globalRank, type_rank AS typeRank, company_type_count AS companyTypeCount, star_rating AS starRating, weekly_income AS weeklyIncome, daily_income AS dailyIncome, source_fetched_at AS sourceFetchedAt, captured_at AS capturedAt FROM global_company_rank_snapshots WHERE reporting_day = ? ORDER BY company_type_id ASC, type_rank ASC"
+  ).bind(latest.reportingDay).all<LatestGlobalCompanyRankRow>()
+  return result.results ?? []
+}
+
+/** One daily Torn CSV replaces the paginated global-company crawl. */
+async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: string): Promise<{
+  companyCount: number; companyTypeCount: number; trackedCompanyCount: number
+  benchmarkCompanyCount: number; reportingDay: string; capturedAt: string
+}> {
+  const db = requireDb(env)
+  if (!Number.isFinite(Date.parse(scheduledAt))) throw new Error("The daily global-company snapshot schedule timestamp is invalid.")
+  const apiKey = await getGlobalRankingApiKey(env)
+  const sourceStartedAt = new Date().toISOString()
+  const [types, csvResponse] = await Promise.all([
+    fetchGlobalCompanyTypeCatalog(apiKey),
+    trackedTornFetch("global-company-daily-snapshot", "https://api.torn.com/v2/company/snapshot", {
+      headers: { Authorization: "ApiKey " + apiKey, Accept: "text/csv" },
+      signal: AbortSignal.timeout(20000),
+    }),
+  ])
+  const csv = await csvResponse.text()
+  if (!csvResponse.ok) {
+    let message = "Torn could not provide the daily global-company snapshot."
+    try { const payload = JSON.parse(csv); if (isRecord(payload) && isRecord(payload.error) && typeof payload.error.error === "string") message = payload.error.error } catch { /* Non-JSON CSV error body. */ }
+    throw Object.assign(new Error(message), { status: csvResponse.status === 429 ? 429 : 502 })
+  }
+  const typeNames = new Map(types.map((type) => [type.id, type.name]))
+  const companies = parseCompanySnapshotCsv(csv, typeNames)
+  const sourceCompletedAt = new Date().toISOString()
+  const reportingDay = weeklyFactionReportingDay(scheduledAt)
+
+  // Full global rows stay in Worker memory. D1 only keeps connected companies
+  // and current confirmed Naughty Souls faction directors.
+  const trackedQuery = await db.prepare(
+    "SELECT company_id AS companyId FROM companies UNION SELECT company_id AS companyId FROM faction_member_cache WHERE faction_id = '8317' AND is_director = 1 AND company_id IS NOT NULL"
+  ).all<{ companyId: string }>()
+  const trackedIds = new Set((trackedQuery.results ?? []).map((row) => String(row.companyId)).filter((id) => /^[1-9]\d*$/.test(id)))
+  const rankedCompanies = rankTrackedCompanySnapshotRows(companies, trackedIds)
+  const starIncomeBuffers = buildGlobalStarIncomeBuffers(companies.map((company) => ({
+    companyTypeId: company.companyTypeId, companyType: company.companyType,
+    starRating: company.starRating, weeklyIncome: company.weeklyIncome,
+  })))
+  if (!starIncomeBuffers.length) throw new Error("Torn's daily company snapshot contained no valid weekly-income/star-rating benchmarks; the previous complete snapshot was preserved.")
+
+  const rankingTuples = rankedCompanies.map((row) => [
+    reportingDay, row.companyId, row.companyName, row.companyType, row.companyTypeId,
+    row.globalRank, row.typeRank, row.companyTypeCount, row.starRating, row.weeklyIncome,
+    row.dailyIncome, row.averageDailyIncome, "", sourceCompletedAt, sourceCompletedAt, "torn-company-daily-snapshot",
+  ])
+  const bufferTuples = starIncomeBuffers.map((row) => [
+    reportingDay, row.companyTypeId, row.companyType, row.starRating, row.minWeeklyIncome,
+    row.maxWeeklyIncome, row.companyCount, sourceStartedAt, sourceCompletedAt,
+  ])
+  const benchmarkCompanyCount = starIncomeBuffers.reduce((sum, row) => sum + row.companyCount, 0)
+  const companyTypeCount = new Set(companies.map((row) => row.companyTypeId)).size
+  if (!db.batch) throw new Error("D1 batch support is required to atomically publish the daily global-company snapshot.")
+
+  await db.batch([
+    // Clear same-day rows first. Missing or unrankable IDs must not expose stale ranks.
+    db.prepare("DELETE FROM global_company_rank_snapshots WHERE reporting_day = ? AND company_id IN (SELECT value FROM json_each(?))")
+      .bind(reportingDay, asJson(Array.from(trackedIds))),
+    db.prepare("INSERT INTO global_company_rank_snapshots (reporting_day, company_id, company_name, company_type, company_type_id, global_rank, type_rank, company_type_count, star_rating, weekly_income, daily_income, average_daily_income, director_name, source_fetched_at, captured_at, source) SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), json_extract(value, '$[9]'), json_extract(value, '$[10]'), json_extract(value, '$[11]'), json_extract(value, '$[12]'), json_extract(value, '$[13]'), json_extract(value, '$[14]'), json_extract(value, '$[15]') FROM json_each(?) WHERE 1 ON CONFLICT(reporting_day, company_id) DO UPDATE SET company_name = excluded.company_name, company_type = excluded.company_type, company_type_id = excluded.company_type_id, global_rank = excluded.global_rank, type_rank = excluded.type_rank, company_type_count = excluded.company_type_count, star_rating = excluded.star_rating, weekly_income = excluded.weekly_income, daily_income = excluded.daily_income, average_daily_income = excluded.average_daily_income, director_name = excluded.director_name, source_fetched_at = excluded.source_fetched_at, captured_at = excluded.captured_at, source = excluded.source")
+      .bind(asJson(rankingTuples)),
+    db.prepare("INSERT INTO global_star_income_buffers (reporting_day, company_type_id, company_type, star_rating, min_weekly_income, max_weekly_income, company_count, source_started_at, captured_at) SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]') FROM json_each(?) WHERE 1 ON CONFLICT(reporting_day, company_type_id, star_rating) DO UPDATE SET company_type = excluded.company_type, min_weekly_income = excluded.min_weekly_income, max_weekly_income = excluded.max_weekly_income, company_count = excluded.company_count, source_started_at = excluded.source_started_at, captured_at = excluded.captured_at")
+      .bind(asJson(bufferTuples)),
+    db.prepare("INSERT INTO global_star_income_buffer_snapshots (reporting_day, scheduled_at, source_started_at, source_completed_at, company_count, benchmark_company_count, company_type_count, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(reporting_day) DO UPDATE SET scheduled_at = excluded.scheduled_at, source_started_at = excluded.source_started_at, source_completed_at = excluded.source_completed_at, company_count = excluded.company_count, benchmark_company_count = excluded.benchmark_company_count, company_type_count = excluded.company_type_count, captured_at = excluded.captured_at")
+      .bind(reportingDay, scheduledAt, sourceStartedAt, sourceCompletedAt, companies.length, benchmarkCompanyCount, companyTypeCount, sourceCompletedAt),
+  ])
+  return { companyCount: companies.length, companyTypeCount, trackedCompanyCount: rankedCompanies.length, benchmarkCompanyCount, reportingDay, capturedAt: sourceCompletedAt }
 }
 
 async function startGlobalRankingRefresh(env: WorkerEnv, scheduledAt: string): Promise<{ runId: string }> {
@@ -4713,7 +4797,7 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
       isDailyCompanyCaptureWindow ? refreshRankingProfiles(env, true, { cron: controller.cron, scheduledTime: controller.scheduledTime }) : emptyCompanyRefresh,
       isWeeklyStarIncomeBufferWindow ? captureWeeklyFactionCounts() : refreshDirectory(),
     ]
-    if (isWeeklyStarIncomeBufferWindow) fallbackTasks.push(startGlobalRankingRefresh(env, startedAt))
+    if (isDailyCompanyCaptureWindow) fallbackTasks.push(captureDailyGlobalCompanySnapshot(env, startedAt))
     await Promise.allSettled(fallbackTasks)
     return
   }
@@ -4723,7 +4807,7 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
     isDailyCompanyCaptureWindow ? refreshRankingProfiles(env, true, { cron: controller.cron, scheduledTime: controller.scheduledTime }) : emptyCompanyRefresh,
     isWeeklyStarIncomeBufferWindow ? captureWeeklyFactionCounts() : refreshDirectory(),
   ]
-  if (isWeeklyStarIncomeBufferWindow) tasks.push(startGlobalRankingRefresh(env, startedAt))
+  if (isDailyCompanyCaptureWindow) tasks.push(captureDailyGlobalCompanySnapshot(env, startedAt))
   const results = await Promise.allSettled(tasks)
   let staleRuleFailures = 0
   let digestFailures = 0
@@ -8934,8 +9018,10 @@ export default {
           if (!serviceKey) return jsonResponse({ error: "The Worker TORN_API_KEY_SERVICE secret is required to refresh the shared faction directory." }, 503, origin)
           const synced = await syncFactionDirectorDirectory(env, serviceKey, 20)
           const weeklyCounts = await getWeeklyFactionStarCounts(env)
-          const starIncome = await getLatestGlobalStarIncomeBufferSnapshot(requireDb(env))
-          return jsonResponse({ ...synced, syncing: false, ...weeklyCounts, ...starIncome, generatedAt: new Date().toISOString(), source: "Live Torn API directory refresh" }, 200, origin)
+          const factionDb = requireDb(env)
+          const starIncome = await getLatestGlobalStarIncomeBufferSnapshot(factionDb)
+          const globalCompanyRanks = await getLatestGlobalCompanyRankRows(factionDb)
+          return jsonResponse({ ...synced, syncing: false, ...weeklyCounts, ...starIncome, globalCompanyRanks, generatedAt: new Date().toISOString(), source: "Live Torn API directory refresh" }, 200, origin)
         }
         const factionDb = requireDb(env)
         const rows = await factionDb.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache WHERE faction_id = '8317' AND is_director = 1 ORDER BY company_type ASC, weekly_income DESC").all<Record<string, unknown>>()
@@ -8953,8 +9039,9 @@ export default {
         }
         const weeklyCounts = await getWeeklyFactionStarCounts(env)
         const starIncome = await getLatestGlobalStarIncomeBufferSnapshot(factionDb)
+        const globalCompanyRanks = await getLatestGlobalCompanyRankRows(factionDb)
         const generatedAt = directors.map((director) => String(director.fetchedAt ?? "")).filter(Boolean).sort().at(-1) || weeklyCounts.weeklyStarCountsCapturedAt || ""
-        return jsonResponse({ directors, processed: 0, pending: 0, syncing: false, ...weeklyCounts, ...starIncome, generatedAt, source: directorySource }, 200, origin)
+        return jsonResponse({ directors, processed: 0, pending: 0, syncing: false, ...weeklyCounts, ...starIncome, globalCompanyRanks, generatedAt, source: directorySource }, 200, origin)
       } catch (error) { return tornError(error, origin) }
     }
     if (url.pathname === "/api/faction/compare" && request.method === "GET") {
