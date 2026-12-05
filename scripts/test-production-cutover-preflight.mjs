@@ -8,6 +8,7 @@ import {
 const workflow = readFileSync(".github/workflows/worker-deploy.yml", "utf8");
 const restoreWorkflow = readFileSync(".github/workflows/restore-production-backup-rehearsal.yml", "utf8");
 const evidenceWorkflow = readFileSync(".github/workflows/production-cutover-evidence.yml", "utf8");
+const pagesWorkflow = readFileSync(".github/workflows/manual-pages-deploy.yml", "utf8");
 assert.match(restoreWorkflow, /workflow_dispatch:/);
 assert.match(restoreWorkflow, /environment:\s+name: production-backup/);
 assert.match(restoreWorkflow, /PRODUCTION_D1_BACKUP_URL/);
@@ -28,6 +29,14 @@ assert.doesNotMatch(workflow, /^\s{2}(?:push|pull_request):/m, "Production deplo
 assert.match(workflow, /environment:\s+name: production/);
 assert.match(workflow, /inputs\.release_authorization/);
 assert.match(workflow, /inputs\.queue_configuration_ack/);
+assert.ok(workflow.includes("preflight_only:"));
+assert.ok(workflow.includes("default: true"));
+assert.ok(workflow.includes("if: ${{ !inputs.preflight_only }}"));
+assert.ok(workflow.includes("Finish preflight-only run without production changes"));
+assert.ok(workflow.includes('GITHUB_TOKEN: ${{ github.token }}'));
+assert.ok(!workflow.includes("secrets.GITHUB_TOKEN"));
+assert.ok(pagesWorkflow.includes('gitHubToken: ${{ github.token }}'));
+assert.ok(!pagesWorkflow.includes("secrets.GITHUB_TOKEN"));
 assert.match(workflow, /inputs\.backup_sha256/);
 assert.match(workflow, /inputs\.d1_usage_checked_at/);
 assert.match(workflow, /inputs\.restore_rehearsal_run_url/);
@@ -48,6 +57,17 @@ assert.ok(
   !evidenceWorkflow.includes("wrangler d1 migrations apply"),
   "The read-only evidence workflow must not deploy or apply migrations."
 );
+assert.ok(pagesWorkflow.includes("workflow_dispatch:"));
+assert.ok(!pagesWorkflow.includes("\n  push:") && !pagesWorkflow.includes("\n  pull_request:"), "Pages deploy must remain manual-only.");
+assert.ok(pagesWorkflow.includes("environment:\n      name: production"));
+assert.ok(pagesWorkflow.includes("I approve production Pages deployment"));
+assert.ok(pagesWorkflow.includes("worker_deployment_run_url"));
+assert.ok(pagesWorkflow.includes("workerRun.path !== \".github/workflows/worker-deploy.yml\""));
+assert.ok(pagesWorkflow.includes("command: pages deploy dist --project-name=naughtyfamily --branch=main"));
+assert.ok(pagesWorkflow.includes("preview_deployment_setting"));
+assert.ok(pagesWorkflow.includes("production_deployments_enabled"));
+assert.ok(pagesWorkflow.includes("naughtyfamily-api.kboone801.workers.dev"));
+assert.ok(!pagesWorkflow.includes("CLOUDFLARE_ACCOUNT_ID") && !pagesWorkflow.includes("staging"));
 
 const now = new Date("2026-11-17T04:00:00.000Z");
 const candidate = "a".repeat(40);
@@ -184,6 +204,13 @@ assert.equal(verified.treeSha, treeSha);
 assert.equal(verified.restoreRehearsalCommit, restoreCommitSha);
 assert.equal(verified.cutoverEvidenceRunId, "105");
 assert.equal(verified.serviceKeyRunId, "106");
+assert.equal(verified.preflightOnly, false);
+
+const preflightOnlyEnv = validEnv();
+preflightOnlyEnv.PREFLIGHT_ONLY = "true";
+preflightOnlyEnv.RELEASE_AUTHORIZATION = "";
+preflightOnlyEnv.QUEUE_CONFIGURATION_ACK = "";
+assert.deepEqual(validateProductionCutoverInputs(preflightOnlyEnv, now).errors, []);
 assert.equal(verified.restoreMigrationReplayFilesCompared, 2);
 assert.equal(verified.d1RowsRead, 3500000);
 

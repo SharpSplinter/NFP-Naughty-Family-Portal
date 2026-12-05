@@ -51,11 +51,15 @@ export function validateProductionCutoverInputs(env, now = new Date()) {
   if (env.CONFIRM_TARGET !== "naughtyfamily-api") {
     errors.push("The production API target must be explicitly confirmed as naughtyfamily-api.");
   }
-  if (env.RELEASE_AUTHORIZATION !== REQUIRED_RELEASE_ACK) {
-    errors.push("Explicit production D1 migration and Worker deployment authorization is required.");
+  const preflightOnly = env.PREFLIGHT_ONLY === "true";
+  if (!["true", "false"].includes(String(env.PREFLIGHT_ONLY ?? "false"))) {
+    errors.push("PREFLIGHT_ONLY must be the string true or false.");
   }
-  if (env.QUEUE_CONFIGURATION_ACK !== REQUIRED_QUEUE_ACK) {
-    errors.push("Explicit review and authorization of the production Queue bindings is required.");
+  if (!preflightOnly && env.RELEASE_AUTHORIZATION !== REQUIRED_RELEASE_ACK) {
+    errors.push("Explicit production D1 migration and Worker deployment authorization is required when preflight_only is false.");
+  }
+  if (!preflightOnly && env.QUEUE_CONFIGURATION_ACK !== REQUIRED_QUEUE_ACK) {
+    errors.push("Explicit review and authorization of the production Queue bindings is required when preflight_only is false.");
   }
 
   parseHttpsReference(env.BACKUP_REFERENCE, "Encrypted backup reference", errors);
@@ -117,6 +121,7 @@ export function validateProductionCutoverInputs(env, now = new Date()) {
     restoreRunId,
     cutoverEvidenceRunId: cutoverEvidenceIds[0] ?? null,
     serviceKeyRunId,
+    preflightOnly,
   };
 }
 
@@ -219,6 +224,7 @@ export async function verifyProductionCutoverEvidence(env, fetchImpl = fetch, no
     restoreRunId: parsed.restoreRunId,
     cutoverEvidenceRunId: parsed.cutoverEvidenceRunId,
     serviceKeyRunId: parsed.serviceKeyRunId,
+    preflightOnly: parsed.preflightOnly,
     restoreRehearsalCommit,
     restoreMigrationReplayFilesCompared: migrationAndReplayPaths.size,
     d1RowsRead: Number(env.D1_ROWS_READ),
@@ -232,7 +238,10 @@ async function main() {
   const summary = [
     "## Production cutover evidence preflight",
     "",
-    "- Explicit production target and release acknowledgement: passed",
+    "- Explicit production target: passed",
+    result.preflightOnly
+      ? "- Preflight-only mode: no release authorization or Queue reconciliation acknowledgement required; no Cloudflare operation will be run"
+      : "- Explicit production D1 migration/Worker authorization and Queue reconciliation acknowledgement: passed",
     "- Encrypted backup reference, SHA-256 format, and freshness: passed (archive bytes remain externally stored and are not downloaded by this workflow)",
     "- Time Travel bookmark, D1 migration ledger, account-wide usage, Queue configuration, and Pages project evidence: successful protected read-only workflow run verified against the exact release commit",
     "- Torn service-key permission audit: successful protected read-only workflow run verified against the exact release commit",
@@ -246,7 +255,9 @@ async function main() {
     `Restore rehearsal commit: ${result.restoreRehearsalCommit} (${result.restoreMigrationReplayFilesCompared} migration/replay files unchanged)`,
     `D1 rows used: ${result.d1RowsRead} / hard stop ${result.d1HardStopRows}; reserve ${result.d1ReleaseReserveRows}`,
     "",
-    "This preflight validates evidence references and GitHub workflow outcomes. It does not independently download or decrypt the external backup, inspect D1, inspect Cloudflare quotas, or prove the semantic correctness of operator-supplied evidence. The protected production Environment approval remains a separate required gate.",
+    result.preflightOnly
+      ? "This was a preflight-only run. It validates evidence references and GitHub workflow outcomes but performs no Cloudflare, D1, Queue, Worker, or Pages operations. A separate deployment run still requires explicit production release authorization and Queue reconciliation acknowledgement."
+      : "This preflight validates evidence references and GitHub workflow outcomes. It does not independently download or decrypt the external backup, inspect D1, inspect Cloudflare quotas, or prove the semantic correctness of operator-supplied evidence. The protected production Environment approval remains a separate required gate.",
   ].join("\n");
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
   if (summaryPath) appendFileSync(summaryPath, summary + "\n");
