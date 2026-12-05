@@ -7,15 +7,6 @@ on:
         description: Type naughty-company-dashboard to confirm the production backup target
         required: true
         type: string
-      retention_days:
-        description: Encrypted artifact retention (1-14 days)
-        required: true
-        type: choice
-        options:
-          - "14"
-          - "7"
-          - "3"
-        default: "14"
 
 permissions:
   contents: read
@@ -160,7 +151,7 @@ jobs:
             echo "- SQL export bytes: $SQL_BYTES"
             echo "- SQL export SHA-256: `$SQL_SHA256`"
             echo "- Backup artifact: encrypted with AES-256 GPG before upload"
-            echo "- Artifact retention: ${{ inputs.retention_days }} days"
+            echo "- Temporary transfer artifact retention: 1 day"
             echo "- No SQL content or signed download URL is published in logs or artifacts."
             echo "- No D1 writes, migrations, Worker deployment, or Pages deployment were performed."
           } >> "$GITHUB_STEP_SUMMARY"
