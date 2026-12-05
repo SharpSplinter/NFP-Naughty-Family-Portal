@@ -63,12 +63,16 @@ export function validateProductionCutoverInputs(env, now = new Date()) {
     errors.push("BACKUP_SHA256 must contain exactly 64 hexadecimal characters.");
   }
   parseTimestamp(env.BACKUP_CREATED_AT, "Encrypted backup creation time", nowMs, MAX_BACKUP_AGE_MS, errors);
-  parseHttpsReference(env.TIME_TRAVEL_BOOKMARK_REFERENCE, "Time Travel bookmark reference", errors);
-  parseHttpsReference(env.D1_LEDGER_REFERENCE, "Production D1 migration-ledger reference", errors);
-  parseHttpsReference(env.D1_USAGE_REFERENCE, "Account-wide D1 usage evidence reference", errors);
+  const timeTravelRunId = runIdFromReference(env.TIME_TRAVEL_BOOKMARK_REFERENCE, "Time Travel bookmark evidence reference", errors);
+  const ledgerRunId = runIdFromReference(env.D1_LEDGER_REFERENCE, "Production D1 migration-ledger evidence reference", errors);
+  const usageRunId = runIdFromReference(env.D1_USAGE_REFERENCE, "Account-wide D1 usage evidence reference", errors);
+  const queueRunId = runIdFromReference(env.QUEUE_CONFIGURATION_REVIEW_REFERENCE, "Queue configuration review evidence reference", errors);
+  const serviceKeyRunId = runIdFromReference(env.SERVICE_KEY_PERMISSION_REFERENCE, "Service-key permission evidence reference", errors);
+  const cutoverEvidenceIds = [timeTravelRunId, ledgerRunId, usageRunId, queueRunId].filter(Boolean);
+  if (new Set(cutoverEvidenceIds).size > 1) {
+    errors.push("Time Travel, D1 ledger, D1 usage, and Queue review references must point to the same successful cutover-evidence run.");
+  }
   parseTimestamp(env.D1_USAGE_CHECKED_AT, "D1 usage check time", nowMs, MAX_D1_USAGE_AGE_MS, errors);
-  parseHttpsReference(env.SERVICE_KEY_PERMISSION_REFERENCE, "Service-key permission evidence reference", errors);
-  parseHttpsReference(env.QUEUE_CONFIGURATION_REVIEW_REFERENCE, "Queue configuration review reference", errors);
 
   const rowsRead = Number(env.D1_ROWS_READ);
   const hardStop = Number(env.D1_HARD_STOP_ROWS);
@@ -111,6 +115,8 @@ export function validateProductionCutoverInputs(env, now = new Date()) {
     errors,
     candidateCommit,
     restoreRunId,
+    cutoverEvidenceRunId: cutoverEvidenceIds[0] ?? null,
+    serviceKeyRunId,
   };
 }
 
@@ -157,14 +163,18 @@ export async function verifyProductionCutoverEvidence(env, fetchImpl = fetch, no
 
   const apiRoot = `https://api.github.com/repos/${REPOSITORY}`;
   const restoreRehearsalCommit = String(env.RESTORE_REHEARSAL_COMMIT);
-  const [restoreRun, candidateCommit, releaseCommit, restoreCommit] = await Promise.all([
+  const [restoreRun, cutoverEvidenceRun, serviceKeyRun, candidateCommit, releaseCommit, restoreCommit] = await Promise.all([
     githubJson(`${apiRoot}/actions/runs/${parsed.restoreRunId}`, env.GITHUB_TOKEN, fetchImpl),
+    githubJson(`${apiRoot}/actions/runs/${parsed.cutoverEvidenceRunId}`, env.GITHUB_TOKEN, fetchImpl),
+    githubJson(`${apiRoot}/actions/runs/${parsed.serviceKeyRunId}`, env.GITHUB_TOKEN, fetchImpl),
     githubJson(`${apiRoot}/commits/${parsed.candidateCommit}`, env.GITHUB_TOKEN, fetchImpl),
     githubJson(`${apiRoot}/commits/${env.GITHUB_SHA}`, env.GITHUB_TOKEN, fetchImpl),
     githubJson(`${apiRoot}/commits/${restoreRehearsalCommit}`, env.GITHUB_TOKEN, fetchImpl),
   ]);
 
   validateRun(restoreRun, restoreRehearsalCommit, "Production-data restore rehearsal", ".github/workflows/restore-production-backup-rehearsal.yml");
+  validateRun(cutoverEvidenceRun, parsed.candidateCommit, "D1, Time Travel, Queue, and Pages evidence", ".github/workflows/production-cutover-evidence.yml");
+  validateRun(serviceKeyRun, parsed.candidateCommit, "Torn service-key permission audit", ".github/workflows/service-key-permission-audit.yml");
 
   const candidateTree = candidateCommit.commit?.tree?.sha;
   const releaseTree = releaseCommit.commit?.tree?.sha;
@@ -207,6 +217,8 @@ export async function verifyProductionCutoverEvidence(env, fetchImpl = fetch, no
     releaseCommit: env.GITHUB_SHA,
     treeSha: releaseTree,
     restoreRunId: parsed.restoreRunId,
+    cutoverEvidenceRunId: parsed.cutoverEvidenceRunId,
+    serviceKeyRunId: parsed.serviceKeyRunId,
     restoreRehearsalCommit,
     restoreMigrationReplayFilesCompared: migrationAndReplayPaths.size,
     d1RowsRead: Number(env.D1_ROWS_READ),
@@ -222,11 +234,11 @@ async function main() {
     "",
     "- Explicit production target and release acknowledgement: passed",
     "- Encrypted backup reference, SHA-256 format, and freshness: passed (archive bytes remain externally stored and are not downloaded by this workflow)",
-    "- Time Travel bookmark and D1 migration-ledger references: supplied",
-    "- Fresh account-wide D1 usage check and deployment reserve: passed",
+    "- Time Travel bookmark, D1 migration ledger, account-wide usage, Queue configuration, and Pages project evidence: successful protected read-only workflow run verified against the exact release commit",
+    "- Torn service-key permission audit: successful protected read-only workflow run verified against the exact release commit",
+    "- D1 usage check freshness and deployment reserve: passed",
     "- Restore rehearsal: successful local-SQLite run verified, with every release migration and the replay script blob-identical to the rehearsed commit",
     "- Candidate source tree: matches the main release commit exactly",
-    "- Service-key permission and Queue configuration review references: supplied",
     "- No Cloudflare API, D1, or Queue API calls were made by this preflight",
     "",
     `Candidate commit: ${result.candidateCommit}`,
