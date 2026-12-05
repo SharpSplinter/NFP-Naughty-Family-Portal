@@ -50,7 +50,7 @@ assert.ok(
   "The read-only evidence workflow must not deploy or apply migrations."
 );
 assert.ok(pagesWorkflow.includes("workflow_dispatch:"));
-assert.ok(!/^\\s{2}(?:push|pull_request):/m.test(pagesWorkflow), "Pages deploy must remain manual-only.");
+assert.ok(!pagesWorkflow.includes("\n  push:") && !pagesWorkflow.includes("\n  pull_request:"), "Pages deploy must remain manual-only.");
 assert.ok(pagesWorkflow.includes("environment:\n      name: production"));
 assert.ok(pagesWorkflow.includes("I approve production Pages deployment"));
 assert.ok(pagesWorkflow.includes("worker_deployment_run_url"));
