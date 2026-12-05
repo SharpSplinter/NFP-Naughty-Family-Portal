@@ -151,7 +151,7 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: 6c03b978ed9a59adc3f61c715bdad45c
           command: pages deploy dist --project-name=naughtyfamily --branch=main
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          gitHubToken: ${{ github.token }}
 
       - name: Verify production Pages and Worker health
         run: |
