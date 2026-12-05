@@ -46,6 +46,21 @@ jobs:
             process.exit(1);
           }
 
+          const describe = (value, depth = 0) => {
+            if (Array.isArray(value)) {
+              return { type: "array", length: value.length, firstItem: value.length ? describe(value[0], depth + 1) : null };
+            }
+            if (value && typeof value === "object") {
+              if (depth >= 3) return { type: "object" };
+              return Object.fromEntries(Object.entries(value).map(([name, child]) => [
+                name,
+                child && typeof child === "object" ? describe(child, depth + 1) : typeof child,
+              ]));
+            }
+            return typeof value;
+          };
+          console.log("Torn key/info response schema (field names and value types only):", JSON.stringify(describe(body)));
+
           const info = body.info ?? {};
           const access = info.access ?? {};
           const accessType = typeof access === "string"
