@@ -170,6 +170,9 @@ async function main() {
   assert(pages.production_branch === "main", "Cloudflare Pages production branch is not main.");
   assert(String(pages.source?.config?.repo_id ?? "") === REPOSITORY_ID, "Cloudflare Pages project is not linked to the current GitHub repository ID.");
   assert(pages.deployment_configs?.production?.env_vars?.VITE_API_BASE_URL?.value === WORKER_URL, "Cloudflare Pages production API base URL does not target the production Worker.");
+  assert(pages.source?.config?.production_deployments_enabled === false, "Automatic Pages production deployments must remain disabled.");
+  assert(pages.source?.config?.deployments_enabled === false, "Automatic Pages deployments must remain disabled.");
+  assert(pages.source?.config?.preview_deployment_setting === "none", "Pages preview deployments must remain disabled.");
 
   const latestPageDeployment = pages.latest_deployment?.created_on ?? null;
   const report = {
@@ -209,6 +212,8 @@ async function main() {
       repository_id_matches: true,
       api_base_url: WORKER_URL,
       automatic_production_deployments_enabled: Boolean(pages.source?.config?.production_deployments_enabled),
+      automatic_deployments_enabled: Boolean(pages.source?.config?.deployments_enabled),
+      preview_deployment_setting: pages.source?.config?.preview_deployment_setting ?? null,
       latest_deployment_at: latestPageDeployment,
       latest_deployment_commit: pages.latest_deployment?.deployment_trigger?.metadata?.commit_hash ?? null,
     },
@@ -226,7 +231,7 @@ async function main() {
     `- Account-wide D1 rows written: ${rowsWritten.toLocaleString("en-US")} / 100,000 daily limit; below the 95,000 urgent threshold`,
     "- Production Worker Queue binding and both consumer configurations match wrangler.toml.",
     "- Main Queue and DLQ backlog counts and bytes are both zero.",
-    `- Pages project ${PAGES_NAME} has the expected domain, main branch, current repository ID, and production Worker API URL.`,
+    `- Pages project ${PAGES_NAME} has the expected domain, main branch, current repository ID, and production Worker API URL; automatic and preview deployments remain disabled.`,
     `- Latest Pages deployment: ${latestPageDeployment ?? "not available"}; automatic production deployments are disabled.`,
     "- No D1 writes, migrations, Queue changes, Worker deployments, or Pages deployments were performed.",
     "",
