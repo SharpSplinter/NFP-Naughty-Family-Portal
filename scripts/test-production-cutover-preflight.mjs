@@ -8,6 +8,7 @@ import {
 const workflow = readFileSync(".github/workflows/worker-deploy.yml", "utf8");
 const restoreWorkflow = readFileSync(".github/workflows/restore-production-backup-rehearsal.yml", "utf8");
 const evidenceWorkflow = readFileSync(".github/workflows/production-cutover-evidence.yml", "utf8");
+const pagesWorkflow = readFileSync(".github/workflows/manual-pages-deploy.yml", "utf8");
 assert.match(restoreWorkflow, /workflow_dispatch:/);
 assert.match(restoreWorkflow, /environment:\s+name: production-backup/);
 assert.match(restoreWorkflow, /PRODUCTION_D1_BACKUP_URL/);
@@ -48,6 +49,17 @@ assert.ok(
   !evidenceWorkflow.includes("wrangler d1 migrations apply"),
   "The read-only evidence workflow must not deploy or apply migrations."
 );
+assert.match(pagesWorkflow, /workflow_dispatch:/);
+assert.doesNotMatch(pagesWorkflow, /^\\s{2}(?:push|pull_request):/m);
+assert.match(pagesWorkflow, /environment:\\s+name: production/);
+assert.match(pagesWorkflow, /I approve production Pages deployment/);
+assert.match(pagesWorkflow, /worker_deployment_run_url/);
+assert.match(pagesWorkflow, /actions\\/runs\\/\(\\d\+\)/);
+assert.match(pagesWorkflow, /command: pages deploy dist --project-name=naughtyfamily --branch=main/);
+assert.match(pagesWorkflow, /preview_deployment_setting/);
+assert.match(pagesWorkflow, /production_deployments_enabled/);
+assert.match(pagesWorkflow, /naughtyfamily-api\\.kboone801\\.workers\\.dev/);
+assert.doesNotMatch(pagesWorkflow, /CLOUDFLARE_ACCOUNT_ID|staging|preview branch/);
 
 const now = new Date("2026-11-17T04:00:00.000Z");
 const candidate = "a".repeat(40);
