@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-export const REPOSITORY = "SharpSplinter/Naughty-Company-Dashboard";
+export const REPOSITORY = "SharpSplinter/NFP-Naughty-Family-Portal";
 const HEX_40 = /^[a-f0-9]{40}$/i;
 const HEX_64 = /^[a-f0-9]{64}$/i;
 const MAX_BACKUP_AGE_MS = 24 * 60 * 60 * 1000;
