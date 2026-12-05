@@ -98,7 +98,7 @@ try {
   ]
   const worker = require(join(temp, "worker/index.js")).default
   const { buildGlobalStarIncomeBuffers, mergeGlobalStarIncomeBuffers, resolveStarIncomeProgress, isExpectedWeeklyStarIncomeSchedule, isBeforeWeeklyStarIncomeScheduleChange } = require(join(temp, "lib/company/star-income-buffers.js"))
-  const { assertCompanySnapshotCompleteness, parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } = require(join(temp, "worker/company-snapshot.js"))
+  const { assertCompanySnapshotCompleteness, companySnapshotReportingDay, parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } = require(join(temp, "worker/company-snapshot.js"))
   const { dailyReportingDay, dailyCacheTtlSeconds, cacheableDailySnapshotTables, withDailySnapshotReadCache } = require(join(temp, "worker/daily-read-cache.js"))
   const { D1RequestReadMeter, buildFirstRowSql } = require(join(temp, "worker/d1-read-accounting.js"))
   const { SESSION_ACCESS_SQL, loadSessionAccess, sessionAccessIsDenied, readAutomationPreferences, DEFAULT_AUTOMATION_PREFERENCES, reserveHalloweenRequestSlot } = require(join(temp, "worker/d1-optimizations.js"))
@@ -2322,6 +2322,10 @@ try {
       .match(/"([^"]+)"/g)?.map((value) => value.slice(1, -1)) ?? []
     assert.ok(configuredCrons.includes("10 18 * * *"), "daily company profile/history collection remains at 18:10 UTC")
     assert.ok(configuredCrons.includes("10 0 * * *"), "daily global Torn company CSV snapshot runs at 00:10 UTC")
+    assert.equal(companySnapshotReportingDay("2026-12-06T00:10:00.000Z"), "2026-12-05", "Sunday 00:10 UTC / Saturday 19:10 EST captures Saturday's company day")
+    assert.equal(companySnapshotReportingDay("2026-12-05T00:10:00.000Z"), "2026-12-04", "Saturday 00:10 UTC / Friday 19:10 EST belongs to Friday's company day")
+    assert.throws(() => companySnapshotReportingDay("not-a-date"), /timestamp is invalid/)
+    assert.match(workerSource, /companySnapshotReportingDay\(scheduledAt\)/, "global CSV persistence must use the explicit company-day reporting key")
     assert.ok(configuredCrons.includes("10 0 * * 1"), "weekly faction directory and star counts remain Monday 00:10 UTC / Sunday 19:10 EST")
     assert.ok(configuredCrons.includes("*/5 * * * *"), "the Halloween five-minute scheduler remains configured")
     const scheduledStart = workerSource.indexOf("async function runScheduledAutomation")
