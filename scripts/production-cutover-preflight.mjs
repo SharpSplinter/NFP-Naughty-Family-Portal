@@ -173,8 +173,8 @@ export async function verifyProductionCutoverEvidence(env, fetchImpl = fetch, no
   ]);
 
   validateRun(restoreRun, restoreRehearsalCommit, "Production-data restore rehearsal", ".github/workflows/restore-production-backup-rehearsal.yml");
-  validateRun(cutoverEvidenceRun, parsed.candidateCommit, "D1, Time Travel, Queue, and Pages evidence", ".github/workflows/production-cutover-evidence.yml");
-  validateRun(serviceKeyRun, parsed.candidateCommit, "Torn service-key permission audit", ".github/workflows/service-key-permission-audit.yml");
+  validateRun(cutoverEvidenceRun, env.GITHUB_SHA, "D1, Time Travel, Queue, and Pages evidence", ".github/workflows/production-cutover-evidence.yml");
+  validateRun(serviceKeyRun, env.GITHUB_SHA, "Torn service-key permission audit", ".github/workflows/service-key-permission-audit.yml");
 
   const candidateTree = candidateCommit.commit?.tree?.sha;
   const releaseTree = releaseCommit.commit?.tree?.sha;
