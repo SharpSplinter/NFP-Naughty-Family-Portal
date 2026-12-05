@@ -35,7 +35,7 @@ function parseTimestamp(value, name, nowMs, maxAgeMs, errors) {
 
 function runIdFromReference(value, name, errors) {
   const match = String(value ?? "").match(
-    /^https:\/\/github\.com\/SharpSplinter\/Naughty-Company-Dashboard\/actions\/runs\/(\d+)\/?$/
+    /^https:\/\/github\.com\/SharpSplinter\/NFP-Naughty-Family-Portal\/actions\/runs\/(\d+)\/?$/
   );
   if (!match) {
     errors.push(`${name} must be a GitHub Actions run URL in this repository.`);
