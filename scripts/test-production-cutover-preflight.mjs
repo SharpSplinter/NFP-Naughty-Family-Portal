@@ -7,6 +7,7 @@ import {
 
 const workflow = readFileSync(".github/workflows/worker-deploy.yml", "utf8");
 const restoreWorkflow = readFileSync(".github/workflows/restore-production-backup-rehearsal.yml", "utf8");
+const evidenceWorkflow = readFileSync(".github/workflows/production-cutover-evidence.yml", "utf8");
 assert.match(restoreWorkflow, /workflow_dispatch:/);
 assert.match(restoreWorkflow, /environment:\s+name: production-backup/);
 assert.match(restoreWorkflow, /PRODUCTION_D1_BACKUP_URL/);
@@ -38,6 +39,15 @@ const firstCloudflarePosition = workflow.indexOf("uses: cloudflare/wrangler-acti
 assert.ok(preflightPosition >= 0 && firstCloudflarePosition > preflightPosition,
   "Evidence preflight must run before the first Cloudflare action.");
 assert.match(workflow, /confirm_target == 'naughtyfamily-api'/);
+assert.match(evidenceWorkflow, /workflow_dispatch:/);
+assert.match(evidenceWorkflow, /environment:\s+name: production/);
+assert.match(evidenceWorkflow, /production-cutover-evidence\.mjs/);
+assert.ok(
+  !evidenceWorkflow.includes("cloudflare/wrangler-action@v4") &&
+  !evidenceWorkflow.includes("pages deploy") &&
+  !evidenceWorkflow.includes("wrangler d1 migrations apply"),
+  "The read-only evidence workflow must not deploy or apply migrations."
+);
 
 const now = new Date("2026-11-17T04:00:00.000Z");
 const candidate = "a".repeat(40);
@@ -54,15 +64,15 @@ function validEnv() {
     BACKUP_REFERENCE: "https://backup.example.invalid/ncd/prod-2026-11-17.enc",
     BACKUP_SHA256: "b".repeat(64),
     BACKUP_CREATED_AT: "2026-11-17T03:00:00.000Z",
-    TIME_TRAVEL_BOOKMARK_REFERENCE: "https://dash.cloudflare.com/example/d1/bookmark/abc",
-    D1_LEDGER_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/100",
-    D1_USAGE_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/101",
+    TIME_TRAVEL_BOOKMARK_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/105",
+    D1_LEDGER_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/105",
+    D1_USAGE_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/105",
     D1_USAGE_CHECKED_AT: "2026-11-17T03:55:00.000Z",
     D1_ROWS_READ: "3500000",
     D1_HARD_STOP_ROWS: "4000000",
     D1_RELEASE_RESERVE_ROWS: "100000",
-    SERVICE_KEY_PERMISSION_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/102",
-    QUEUE_CONFIGURATION_REVIEW_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/103",
+    SERVICE_KEY_PERMISSION_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/106",
+    QUEUE_CONFIGURATION_REVIEW_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/105",
     RESTORE_REHEARSAL_RUN_URL: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/104",
     RESTORE_REHEARSAL_COMMIT: restoreCommitSha,
     CANDIDATE_COMMIT: candidate,
@@ -115,10 +125,30 @@ const successfulRestoreRun = {
   repository: { full_name: "SharpSplinter/NFP-Naughty-Family-Portal" },
   path: ".github/workflows/restore-production-backup-rehearsal.yml",
 };
+const successfulCutoverEvidenceRun = {
+  status: "completed",
+  conclusion: "success",
+  event: "workflow_dispatch",
+  head_branch: "main",
+  head_sha: release,
+  repository: { full_name: "SharpSplinter/NFP-Naughty-Family-Portal" },
+  path: ".github/workflows/production-cutover-evidence.yml",
+};
+const successfulServiceKeyRun = {
+  status: "completed",
+  conclusion: "success",
+  event: "workflow_dispatch",
+  head_branch: "main",
+  head_sha: release,
+  repository: { full_name: "SharpSplinter/NFP-Naughty-Family-Portal" },
+  path: ".github/workflows/service-key-permission-audit.yml",
+};
 
 const fakeFetch = async url => {
   const value = String(url);
   if (value.endsWith("/actions/runs/104")) return jsonResponse(successfulRestoreRun);
+  if (value.endsWith("/actions/runs/105")) return jsonResponse(successfulCutoverEvidenceRun);
+  if (value.endsWith("/actions/runs/106")) return jsonResponse(successfulServiceKeyRun);
   if (value.endsWith("/commits/" + candidate) || value.endsWith("/commits/" + release)) {
     return jsonResponse({ commit: { tree: { sha: treeSha } } });
   }
@@ -152,6 +182,8 @@ assert.equal(verified.candidateCommit, candidate);
 assert.equal(verified.releaseCommit, release);
 assert.equal(verified.treeSha, treeSha);
 assert.equal(verified.restoreRehearsalCommit, restoreCommitSha);
+assert.equal(verified.cutoverEvidenceRunId, "105");
+assert.equal(verified.serviceKeyRunId, "106");
 assert.equal(verified.restoreMigrationReplayFilesCompared, 2);
 assert.equal(verified.d1RowsRead, 3500000);
 
@@ -194,4 +226,22 @@ await assert.rejects(
   /Restore rehearsal is stale; migration\/replay files changed after it ran/,
 );
 
-console.log("PASS production cutover preflight: production authorization, backup checksum/freshness, D1 usage freshness and reserve, queue authorization, restore rehearsal, candidate/main tree identity, and unchanged restore migration/replay files.");
+const wrongHardStop = validEnv();
+wrongHardStop.D1_HARD_STOP_ROWS = "5000000";
+assert.ok(validateProductionCutoverInputs(wrongHardStop, now).errors.some(x => x.includes("fixed 4,000,000-row")));
+const tooSmallReserve = validEnv();
+tooSmallReserve.D1_RELEASE_RESERVE_ROWS = "50000";
+assert.ok(validateProductionCutoverInputs(tooSmallReserve, now).errors.some(x => x.includes("at least 100,000")));
+
+const failedEvidenceFetch = async url => {
+  if (String(url).endsWith("/actions/runs/105")) {
+    return jsonResponse({ ...successfulCutoverEvidenceRun, conclusion: "failure" });
+  }
+  return fakeFetch(url);
+};
+await assert.rejects(
+  verifyProductionCutoverEvidence(validEnv(), failedEvidenceFetch, now),
+  /D1, Time Travel, Queue, and Pages evidence must be a completed successful/,
+);
+
+console.log("PASS production cutover preflight: production authorization, backup checksum/freshness, fixed D1 hard stop and reserve, live evidence workflow, service-key audit, restore rehearsal, candidate/main tree identity, and unchanged restore migration/replay files.");

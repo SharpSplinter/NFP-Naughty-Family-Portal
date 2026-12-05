@@ -1,0 +1,37 @@
+name: Collect production cutover evidence (read-only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-cutover-evidence
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact main release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Collect live D1, Time Travel, Queue, and Pages evidence
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/production-cutover-evidence.mjs
+
+      - name: Retain sanitized cutover evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-cutover-evidence
+          path: production-cutover-evidence.json
+          if-no-files-found: error
+          retention-days: 7
