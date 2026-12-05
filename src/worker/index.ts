@@ -4783,7 +4783,9 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   if (!env.DB) return
   const db = requireDb(env)
   const isDailyCompanyCaptureWindow = controller.cron.trim() === "10 18 * * *"
-  // Monday 00:10 UTC is Sunday 19:10 EST (UTC-5), after Torn's Sunday reset.
+  // Torn publishes its global company CSV around midnight TCT; capture just after it.
+  const isDailyGlobalCompanySnapshotWindow = controller.cron.trim() === "10 0 * * *"
+  // Monday 00:10 UTC is Sunday 19:10 EST (UTC-5), for the faction directory/star-count lock-in.
   const isWeeklyStarIncomeBufferWindow = controller.cron.trim() === "10 0 * * 1"
   const startedAt = new Date(controller.scheduledTime).toISOString()
   const factionDirectoryLimit = isWeeklyStarIncomeBufferWindow ? 250 : 35
@@ -4796,9 +4798,10 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   try { await ensureAutomationSchema(env) } catch {
     const fallbackTasks: Promise<unknown>[] = [
       isDailyCompanyCaptureWindow ? refreshRankingProfiles(env, true, { cron: controller.cron, scheduledTime: controller.scheduledTime }) : emptyCompanyRefresh,
-      isWeeklyStarIncomeBufferWindow ? captureWeeklyFactionCounts() : refreshDirectory(),
+      isWeeklyStarIncomeBufferWindow ? captureWeeklyFactionCounts()
+        : isDailyGlobalCompanySnapshotWindow ? Promise.resolve(null) : refreshDirectory(),
     ]
-    if (isDailyCompanyCaptureWindow) fallbackTasks.push(captureDailyGlobalCompanySnapshot(env, startedAt))
+    if (isDailyGlobalCompanySnapshotWindow) fallbackTasks.push(captureDailyGlobalCompanySnapshot(env, startedAt))
     await Promise.allSettled(fallbackTasks)
     return
   }
@@ -4806,9 +4809,10 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   await db.prepare("INSERT INTO automation_runs (run_id, trigger_name, status, started_at) VALUES (?, ?, 'running', ?)").bind(runId, controller.cron || "scheduled", startedAt).run()
   const tasks: Promise<unknown>[] = [
     isDailyCompanyCaptureWindow ? refreshRankingProfiles(env, true, { cron: controller.cron, scheduledTime: controller.scheduledTime }) : emptyCompanyRefresh,
-    isWeeklyStarIncomeBufferWindow ? captureWeeklyFactionCounts() : refreshDirectory(),
+    isWeeklyStarIncomeBufferWindow ? captureWeeklyFactionCounts()
+      : isDailyGlobalCompanySnapshotWindow ? Promise.resolve(null) : refreshDirectory(),
   ]
-  if (isDailyCompanyCaptureWindow) tasks.push(captureDailyGlobalCompanySnapshot(env, startedAt))
+  if (isDailyGlobalCompanySnapshotWindow) tasks.push(captureDailyGlobalCompanySnapshot(env, startedAt))
   const results = await Promise.allSettled(tasks)
   let staleRuleFailures = 0
   let digestFailures = 0

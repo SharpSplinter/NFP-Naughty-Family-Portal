@@ -2307,22 +2307,24 @@ try {
     assert.throws(() => weeklyFactionReportingDay("not-a-date"), /timestamp is invalid/)
   })
 
-  await test("daily global company ranks use the 18:10 UTC reporting boundary", () => {
+  await test("daily global company ranks use the 00:10 UTC snapshot window", () => {
     const workerSource = readFileSync(join(root, "src/worker/index.ts"), "utf8")
     const wranglerSource = readFileSync(join(root, "wrangler.toml"), "utf8")
     const configuredCrons = wranglerSource.match(/crons\s*=\s*\[([^\]]*)\]/)?.[1]
       .match(/"([^"]+)"/g)?.map((value) => value.slice(1, -1)) ?? []
-    assert.ok(configuredCrons.includes("10 18 * * *"), "daily company collection remains at 18:10 UTC")
+    assert.ok(configuredCrons.includes("10 18 * * *"), "daily company profile/history collection remains at 18:10 UTC")
+    assert.ok(configuredCrons.includes("10 0 * * *"), "daily global Torn company CSV snapshot runs at 00:10 UTC")
     assert.ok(configuredCrons.includes("10 0 * * 1"), "weekly faction directory and star counts remain Monday 00:10 UTC / Sunday 19:10 EST")
     assert.ok(configuredCrons.includes("*/5 * * * *"), "the Halloween five-minute scheduler remains configured")
-    assert.equal(configuredCrons.includes("10 0 * * *"), false, "the old daily midnight verifier is retired")
     const scheduledStart = workerSource.indexOf("async function runScheduledAutomation")
     const scheduledEnd = workerSource.indexOf("type AdminRefreshEndpoint", scheduledStart)
     const scheduled = workerSource.slice(scheduledStart, scheduledEnd)
     assert.match(scheduled, /controller\.cron\.trim\(\) === "10 18 \* \* \*"/)
+    assert.match(scheduled, /controller\.cron\.trim\(\) === "10 0 \* \* \*"/)
     assert.match(scheduled, /controller\.cron\.trim\(\) === "10 0 \* \* 1"/)
     assert.match(scheduled, /isDailyCompanyCaptureWindow \? refreshRankingProfiles\(env, true/)
-    assert.match(scheduled, /isDailyCompanyCaptureWindow\) tasks\.push\(captureDailyGlobalCompanySnapshot\(env, startedAt\)\)/)
+    assert.match(scheduled, /isDailyGlobalCompanySnapshotWindow \? Promise\.resolve\(null\) : refreshDirectory\(\)/)
+    assert.match(scheduled, /isDailyGlobalCompanySnapshotWindow\) tasks\.push\(captureDailyGlobalCompanySnapshot\(env, startedAt\)\)/)
     assert.doesNotMatch(scheduled, /startGlobalRankingRefresh/, "the weekly page collector is no longer scheduled")
     assert.match(workerSource, /https:\/\/api\.torn\.com\/v2\/company\/snapshot/)
     assert.match(workerSource, /rankTrackedCompanySnapshotRows\(companies, trackedIds\)/)

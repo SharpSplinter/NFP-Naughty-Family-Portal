@@ -111,7 +111,7 @@ async function loadDailyCompanySummary(env, headers, discordUserId, reportingDay
       starIncomeBuffers = Array.isArray(benchmarkPayload.starIncomeBuffers) ? benchmarkPayload.starIncomeBuffers : [];
     }
   } catch {
-    // Keep the rest of the summary available when the saved weekly benchmark cannot be read.
+    // Keep the rest of the summary available when the daily global income benchmark cannot be read.
   }
 
   const blocks = [];
