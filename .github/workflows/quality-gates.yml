@@ -40,6 +40,7 @@ jobs:
       - name: Check production deployment and backup rehearsal syntax
         run: |
           node --check scripts/production-cutover-preflight.mjs
+          node --check scripts/production-cutover-evidence.mjs
           node --check scripts/test-production-cutover-preflight.mjs
           python3 -m py_compile scripts/replay-production-backup-migrations.py scripts/test-production-backup-migration-replay.py
       - name: Run backend regression suite
