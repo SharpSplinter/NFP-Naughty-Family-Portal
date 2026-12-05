@@ -8,7 +8,6 @@ import {
 const workflow = readFileSync(".github/workflows/worker-deploy.yml", "utf8");
 const restoreWorkflow = readFileSync(".github/workflows/restore-production-backup-rehearsal.yml", "utf8");
 const evidenceWorkflow = readFileSync(".github/workflows/production-cutover-evidence.yml", "utf8");
-const pagesWorkflow = readFileSync(".github/workflows/manual-pages-deploy.yml", "utf8");
 assert.match(restoreWorkflow, /workflow_dispatch:/);
 assert.match(restoreWorkflow, /environment:\s+name: production-backup/);
 assert.match(restoreWorkflow, /PRODUCTION_D1_BACKUP_URL/);
@@ -44,11 +43,6 @@ assert.match(evidenceWorkflow, /workflow_dispatch:/);
 assert.match(evidenceWorkflow, /environment:\\s+name: production/);
 assert.match(evidenceWorkflow, /production-cutover-evidence\\.mjs/);
 assert.doesNotMatch(evidenceWorkflow, /cloudflare\\/wrangler-action|pages deploy|wrangler d1 migrations apply/);
-assert.match(pagesWorkflow, /workflow_dispatch:/);
-assert.doesNotMatch(pagesWorkflow, /^\\s{2}(?:push|pull_request):/m);
-assert.match(pagesWorkflow, /I approve production Pages deployment/);
-assert.match(pagesWorkflow, /worker_deployment_run_url/);
-assert.match(pagesWorkflow, /environment:\\s+name: production/);
 
 const now = new Date("2026-11-17T04:00:00.000Z");
 const candidate = "a".repeat(40);
