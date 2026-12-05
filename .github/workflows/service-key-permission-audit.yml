@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Check service key against Torn key/info (read-only)
+      - name: Check service key access and faction association (read-only)
         env:
           TORN_API_KEY_SERVICE: ${{ secrets.TORN_API_KEY_SERVICE }}
         shell: bash
@@ -30,33 +30,42 @@ jobs:
             process.exit(1);
           }
 
-          const url = new URL("https://api.torn.com/key/");
-          url.searchParams.set("selections", "info");
-          url.searchParams.set("key", key);
-
-          const response = await fetch(url, {
-            headers: { accept: "application/json" },
-            signal: AbortSignal.timeout(15000),
-          });
-          const body = await response.json().catch(() => null);
-
-          if (!response.ok || !body || body.error) {
-            const code = body?.error?.code ?? "unknown";
-            console.error(`Torn key/info failed: HTTP ${response.status}; API error code=${code}. Response details suppressed.`);
-            process.exit(1);
+          async function tornGet(path, selections) {
+            const url = new URL(path, "https://api.torn.com");
+            url.searchParams.set("selections", selections);
+            url.searchParams.set("key", key);
+            const response = await fetch(url, {
+              headers: { accept: "application/json" },
+              signal: AbortSignal.timeout(15000),
+            });
+            const body = await response.json().catch(() => null);
+            if (!response.ok || !body || body.error) {
+              const code = body?.error?.code ?? "unknown";
+              throw new Error(`Torn read-only ${selections} request failed: HTTP ${response.status}; API error code=${code}.`);
+            }
+            return body;
           }
 
-          const info = body.info ?? {};
-          const access = info.access ?? {};
-          const accessType = typeof access === "string"
-            ? access
-            : String(access.type ?? access.level ?? "");
-          const factionId = String(info.user?.faction_id ?? info.faction_id ?? "");
+          const info = await tornGet("/key/", "info");
+          const accessType = String(info.access_type ?? "");
+          const accessLevel = Number(info.access_level);
+          const selections = info.selections ?? {};
+          const hasFactionMembers = Array.isArray(selections.faction) && selections.faction.includes("members");
+          const hasCompanyProfile = Array.isArray(selections.company) && selections.company.includes("profile");
+          const hasUserJob = Array.isArray(selections.user) && selections.user.includes("job");
 
-          console.log(`Torn key/info -> HTTP ${response.status}; accessType=${accessType || "not returned"}; factionId=${factionId || "not returned"}`);
+          const faction = await tornGet("/faction/", "basic");
+          const factionId = String(faction.ID ?? faction.faction_id ?? faction.id ?? "");
+
+          console.log(
+            `Torn service key audit -> access_type=${accessType || "not returned"}; access_level=${Number.isFinite(accessLevel) ? accessLevel : "not returned"}; factionId=${factionId || "not returned"}; required selections: faction.members=${hasFactionMembers}, company.profile=${hasCompanyProfile}, user.job=${hasUserJob}`
+          );
 
           if (accessType.toLowerCase() !== "full access") {
             throw new Error("Service key is not Full Access; production service-key gate failed.");
+          }
+          if (!hasFactionMembers || !hasCompanyProfile || !hasUserJob) {
+            throw new Error("Service key is missing one or more required faction, company, or user selections.");
           }
           if (factionId !== "8317") {
             throw new Error("Service key owner is not currently verified in Naughty Souls (faction 8317).");
@@ -67,10 +76,11 @@ jobs:
               [
                 "## Torn service-key permission audit",
                 "",
-                "- Read-only Torn key/info request: passed",
+                "- Read-only Torn key/info and faction/basic requests: passed",
                 "- Access tier: Full Access",
+                "- Required selections: faction.members, company.profile, user.job",
                 "- Owner faction: Naughty Souls (8317)",
-                "- API key value and raw response: not logged or retained",
+                "- API key value and raw responses: not logged or retained",
                 "- No D1, Cloudflare, Worker, Pages, or Queue operations were performed.",
                 "",
               ].join("\n")
