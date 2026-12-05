@@ -103,6 +103,17 @@ async function loadDailyCompanySummary(env, headers, discordUserId, reportingDay
     // The rest of the summary remains useful when the shared ranking cache is unavailable.
   }
 
+  let starIncomeBuffers = [];
+  try {
+    const benchmarkResponse = await dashboardFetch(env, "/api/faction/directors", { headers, signal: AbortSignal.timeout(8000) }, "dashboard_star_income_buffers_timeout");
+    if (benchmarkResponse.ok) {
+      const benchmarkPayload = await dashboardJson(benchmarkResponse, "dashboard_star_income_buffers_timeout");
+      starIncomeBuffers = Array.isArray(benchmarkPayload.starIncomeBuffers) ? benchmarkPayload.starIncomeBuffers : [];
+    }
+  } catch {
+    // Keep the rest of the summary available when the saved weekly benchmark cannot be read.
+  }
+
   const blocks = [];
   const statesToSave = [];
   for (const savedCompany of companies) {
@@ -144,8 +155,8 @@ async function loadDailyCompanySummary(env, headers, discordUserId, reportingDay
       companyType: String(savedCompany.company_type ?? savedCompany.companyType ?? cachedSelf?.companyType ?? ""),
       companyTypeId: cachedSelf?.companyTypeId ?? cachedSelf?.company_type_id ?? cachedSelf?.typeId ?? null
     };
-    const metrics = summaryMetricValues(currentPoint, rankingRows, companyMeta);
-    let previousMetrics = summaryMetricValues(previousPoint, rankingRows, companyMeta);
+    const metrics = summaryMetricValues(currentPoint, rankingRows, companyMeta, starIncomeBuffers);
+    let previousMetrics = summaryMetricValues(previousPoint, rankingRows, companyMeta, starIncomeBuffers);
     if (storedPrevious) {
       previousMetrics = {
         ...previousMetrics,
