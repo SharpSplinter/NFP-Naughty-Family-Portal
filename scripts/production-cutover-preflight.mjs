@@ -80,16 +80,16 @@ export function validateProductionCutoverInputs(env, now = new Date()) {
   if (!Number.isSafeInteger(rowsRead) || rowsRead < 0) {
     errors.push("D1_ROWS_READ must be a non-negative integer from the fresh account-wide usage check.");
   }
-  if (!Number.isSafeInteger(hardStop) || hardStop < 1) {
-    errors.push("D1_HARD_STOP_ROWS must be a positive integer matching the account's daily hard stop.");
+  if (!Number.isSafeInteger(hardStop) || hardStop !== 4_000_000) {
+    errors.push("D1_HARD_STOP_ROWS must be the project's fixed 4,000,000-row production cutover stop.");
   }
-  if (!Number.isSafeInteger(reserve) || reserve < 1) {
-    errors.push("D1_RELEASE_RESERVE_ROWS must be a positive integer reserved for the deployment window.");
+  if (!Number.isSafeInteger(reserve) || reserve < 100_000) {
+    errors.push("D1_RELEASE_RESERVE_ROWS must preserve at least 100,000 rows for the deployment window.");
   }
   if (
     Number.isSafeInteger(rowsRead) && rowsRead >= 0 &&
-    Number.isSafeInteger(hardStop) && hardStop > 0 &&
-    Number.isSafeInteger(reserve) && reserve > 0 &&
+    Number.isSafeInteger(hardStop) && hardStop === 4_000_000 &&
+    Number.isSafeInteger(reserve) && reserve >= 100_000 &&
     rowsRead + reserve > hardStop
   ) {
     errors.push("Current D1 reads plus the reserved deployment budget exceed the declared hard stop.");
