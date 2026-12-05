@@ -107,6 +107,8 @@ jobs:
           if (String(project.source?.config?.repo_id ?? "") !== "1410860936") fail("Pages project is not linked to the current GitHub repository.");
           if (project.deployment_configs?.production?.env_vars?.VITE_API_BASE_URL?.value !== "https://naughtyfamily-api.kboone801.workers.dev") fail("Pages production API URL does not target the production Worker.");
           if (project.source?.config?.production_deployments_enabled !== false) fail("Automatic Pages production deployments must remain disabled.");
+          if (project.source?.config?.deployments_enabled !== false) fail("Automatic Pages deployments must remain disabled.");
+          if (project.source?.config?.preview_deployment_setting !== "none") fail("Pages preview deployments must remain disabled.");
 
           console.log("Pages target, main branch, repository link, production API URL, manual-only configuration, and successful same-commit Worker deployment verified.");
           await import("node:fs/promises").then(({ appendFile }) =>
