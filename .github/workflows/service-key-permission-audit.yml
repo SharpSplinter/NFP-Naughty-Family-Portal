@@ -1,0 +1,79 @@
+name: Verify Torn service API key permissions
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: torn-service-key-permission-audit
+  cancel-in-progress: false
+
+jobs:
+  verify-service-key:
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check service key against Torn key/info (read-only)
+        env:
+          TORN_API_KEY_SERVICE: ${{ secrets.TORN_API_KEY_SERVICE }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const key = process.env.TORN_API_KEY_SERVICE;
+          if (!key) {
+            console.error("Required TORN_API_KEY_SERVICE Actions secret is missing.");
+            process.exit(1);
+          }
+
+          const url = new URL("https://api.torn.com/key/");
+          url.searchParams.set("selections", "info");
+          url.searchParams.set("key", key);
+
+          const response = await fetch(url, {
+            headers: { accept: "application/json" },
+            signal: AbortSignal.timeout(15000),
+          });
+          const body = await response.json().catch(() => null);
+
+          if (!response.ok || !body || body.error) {
+            const code = body?.error?.code ?? "unknown";
+            console.error(`Torn key/info failed: HTTP ${response.status}; API error code=${code}. Response details suppressed.`);
+            process.exit(1);
+          }
+
+          const info = body.info ?? {};
+          const access = info.access ?? {};
+          const accessType = typeof access === "string"
+            ? access
+            : String(access.type ?? access.level ?? "");
+          const factionId = String(info.user?.faction_id ?? info.faction_id ?? "");
+
+          console.log(`Torn key/info -> HTTP ${response.status}; accessType=${accessType || "not returned"}; factionId=${factionId || "not returned"}`);
+
+          if (accessType.toLowerCase() !== "full access") {
+            throw new Error("Service key is not Full Access; production service-key gate failed.");
+          }
+          if (factionId !== "8317") {
+            throw new Error("Service key owner is not currently verified in Naughty Souls (faction 8317).");
+          }
+
+          await import("node:fs/promises").then(({ appendFile }) =>
+            appendFile(process.env.GITHUB_STEP_SUMMARY,
+              [
+                "## Torn service-key permission audit",
+                "",
+                "- Read-only Torn key/info request: passed",
+                "- Access tier: Full Access",
+                "- Owner faction: Naughty Souls (8317)",
+                "- API key value and raw response: not logged or retained",
+                "- No D1, Cloudflare, Worker, Pages, or Queue operations were performed.",
+                "",
+              ].join("\n")
+            )
+          );
+          NODE
