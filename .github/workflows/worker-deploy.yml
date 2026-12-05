@@ -11,12 +11,15 @@ on:
         type: choice
         options:
           - naughtyfamily-api
-      release_authorization:
-        description: Explicitly authorize production D1 migrations and Worker deployment
+      preflight_only:
+        description: Run all evidence and quality gates without changing Cloudflare production
         required: true
-        type: choice
-        options:
-          - I approve production D1 migrations and Worker deployment
+        type: boolean
+        default: true
+      release_authorization:
+        description: Required only when preflight_only is false
+        required: false
+        type: string
       candidate_commit:
         description: Exact release commit on main whose source tree is the production Worker candidate
         required: true
@@ -79,11 +82,9 @@ on:
         required: true
         type: string
       queue_configuration_ack:
-        description: Explicitly authorize reconciliation of the Queue bindings declared in wrangler.toml
-        required: true
-        type: choice
-        options:
-          - I approve reconciliation of configured Queue bindings
+        description: Required only when preflight_only is false
+        required: false
+        type: string
 
 permissions:
   actions: read
@@ -123,6 +124,7 @@ jobs:
           GITHUB_REF: ${{ github.ref }}
           GITHUB_SHA: ${{ github.sha }}
           CONFIRM_TARGET: ${{ inputs.confirm_target }}
+          PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
           RELEASE_AUTHORIZATION: ${{ inputs.release_authorization }}
           CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
           BACKUP_REFERENCE: ${{ inputs.backup_reference }}
@@ -148,7 +150,13 @@ jobs:
           npm test
           npm run build
 
+      - name: Finish preflight-only run without production changes
+        if: ${{ inputs.preflight_only }}
+        run: |
+          echo "All cutover evidence and repository quality gates passed. Preflight-only mode: no Cloudflare API, D1, Queue, Worker, or Pages changes were performed." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Review pending production D1 migrations
+        if: ${{ !inputs.preflight_only }}
         uses: cloudflare/wrangler-action@v4
         with:
           wranglerVersion: "4.156.2"
@@ -157,6 +165,7 @@ jobs:
           command: d1 migrations list naughty-company-dashboard --remote --config wrangler.toml
 
       - name: Apply pending production D1 migrations
+        if: ${{ !inputs.preflight_only }}
         uses: cloudflare/wrangler-action@v4
         with:
           wranglerVersion: "4.156.2"
@@ -165,6 +174,7 @@ jobs:
           command: d1 migrations apply naughty-company-dashboard --remote --config wrangler.toml
 
       - name: Verify applied production migration ledger
+        if: ${{ !inputs.preflight_only }}
         uses: cloudflare/wrangler-action@v4
         with:
           wranglerVersion: "4.156.2"
@@ -173,6 +183,7 @@ jobs:
           command: d1 migrations list naughty-company-dashboard --remote --config wrangler.toml
 
       - name: Deploy Worker to Cloudflare production
+        if: ${{ !inputs.preflight_only }}
         uses: cloudflare/wrangler-action@v4
         with:
           wranglerVersion: "4.156.2"
@@ -181,6 +192,7 @@ jobs:
           command: deploy --config wrangler.toml
 
       - name: Verify production Worker health and encryption readiness
+        if: ${{ !inputs.preflight_only }}
         env:
           PRODUCTION_API_URL: https://naughtyfamily-api.kboone801.workers.dev
         run: |
