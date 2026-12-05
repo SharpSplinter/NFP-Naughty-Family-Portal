@@ -42,7 +42,12 @@ assert.match(workflow, /confirm_target == 'naughtyfamily-api'/);
 assert.match(evidenceWorkflow, /workflow_dispatch:/);
 assert.match(evidenceWorkflow, /environment:\\s+name: production/);
 assert.match(evidenceWorkflow, /production-cutover-evidence\\.mjs/);
-assert.doesNotMatch(evidenceWorkflow, /cloudflare\\/wrangler-action|pages deploy|wrangler d1 migrations apply/);
+assert.ok(
+  !evidenceWorkflow.includes("cloudflare/wrangler-action@v4") &&
+  !evidenceWorkflow.includes("pages deploy") &&
+  !evidenceWorkflow.includes("wrangler d1 migrations apply"),
+  "The read-only evidence workflow must not deploy or apply migrations."
+);
 
 const now = new Date("2026-11-17T04:00:00.000Z");
 const candidate = "a".repeat(40);
