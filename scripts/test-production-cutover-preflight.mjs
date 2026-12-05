@@ -14,6 +14,7 @@ assert.match(restoreWorkflow, /PRODUCTION_D1_BACKUP_PASSWORD/);
 assert.match(restoreWorkflow, /GPG AES-256|gpg/i);
 assert.match(restoreWorkflow, /tar -xzf/);
 assert.match(restoreWorkflow, /SQL_EXPORT_SHA256/);
+assert.match(restoreWorkflow, /Replay migrations 0013-0041/);
 assert.match(restoreWorkflow, /replay-production-backup-migrations.py/);
 assert.doesNotMatch(restoreWorkflow, /7z x|p7zip/);
 assert.ok(!restoreWorkflow.includes("cloudflare/wrangler-action@v4") && !restoreWorkflow.includes("api.cloudflare.com"),
@@ -51,18 +52,18 @@ function validEnv() {
     BACKUP_SHA256: "b".repeat(64),
     BACKUP_CREATED_AT: "2026-11-17T03:00:00.000Z",
     TIME_TRAVEL_BOOKMARK_REFERENCE: "https://dash.cloudflare.com/example/d1/bookmark/abc",
-    D1_LEDGER_REFERENCE: "https://github.com/SharpSplinter/Naughty-Company-Dashboard/actions/runs/100",
-    D1_USAGE_REFERENCE: "https://github.com/SharpSplinter/Naughty-Company-Dashboard/actions/runs/101",
+    D1_LEDGER_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/100",
+    D1_USAGE_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/101",
     D1_USAGE_CHECKED_AT: "2026-11-17T03:55:00.000Z",
     D1_ROWS_READ: "3500000",
     D1_HARD_STOP_ROWS: "4000000",
     D1_RELEASE_RESERVE_ROWS: "100000",
-    SERVICE_KEY_PERMISSION_REFERENCE: "https://github.com/SharpSplinter/Naughty-Company-Dashboard/actions/runs/102",
-    QUEUE_CONFIGURATION_REVIEW_REFERENCE: "https://github.com/SharpSplinter/Naughty-Company-Dashboard/actions/runs/103",
-    RESTORE_REHEARSAL_RUN_URL: "https://github.com/SharpSplinter/Naughty-Company-Dashboard/actions/runs/104",
+    SERVICE_KEY_PERMISSION_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/102",
+    QUEUE_CONFIGURATION_REVIEW_REFERENCE: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/103",
+    RESTORE_REHEARSAL_RUN_URL: "https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/104",
     RESTORE_REHEARSAL_COMMIT: restoreCommitSha,
     CANDIDATE_COMMIT: candidate,
-    GITHUB_REPOSITORY: "SharpSplinter/Naughty-Company-Dashboard",
+    GITHUB_REPOSITORY: "SharpSplinter/NFP-Naughty-Family-Portal",
     GITHUB_REF: "refs/heads/main",
     GITHUB_SHA: release,
     GITHUB_TOKEN: "test-token",
@@ -108,7 +109,7 @@ const successfulRestoreRun = {
   event: "workflow_dispatch",
   head_branch: "main",
   head_sha: restoreCommitSha,
-  repository: { full_name: "SharpSplinter/Naughty-Company-Dashboard" },
+  repository: { full_name: "SharpSplinter/NFP-Naughty-Family-Portal" },
   path: ".github/workflows/restore-production-backup-rehearsal.yml",
 };
 
