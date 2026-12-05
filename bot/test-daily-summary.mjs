@@ -26,17 +26,43 @@ test("Torn reporting day rolls over at 18:00 UTC and summary retries remain elig
   assert.equal(previousReportingDay("2026-10-20"), "2026-10-19");
 });
 
-test("ranking and next-star gap use same-type companies and correct next-star benchmark", () => {
+test("ranking uses same-type rows while next-star gap uses the saved weekly benchmark", () => {
   const rankings = [
     { companyId: "self", companyType: "Oil Rig", companyTypeId: 28, starRating: 5, weeklyIncome: 700 },
     { companyId: "ahead", companyType: "Oil Rig", companyTypeId: 28, starRating: 5, weeklyIncome: 900 },
-    { companyId: "next-low", companyType: "Oil Rig", companyTypeId: 28, starRating: 6, weeklyIncome: 950 },
-    { companyId: "next-high", companyType: "Oil Rig", companyTypeId: 28, starRating: 6, weeklyIncome: 1000 },
     { companyId: "other", companyType: "Casino", companyTypeId: 7, starRating: 9, weeklyIncome: 100 },
+  ];
+  const buffers = [
+    { companyTypeId: 28, companyType: "Oil Rig", starRating: 5, minWeeklyIncome: 500, maxWeeklyIncome: 900, companyCount: 4 },
+    { companyTypeId: 28, companyType: "Oil Rig", starRating: 6, minWeeklyIncome: 950, maxWeeklyIncome: 1100, companyCount: 3 },
+    { companyTypeId: 7, companyType: "Casino", starRating: 10, minWeeklyIncome: 100, maxWeeklyIncome: 500, companyCount: 2 },
   ];
   assert.deepEqual(calculateRankingMetrics({
     companyId: "self", companyType: "Oil Rig", companyTypeId: 28, weeklyIncome: 700, starLevel: 5,
-  }, rankings), { companyRank: 4, starIncomeGap: 250 });
+  }, rankings, buffers), { companyRank: 2, starIncomeGap: 250 });
+});
+
+test("Sunday benchmark calculates a 9-to-10-star gap even when daily rankings contain no 10-star peer", () => {
+  const rankings = [
+    { companyId: "self", companyType: "Oil Rig", companyTypeId: 28, starRating: 9, weeklyIncome: 149290856 },
+  ];
+  const buffers = [
+    { companyTypeId: 28, companyType: "Oil Rig", starRating: 9, minWeeklyIncome: 120000000, maxWeeklyIncome: 166000000, companyCount: 12 },
+    { companyTypeId: 28, companyType: "Oil Rig", starRating: 10, minWeeklyIncome: 160000000, maxWeeklyIncome: 210000000, companyCount: 5 },
+    { companyTypeId: 7, companyType: "Casino", starRating: 10, minWeeklyIncome: 100000000, maxWeeklyIncome: 130000000, companyCount: 8 },
+  ];
+  assert.deepEqual(calculateRankingMetrics({
+    companyId: "self", companyType: "Oil Rig", companyTypeId: 28, weeklyIncome: 149290856, starLevel: 9,
+  }, rankings, buffers), { companyRank: 1, starIncomeGap: 10709144 });
+});
+
+test("next-star gap stays unavailable when the weekly benchmark has no higher star level for the company type", () => {
+  const buffers = [
+    { companyTypeId: 28, companyType: "Oil Rig", starRating: 9, minWeeklyIncome: 120000000, maxWeeklyIncome: 166000000, companyCount: 12 },
+  ];
+  assert.equal(calculateRankingMetrics({
+    companyId: "self", companyType: "Oil Rig", companyTypeId: 28, weeklyIncome: 149290856, starLevel: 9,
+  }, [], buffers).starIncomeGap, null);
 });
 
 test("metric history remains unknown instead of treating a missing snapshot as zero", () => {
