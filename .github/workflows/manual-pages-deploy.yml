@@ -2,28 +2,128 @@ name: Manual Cloudflare Pages Production Deploy
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm_target:
+        description: Confirm the production Pages project
+        required: true
+        type: choice
+        options:
+          - naughtyfamily
+      release_authorization:
+        description: Explicitly authorize production Pages publication
+        required: true
+        type: choice
+        options:
+          - I approve production Pages deployment
+      candidate_commit:
+        description: Exact release commit to build and publish
+        required: true
+        type: string
+      worker_deployment_run_url:
+        description: Successful production Worker deployment run URL for this exact commit
+        required: true
+        type: string
 
 permissions:
+  actions: read
   contents: read
   deployments: write
 
+concurrency:
+  group: naughtyfamily-pages-production-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_target == 'naughtyfamily'
+    environment:
+      name: production
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
     steps:
-      - name: Check out main
-        uses: actions/checkout@v6
+      - name: Check out the exact release commit
+        uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ inputs.candidate_commit }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
-      - name: Install dependencies
+      - name: Verify Worker deployment and Pages target before build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ github.sha }}
+          CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+          RELEASE_AUTHORIZATION: ${{ inputs.release_authorization }}
+          WORKER_DEPLOYMENT_RUN_URL: ${{ inputs.worker_deployment_run_url }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const fail = (message) => { console.error(message); process.exit(1); };
+          const repo = "SharpSplinter/NFP-Naughty-Family-Portal";
+          const candidate = process.env.CANDIDATE_COMMIT;
+          if (process.env.CONFIRM_TARGET !== "naughtyfamily") fail("Production Pages target confirmation failed.");
+          if (process.env.RELEASE_AUTHORIZATION !== "I approve production Pages deployment") fail("Explicit production Pages authorization is required.");
+          if (!/^[a-f0-9]{40}$/i.test(candidate) || candidate !== process.env.GITHUB_SHA) fail("Candidate commit must match the exact main workflow commit.");
+          if (!process.env.CLOUDFLARE_API_TOKEN) fail("CLOUDFLARE_API_TOKEN is missing.");
+
+          const match = process.env.WORKER_DEPLOYMENT_RUN_URL.match(
+            /^https:\/\/github\.com\/SharpSplinter\/NFP-Naughty-Family-Portal\/actions\/runs\/(\d+)\/?$/
+          );
+          if (!match) fail("Worker deployment reference must be a GitHub Actions run URL in this repository.");
+
+          const gh = async (path) => {
+            const response = await fetch(`https://api.github.com/repos/${repo}${path}`, {
+              headers: {
+                Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+                Accept: "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+              },
+              signal: AbortSignal.timeout(15000),
+            });
+            if (!response.ok) fail(`GitHub evidence request failed with HTTP ${response.status}.`);
+            return response.json();
+          };
+          const workerRun = await gh(`/actions/runs/${match[1]}`);
+          if (workerRun.status !== "completed" || workerRun.conclusion !== "success") fail("Referenced production Worker deployment has not completed successfully.");
+          if (workerRun.path !== ".github/workflows/worker-deploy.yml" || workerRun.event !== "workflow_dispatch") fail("Referenced run is not the manual production Worker deployment workflow.");
+          if (workerRun.head_branch !== "main" || workerRun.head_sha?.toLowerCase() !== candidate.toLowerCase()) fail("Worker deployment did not deploy this exact main release commit.");
+
+          const cfResponse = await fetch("https://api.cloudflare.com/client/v4/accounts/6c03b978ed9a59adc3f61c715bdad45c/pages/projects/naughtyfamily", {
+            headers: { Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, Accept: "application/json" },
+            signal: AbortSignal.timeout(15000),
+          });
+          const cf = await cfResponse.json().catch(() => null);
+          const project = cf?.result;
+          if (!cfResponse.ok || cf?.success !== true || project?.name !== "naughtyfamily") fail("Cloudflare Pages project lookup failed.");
+          if (!project.domains?.includes("naughtyfamily.pages.dev")) fail("Expected production Pages domain is missing.");
+          if (project.production_branch !== "main") fail("Pages production branch is not main.");
+          if (String(project.source?.config?.repo_id ?? "") !== "1410860936") fail("Pages project is not linked to the current GitHub repository.");
+          if (project.deployment_configs?.production?.env_vars?.VITE_API_BASE_URL?.value !== "https://naughtyfamily-api.kboone801.workers.dev") fail("Pages production API URL does not target the production Worker.");
+          if (project.source?.config?.production_deployments_enabled !== false) fail("Automatic Pages production deployments must remain disabled.");
+
+          console.log("Pages target, main branch, repository link, production API URL, manual-only configuration, and successful same-commit Worker deployment verified.");
+          await import("node:fs/promises").then(({ appendFile }) =>
+            appendFile(process.env.GITHUB_STEP_SUMMARY, [
+              "## Production Pages preflight",
+              "",
+              "- Exact main release commit confirmed",
+              "- Successful production Worker deployment for the same commit confirmed",
+              "- Cloudflare Pages project, production domain, branch, repository ID, and Worker API URL confirmed",
+              "- Automatic production Pages deployments remain disabled",
+              "- No Pages publication has occurred yet in this step",
+              "",
+            ].join("\n"))
+          );
+          NODE
+
+      - name: Install locked dependencies
         run: npm ci
 
       - name: Typecheck
@@ -32,15 +132,48 @@ jobs:
       - name: Run regression tests
         run: npm test
 
-      - name: Build frontend
+      - name: Build production frontend
         run: npm run build
         env:
           VITE_API_BASE_URL: https://naughtyfamily-api.kboone801.workers.dev
 
+      - name: Verify production API URL is embedded in the build
+        run: |
+          set -euo pipefail
+          grep -R -l --fixed-strings "https://naughtyfamily-api.kboone801.workers.dev" dist >/dev/null
+
       - name: Deploy to production Pages
         uses: cloudflare/wrangler-action@v4
         with:
+          wranglerVersion: "4.156.2"
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          accountId: 6c03b978ed9a59adc3f61c715bdad45c
           command: pages deploy dist --project-name=naughtyfamily --branch=main
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify production Pages and Worker health
+        run: |
+          node --input-type=module <<'NODE'
+          const pages = await fetch("https://naughtyfamily.pages.dev", { signal: AbortSignal.timeout(15000) });
+          const html = await pages.text();
+          if (!pages.ok || !pages.headers.get("content-type")?.includes("text/html")) {
+            throw new Error(`Production Pages health failed: HTTP ${pages.status}.`);
+          }
+          const asset = html.match(/(?:src|href)="([^"]+\.js)"/)?.[1];
+          if (!asset) throw new Error("Production Pages HTML did not contain a JavaScript entry asset.");
+          const assetUrl = new URL(asset, "https://naughtyfamily.pages.dev");
+          const jsResponse = await fetch(assetUrl, { signal: AbortSignal.timeout(15000) });
+          const js = await jsResponse.text();
+          if (!jsResponse.ok || !js.includes("https://naughtyfamily-api.kboone801.workers.dev")) {
+            throw new Error("Published Pages JavaScript is missing the production Worker API URL.");
+          }
+
+          const worker = await fetch("https://naughtyfamily-api.kboone801.workers.dev/health", {
+            signal: AbortSignal.timeout(15000),
+          });
+          const body = await worker.json().catch(() => null);
+          if (!worker.ok || body?.ok !== true || body?.database !== "ok" || body?.keyEncryption !== "ok") {
+            throw new Error("Production Worker health or key-encryption readiness failed after Pages publication.");
+          }
+          console.log("Production Pages HTML/asset and production Worker health checks passed.");
+          NODE
