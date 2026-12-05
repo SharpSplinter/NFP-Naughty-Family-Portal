@@ -1,6 +1,7 @@
 /**
- * Torn publishes the company CSV shortly after UTC midnight. The 00:10 UTC
- * capture belongs to the UTC/TCT company day that just ended (the prior UTC date).
+ * Torn publishes the company CSV shortly after UTC midnight every day, including
+ * weekends. Each 00:10 UTC capture belongs to the UTC/TCT company day that just
+ * ended (the prior UTC date).
  */
 export function companySnapshotReportingDay(scheduledAt: string | number | Date): string {
   const scheduled = new Date(scheduledAt)
