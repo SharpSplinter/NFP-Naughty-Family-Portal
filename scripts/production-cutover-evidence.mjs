@@ -120,7 +120,10 @@ async function main() {
   assert(readFileSync("migrations/auth/0041_global_company_rank_count.sql", "utf8").trim().length > 0, "Pending migration 0041 is missing or empty from the release tree.");
 
   const usageRecords = usagePayload ?? [];
-  const rowsRead = usageRecords.reduce((sum, row) => sum + Number(row.rows_read ?? 0), 0);
+  const insightRowsRead = usageRecords.reduce((sum, row) => sum + Number(row.rows_read ?? 0), 0);
+  const evidenceQueryRowsRead = Number(ledgerPayload?.[0]?.meta?.rows_read ?? 0);
+  // Conservatively include the ledger SELECT itself even if Insights already captured it.
+  const rowsRead = insightRowsRead + evidenceQueryRowsRead;
   const rowsWritten = usageRecords.reduce((sum, row) => sum + Number(row.rows_written ?? 0), 0);
   const unknownWriters = usageRecords.filter((row) =>
     !KNOWN_DATABASES.has(String(row.database_id)) && Number(row.rows_written ?? 0) > 0
@@ -181,6 +184,8 @@ async function main() {
     },
     usage: {
       rows_read: rowsRead,
+      insights_rows_read: insightRowsRead,
+      evidence_query_rows_read: evidenceQueryRowsRead,
       rows_written: rowsWritten,
       read_hard_stop: DAILY_READ_HARD_STOP,
       read_release_reserve: DAILY_READ_RESERVE,
