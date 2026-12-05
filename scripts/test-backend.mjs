@@ -98,7 +98,7 @@ try {
   ]
   const worker = require(join(temp, "worker/index.js")).default
   const { buildGlobalStarIncomeBuffers, mergeGlobalStarIncomeBuffers, resolveStarIncomeProgress, isExpectedWeeklyStarIncomeSchedule, isBeforeWeeklyStarIncomeScheduleChange } = require(join(temp, "lib/company/star-income-buffers.js"))
-  const { parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } = require(join(temp, "worker/company-snapshot.js"))
+  const { assertCompanySnapshotCompleteness, parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } = require(join(temp, "worker/company-snapshot.js"))
   const { dailyReportingDay, dailyCacheTtlSeconds, cacheableDailySnapshotTables, withDailySnapshotReadCache } = require(join(temp, "worker/daily-read-cache.js"))
   const { D1RequestReadMeter, buildFirstRowSql } = require(join(temp, "worker/d1-read-accounting.js"))
   const { SESSION_ACCESS_SQL, loadSessionAccess, sessionAccessIsDenied, readAutomationPreferences, DEFAULT_AUTOMATION_PREFERENCES, reserveHalloweenRequestSlot } = require(join(temp, "worker/d1-optimizations.js"))
@@ -518,6 +518,14 @@ try {
     assert.deepEqual(factionRows.map(row=>[row.companyId,row.factionRank,row.typeRank]),[["oil-a",1,1],["faction-tv",2,1],["oil-b",3,2]])
     assert.equal(factionRows[0].memberCheckedAt,"2026-11-13T17:00:00.000Z")
     assert.equal(factionRows.every(row=>row.factionId==="8317"),true)
+  })
+
+  await test("daily Torn company snapshot rejects incomplete row counts before publishing", () => {
+    assert.doesNotThrow(() => assertCompanySnapshotCompleteness(100, null), "the first complete snapshot has no baseline")
+    assert.doesNotThrow(() => assertCompanySnapshotCompleteness(100, 100))
+    assert.doesNotThrow(() => assertCompanySnapshotCompleteness(80, 100), "exactly 80 percent of the prior count is accepted")
+    assert.throws(() => assertCompanySnapshotCompleteness(79, 100), /snapshot is incomplete/)
+    assert.throws(() => assertCompanySnapshotCompleteness(100, 0), /previous global company snapshot count is invalid/)
   })
 
   await test("daily Torn company snapshot ranks all stars in memory and returns tracked IDs only", () => {
@@ -2353,6 +2361,8 @@ try {
     const dailySnapshotBody = workerSource.slice(snapshotStart, snapshotEnd)
     assert.match(dailySnapshotBody, /https:\/\/api\.torn\.com\/v2\/company\/snapshot/)
     assert.match(dailySnapshotBody, /rankTrackedCompanySnapshotRows\(companies, trackedIds\)/)
+    assert.match(dailySnapshotBody, /assertCompanySnapshotCompleteness\(companies\.length, previousSnapshot\?\.companyCount \?\? null\)/)
+    assert.ok(dailySnapshotBody.indexOf("assertCompanySnapshotCompleteness") < dailySnapshotBody.indexOf("await db.batch"), "completeness validation must happen before D1 publishing")
     assert.match(dailySnapshotBody, /INSERT INTO global_company_rank_snapshots/)
     assert.match(dailySnapshotBody, /DELETE FROM global_company_rank_snapshots/)
     assert.doesNotMatch(dailySnapshotBody, /global_rankings_refresh_pages|GLOBAL_RANKINGS_QUEUE|sendBatch/)

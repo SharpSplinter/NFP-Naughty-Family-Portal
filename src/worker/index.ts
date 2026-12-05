@@ -33,7 +33,7 @@ import { officialSnapshotSourceTime, manualRecoverySnapshotSourceTime } from "./
 import { refreshThenCaptureWeeklyFactionSnapshot, weeklyFactionReportingDay } from "./weekly-faction-snapshot"
 import { withRollingWeeklyProfit, type DailyProfitHistoryPoint } from "./company-history"
 import { buildFactionCompanyRankSnapshots, isFactionDirectorySnapshotEligible, type FactionDirectorRankingInput } from "./ranking-snapshots"
-import { parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } from "./company-snapshot"
+import { assertCompanySnapshotCompleteness, parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } from "./company-snapshot"
 import { buildGlobalStarIncomeBuffers, type GlobalStarIncomeBuffer, type GlobalStarIncomeBufferInput } from "../lib/company/star-income-buffers"
 import { withDailySnapshotReadCache, type DailyReadCacheKV } from "./daily-read-cache"
 import { D1RequestReadMeter, type D1Database } from "./d1-read-accounting"
@@ -1619,6 +1619,10 @@ async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: st
   }
   const typeNames = new Map(types.map((type) => [type.id, type.name]))
   const companies = parseCompanySnapshotCsv(csv, typeNames)
+  const previousSnapshot = await db.prepare(
+    "SELECT company_count AS companyCount FROM global_star_income_buffer_snapshots ORDER BY reporting_day DESC LIMIT 1"
+  ).first<{ companyCount: number | null }>()
+  assertCompanySnapshotCompleteness(companies.length, previousSnapshot?.companyCount ?? null)
   const sourceCompletedAt = new Date().toISOString()
   const reportingDay = weeklyFactionReportingDay(scheduledAt)
 

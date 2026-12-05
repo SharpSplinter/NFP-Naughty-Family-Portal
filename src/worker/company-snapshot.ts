@@ -115,6 +115,34 @@ export function parseCompanySnapshotCsv(
 }
 
 /**
+ * Reject a syntactically valid snapshot that suddenly contains far fewer
+ * companies than the prior complete capture. A first capture has no baseline.
+ */
+export function assertCompanySnapshotCompleteness(
+  currentCount: number,
+  previousCount: number | null,
+  minimumRetainedRatio = 0.8,
+): void {
+  if (!Number.isSafeInteger(currentCount) || currentCount <= 0) {
+    throw new Error("Torn company snapshot did not contain a positive, safe company count.")
+  }
+  if (previousCount === null) return
+  if (!Number.isSafeInteger(previousCount) || previousCount <= 0) {
+    throw new Error("The previous global company snapshot count is invalid.")
+  }
+  if (!Number.isFinite(minimumRetainedRatio) || minimumRetainedRatio <= 0 || minimumRetainedRatio > 1) {
+    throw new Error("The minimum global company snapshot completeness ratio is invalid.")
+  }
+  const minimumExpectedCount = Math.floor(previousCount * minimumRetainedRatio)
+  if (currentCount < minimumExpectedCount) {
+    throw new Error(
+      "Torn company snapshot is incomplete: received " + currentCount +
+      " companies; at least " + minimumExpectedCount + " were expected from the previous complete snapshot.",
+    )
+  }
+}
+
+/**
  * Rank in memory across all companies, then return only portal-tracked IDs.
  * All star levels contribute to the type denominator. Equal incomes share
  * competition rank (1, 1, 3); missing weekly income is not treated as zero.
