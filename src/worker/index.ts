@@ -757,6 +757,7 @@ const FACTION_STATS_COLLECTION_TICK_INTERVAL =
 const FACTION_PERFORMANCE_QUEUE_KIND = "faction-performance-collection"
 const FACTION_BATTLE_STATS_QUEUE_KIND = "faction-battle-stats-collection"
 const TORNSTATS_REQUEST_INTERVAL_MS = 1100
+const TORNSTATS_MAX_SPY_AGE_SECONDS = 7 * 24 * 60 * 60
 const TORNSTATS_MEMBERS_PER_QUEUE_MESSAGE = 4
 const FACTION_STATS_QUEUE_KIND = "faction-stats-collection"
 
@@ -1130,7 +1131,7 @@ async function runFactionBattleStatsCollectionImpl(env: WorkerEnv, runId: string
   const pageRows: Array<{
     userId: string
     data: TornStatsUserData | null
-    status: "available" | "personal_only" | "unavailable" | "error"
+    status: "available" | "stale" | "freshness_unknown" | "personal_only" | "unavailable" | "error"
     errorStatus: number | null
     collectedAt: string
   }> = []
@@ -1138,11 +1139,15 @@ async function runFactionBattleStatsCollectionImpl(env: WorkerEnv, runId: string
   for (let index = startIndex; index < endIndex; index += 1) {
     const userId = targetUserIds[index]
     let data: TornStatsUserData | null = null
-    let status: "available" | "personal_only" | "unavailable" | "error" = "unavailable"
+    let status: "available" | "stale" | "freshness_unknown" | "personal_only" | "unavailable" | "error" = "unavailable"
     let errorStatus: number | null = null
     try {
       data = await client.getUserData(userId)
-      status = data?.battleStats ? "available" : data?.personalStats.length ? "personal_only" : "unavailable"
+      if (data?.battleStats) {
+        status = data.spyAgeSeconds === null
+          ? "freshness_unknown"
+          : data.spyAgeSeconds > TORNSTATS_MAX_SPY_AGE_SECONDS ? "stale" : "available"
+      } else status = data?.personalStats.length ? "personal_only" : "unavailable"
     } catch (error) {
       if (error instanceof TornStatsApiError && (error.retryable || error.status === 401)) throw error
       errorStatus = error instanceof TornStatsApiError ? error.status : null
@@ -1154,19 +1159,19 @@ async function runFactionBattleStatsCollectionImpl(env: WorkerEnv, runId: string
 
   const availableCount = pageRows.filter(row => row.status === "available").length
   const partialCount = pageRows.filter(row => row.status === "personal_only").length
-  const unavailableCount = pageRows.filter(row => row.status === "unavailable" || row.status === "error").length
+  const unavailableCount = pageRows.filter(row => ["stale", "freshness_unknown", "unavailable", "error"].includes(row.status)).length
   const nextIndex = endIndex
   const nextStatus = nextIndex < targetUserIds.length ? "queued"
     : partialCount > 0 || unavailableCount > 0 ? "partial" : "completed"
   const updatedAt = new Date().toISOString()
   const statements = pageRows.map(({ userId, data, status, errorStatus, collectedAt }) => db.prepare(
-    "INSERT OR IGNORE INTO faction_battle_stat_snapshots (run_id, faction_id, boundary_at, user_id, member_name, strength, defense, speed, dexterity, total, spy_type, spy_difference, spy_timestamp_seconds, personal_stats_json, personal_stats_timestamp_seconds, personal_stats_count, collected_at, collection_status, error_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT OR IGNORE INTO faction_battle_stat_snapshots (run_id, faction_id, boundary_at, user_id, member_name, strength, defense, speed, dexterity, total, spy_type, spy_difference, spy_timestamp_seconds, spy_age_seconds, personal_stats_json, personal_stats_timestamp_seconds, personal_stats_count, collected_at, collection_status, error_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(
     runId, run.factionId, run.boundaryAt, userId, data?.memberName ?? null,
     data?.battleStats?.strength ?? null, data?.battleStats?.defense ?? null,
     data?.battleStats?.speed ?? null, data?.battleStats?.dexterity ?? null,
     data?.battleStats?.total ?? null, data?.spyType ?? null, data?.spyDifference ?? null,
-    data?.spyTimestampSeconds ?? null, asJson(data?.personalStats ?? []),
+    data?.spyTimestampSeconds ?? null, data?.spyAgeSeconds ?? null, asJson(data?.personalStats ?? []),
     data?.personalStatsTimestampSeconds ?? null, data?.personalStats.length ?? 0,
     collectedAt, status, errorStatus,
   ))
@@ -9479,7 +9484,7 @@ export default {
             "SELECT user_id AS userId, MAX(member_name) AS name, MAX(position) AS position, MAX(level) AS level FROM faction_membership_intervals WHERE faction_id = ? AND first_seen_at < ? AND (left_observed_at IS NULL OR left_observed_at > ?) GROUP BY user_id ORDER BY name COLLATE NOCASE, user_id"
           ).bind(NAUGHTY_SOULS_FACTION_ID, weekEndAt, weekStartAt).all<{ userId: string; name: string | null; position: string | null; level: number | null }>(),
           db.prepare(
-            "SELECT user_id AS userId, boundary_at AS boundaryAt, member_name AS memberName, strength, defense, speed, dexterity, total, spy_type AS spyType, spy_difference AS spyDifference, spy_timestamp_seconds AS spyTimestampSeconds, personal_stats_json AS personalStatsJson, personal_stats_timestamp_seconds AS personalStatsTimestampSeconds, personal_stats_count AS personalStatsCount, collected_at AS collectedAt, collection_status AS collectionStatus FROM faction_battle_stat_snapshots WHERE faction_id = ? AND boundary_at >= ? AND boundary_at <= ? ORDER BY boundary_at, user_id"
+            "SELECT user_id AS userId, boundary_at AS boundaryAt, member_name AS memberName, strength, defense, speed, dexterity, total, spy_type AS spyType, spy_difference AS spyDifference, spy_timestamp_seconds AS spyTimestampSeconds, spy_age_seconds AS spyAgeSeconds, personal_stats_json AS personalStatsJson, personal_stats_timestamp_seconds AS personalStatsTimestampSeconds, personal_stats_count AS personalStatsCount, collected_at AS collectedAt, collection_status AS collectionStatus FROM faction_battle_stat_snapshots WHERE faction_id = ? AND boundary_at >= ? AND boundary_at <= ? ORDER BY boundary_at, user_id"
           ).bind(NAUGHTY_SOULS_FACTION_ID, previousWeekStartAt, weekEndAt).all<Record<string, unknown>>(),
           db.prepare(
             "SELECT boundary_at AS boundaryAt, status, available_count AS availableCount, partial_count AS partialCount, unavailable_count AS unavailableCount, next_index AS nextIndex, json_array_length(target_user_ids_json) AS targetCount, completed_at AS completedAt, last_error AS lastError FROM faction_battle_stats_collection_runs WHERE faction_id = ? AND boundary_at IN (?, ?) ORDER BY boundary_at"
@@ -9559,6 +9564,8 @@ export default {
               endingSpyType: endRow?.spyType ?? null,
               startingSpyDifference: startRow?.spyDifference ?? null,
               endingSpyDifference: endRow?.spyDifference ?? null,
+              startingSpyAgeSeconds: startRow?.spyAgeSeconds ?? null,
+              endingSpyAgeSeconds: endRow?.spyAgeSeconds ?? null,
               startingCollectedAt: startRow?.collectedAt ?? null,
               endingCollectedAt: endRow?.collectedAt ?? null,
               startingCollectionStatus: startRow?.collectionStatus ?? "not_collected",
@@ -9614,6 +9621,8 @@ export default {
           summary: {
             memberCount: members.length,
             completeBattleStatsMembers: known.length,
+            staleSpyMembers: members.filter(member => member.source.startingCollectionStatus === "stale" || member.source.endingCollectionStatus === "stale").length,
+            unknownSpyFreshnessMembers: members.filter(member => member.source.startingCollectionStatus === "freshness_unknown" || member.source.endingCollectionStatus === "freshness_unknown").length,
             battleStatsCoverage: members.length ? known.length / members.length : 0,
             personalStatLabels: Array.from(labelCoverage, ([label, knownMembers]) => ({ label, knownMembers }))
               .sort((a, b) => a.label.localeCompare(b.label)),
