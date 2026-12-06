@@ -71,3 +71,15 @@ BEFORE DELETE ON faction_battle_stat_snapshots
 BEGIN
   SELECT RAISE(ABORT, 'TornStats weekly boundary snapshots are immutable.');
 END;
+
+-- Compact cache for the latest Ranked War matrix. Store only faction-member
+-- hit counts and war metadata, not entire Torn API payloads.
+CREATE TABLE IF NOT EXISTS faction_ranked_war_cache (
+  faction_id TEXT PRIMARY KEY,
+  wars_json TEXT NOT NULL DEFAULT '[]',
+  member_count INTEGER NOT NULL DEFAULT 0,
+  war_count INTEGER NOT NULL DEFAULT 0,
+  captured_at TEXT NOT NULL,
+  cache_status TEXT NOT NULL CHECK (cache_status IN ('complete', 'partial', 'failed')),
+  last_error TEXT
+);
