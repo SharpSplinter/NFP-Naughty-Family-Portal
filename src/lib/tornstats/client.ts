@@ -171,7 +171,7 @@ export function parseTornStatsFactionSpyResponse(
   payload: unknown,
   factionId: string,
 ): Map<string, TornStatsFactionMemberPersonalData> {
-  if (!/^[1-9]\\d*$/.test(factionId) || !isRecord(payload)) return new Map()
+  if (!/^[1-9]\d*$/.test(factionId) || !isRecord(payload)) return new Map()
   const faction = isRecord(payload.faction) ? payload.faction : payload
   const members = isRecord(faction.members) ? faction.members : null
   if (!members) return new Map()
@@ -179,7 +179,7 @@ export function parseTornStatsFactionSpyResponse(
   for (const [key, raw] of Object.entries(members)) {
     if (!isRecord(raw)) continue
     const userId = String(raw.id ?? key)
-    if (!/^[1-9]\\d*$/.test(userId)) continue
+    if (!/^[1-9]\d*$/.test(userId)) continue
     const personalstats = isRecord(raw.personalstats) ? raw.personalstats : null
     if (!personalstats) continue
     const personalStatsTimestampSeconds = timestampSeconds(personalstats.timestamp)
@@ -215,7 +215,7 @@ export class TornStatsApiClient {
   }
 
   async getFactionSpy(factionId: string | number): Promise<Record<string, unknown>> {
-    if (!/^[1-9]\\d*$/.test(String(factionId))) {
+    if (!/^[1-9]\d*$/.test(String(factionId))) {
       throw new TornStatsApiError("TornStats faction ID must be a positive integer.", 400, false)
     }
     return this.getJson(`/spy/faction/${encodeURIComponent(String(factionId))}`)
