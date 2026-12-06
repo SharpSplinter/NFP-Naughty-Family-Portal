@@ -8,6 +8,7 @@ ALTER TABLE faction_weekly_boundary_runs
 
 CREATE TABLE IF NOT EXISTS faction_battle_stats_collection_runs (
   run_id TEXT PRIMARY KEY,
+  collection_key TEXT NOT NULL UNIQUE,
   faction_id TEXT NOT NULL,
   boundary_at TEXT NOT NULL,
   target_user_ids_json TEXT NOT NULL,
@@ -21,8 +22,7 @@ CREATE TABLE IF NOT EXISTS faction_battle_stats_collection_runs (
   completed_at TEXT,
   last_error TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  UNIQUE (faction_id, boundary_at)
+  updated_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS faction_battle_stats_runs_status_idx
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS faction_battle_stat_snapshots (
   collected_at TEXT NOT NULL,
   collection_status TEXT NOT NULL CHECK (collection_status IN ('available', 'stale', 'freshness_unknown', 'personal_only', 'unavailable', 'error')),
   error_status INTEGER,
-  UNIQUE (faction_id, boundary_at, user_id)
+  UNIQUE (run_id, user_id)
 );
 
 CREATE INDEX IF NOT EXISTS faction_battle_stat_snapshots_period_idx
