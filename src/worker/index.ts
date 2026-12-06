@@ -1054,27 +1054,36 @@ async function enqueueFactionBattleStatsBoundaryRun(env: WorkerEnv, scheduledTim
   const apiKey = env.TORNSTATS_API_KEY?.trim()
   if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE || !apiKey) return false
   const db = requireDb(env)
-  const boundaryAt = new Date(utcSundayStart(scheduledTime)).toISOString()
+  // TornStats is sampled on the same four-hour UTC cadence as existing
+  // faction public stats. The bucket timestamp is also the immutable
+  // snapshot key; every Sunday 00:00 UTC is therefore an exact boundary.
+  const bucketStart = Math.floor(scheduledTime / FACTION_STATS_COLLECTION_INTERVAL_MS) * FACTION_STATS_COLLECTION_INTERVAL_MS
+  const snapshotAt = new Date(bucketStart).toISOString()
+  const collectionKey = `${NAUGHTY_SOULS_FACTION_ID}:tornstats:${bucketStart}`
   const active = await db.prepare(
     "SELECT user_id AS userId FROM faction_membership_intervals WHERE faction_id = ? AND COALESCE(estimated_joined_at, first_seen_at) <= ? AND (left_observed_at IS NULL OR left_observed_at > ?) ORDER BY user_id"
-  ).bind(NAUGHTY_SOULS_FACTION_ID, boundaryAt, boundaryAt).all<{ userId: string }>()
+  ).bind(NAUGHTY_SOULS_FACTION_ID, snapshotAt, snapshotAt).all<{ userId: string }>()
   const targetUserIds = Array.from(new Set((active.results ?? [])
     .map(row => String(row.userId))
-    .filter(id => /^[1-9]\d*$/.test(id))))
+    .filter(id => /^[1-9]\\d*$/.test(id))))
   if (!targetUserIds.length) return false
 
   const now = new Date().toISOString()
   const proposedRunId = crypto.randomUUID()
   await db.prepare(
-    "INSERT OR IGNORE INTO faction_battle_stats_collection_runs (run_id, faction_id, boundary_at, target_user_ids_json, next_index, status, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 'queued', ?, ?)"
-  ).bind(proposedRunId, NAUGHTY_SOULS_FACTION_ID, boundaryAt, asJson(targetUserIds), now, now).run()
+    "INSERT OR IGNORE INTO faction_battle_stats_collection_runs (run_id, collection_key, faction_id, boundary_at, target_user_ids_json, next_index, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 'queued', ?, ?)"
+  ).bind(proposedRunId, collectionKey, NAUGHTY_SOULS_FACTION_ID, snapshotAt, asJson(targetUserIds), now, now).run()
   const run = await db.prepare(
-    "SELECT run_id AS runId, status, last_enqueued_at AS lastEnqueuedAt FROM faction_battle_stats_collection_runs WHERE faction_id = ? AND boundary_at = ?"
-  ).bind(NAUGHTY_SOULS_FACTION_ID, boundaryAt).first<{ runId: string; status: string; lastEnqueuedAt: string | null }>()
-  if (!run) throw new Error("TornStats boundary collection run could not be initialized.")
-  await db.prepare(
-    "UPDATE faction_weekly_boundary_runs SET battle_stats_run_id = ? WHERE faction_id = ? AND boundary_at = ? AND battle_stats_run_id IS NULL"
-  ).bind(run.runId, NAUGHTY_SOULS_FACTION_ID, boundaryAt).run()
+    "SELECT run_id AS runId, status, last_enqueued_at AS lastEnqueuedAt FROM faction_battle_stats_collection_runs WHERE collection_key = ?"
+  ).bind(collectionKey).first<{ runId: string; status: string; lastEnqueuedAt: string | null }>()
+  if (!run) throw new Error("TornStats snapshot collection run could not be initialized.")
+
+  // Link exact Sunday snapshots to the existing weekly-boundary manifest.
+  if (bucketStart === utcSundayStart(bucketStart)) {
+    await db.prepare(
+      "UPDATE faction_weekly_boundary_runs SET battle_stats_run_id = ? WHERE faction_id = ? AND boundary_at = ? AND battle_stats_run_id IS NULL"
+    ).bind(run.runId, NAUGHTY_SOULS_FACTION_ID, snapshotAt).run()
+  }
 
   if (["completed", "partial", "failed"].includes(run.status)) return false
   const lastEnqueuedMs = run.lastEnqueuedAt ? Date.parse(run.lastEnqueuedAt) : Number.NEGATIVE_INFINITY
