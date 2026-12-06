@@ -4183,6 +4183,230 @@ async function refreshFactionDirectoryFromServiceKey(env: WorkerEnv, limit = 35,
   return syncFactionDirectorDirectory(env, apiKey, limit, forceRefresh, forceRefreshAll)
 }
 
+type ScheduledWeeklyFactionDirectoryPayload = {
+  automationRunId: string | null
+  scheduledAt: string
+  phase: "refresh" | "retry"
+  refreshBatches: number
+  pending: number
+  memberCount: number
+  invalidMemberCount: number
+  failedPlayerIds: string[]
+  retryRemainingIds: string[]
+  retryFailedPlayerIds: string[]
+  failureCategories: Record<string, number>
+}
+
+function mergeFailureCategories(...categories: Array<Record<string, number> | undefined>): Record<string, number> {
+  const merged: Record<string, number> = {}
+  for (const group of categories) {
+    for (const [key, count] of Object.entries(group ?? {})) {
+      merged[key] = (merged[key] ?? 0) + Math.max(0, Number(count) || 0)
+    }
+  }
+  return merged
+}
+
+function mergePlayerIds(...groups: string[][]): string[] {
+  return Array.from(new Set(groups.flat().filter((id) => /^\d+$/.test(id))))
+}
+
+async function finishScheduledWeeklyFactionDirectoryRefresh(
+  env: WorkerEnv,
+  jobId: string | null,
+  payload: ScheduledWeeklyFactionDirectoryPayload,
+  failureReason?: string,
+): Promise<void> {
+  const db = requireDb(env)
+  const now = new Date().toISOString()
+  const failedIds = payload.phase === "retry" ? payload.retryFailedPlayerIds : payload.failedPlayerIds
+  const failedCount = failedIds.length
+  const categorySummary = Object.entries(payload.failureCategories)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([category, count]) => `${category}=${count}`)
+    .join(", ")
+  const incomplete = Boolean(failureReason) || payload.invalidMemberCount > 0 || failedCount > 0 || payload.pending > 0
+  if (incomplete) {
+    const summary = failureReason
+      ? `Weekly faction star-count capture skipped: ${failureReason}`
+      : `Weekly faction star-count capture skipped: director refresh incomplete (members=${payload.memberCount}, pending=${payload.pending}, invalid=${payload.invalidMemberCount}, failed=${failedCount}${categorySummary ? `, categories=${categorySummary}` : ""}).`
+    await db.prepare("UPDATE faction_directory_sync_state SET checked_at = ?, pending_count = ?, invalid_member_count = ?, complete = 0 WHERE faction_id = '8317'")
+      .bind(now, Math.max(payload.pending, failedCount), payload.invalidMemberCount).run()
+    if (jobId) {
+      await db.prepare("UPDATE admin_jobs SET status = 'failed', finished_at = ?, result_json = ?, error_message = ? WHERE job_id = ? AND status = 'running'")
+        .bind(now, asJson(payload), summary.slice(0, 220), jobId).run()
+    }
+    if (payload.automationRunId) {
+      await db.prepare("UPDATE automation_runs SET status = 'partial', finished_at = ?, error_summary = ? WHERE run_id = ?")
+        .bind(now, summary.slice(0, 500), payload.automationRunId).run()
+    }
+    return
+  }
+
+  await db.prepare("UPDATE faction_directory_sync_state SET checked_at = ?, processed_count = member_count, pending_count = 0, invalid_member_count = 0, complete = 1 WHERE faction_id = '8317'")
+    .bind(now).run()
+  await persistCompleteFactionRankingSnapshot(db).catch(() => false)
+  await captureWeeklyFactionStarCounts(env, payload.scheduledAt)
+  if (jobId) {
+    await db.prepare("UPDATE admin_jobs SET status = 'completed', finished_at = ?, result_json = ?, error_message = NULL WHERE job_id = ? AND status = 'running'")
+      .bind(now, asJson(payload), jobId).run()
+  }
+  if (payload.automationRunId) {
+    await db.prepare("UPDATE automation_runs SET status = 'succeeded', finished_at = ?, error_summary = NULL WHERE run_id = ?")
+      .bind(now, payload.automationRunId).run()
+  }
+}
+
+async function enqueueScheduledWeeklyFactionDirectoryRefresh(
+  env: WorkerEnv,
+  jobId: string,
+  payload: ScheduledWeeklyFactionDirectoryPayload,
+): Promise<void> {
+  if (!env.GLOBAL_RANKINGS_QUEUE) throw new Error("The background queue is unavailable to continue the scheduled weekly faction-directory refresh.")
+  const db = requireDb(env)
+  await db.prepare("UPDATE admin_jobs SET job_payload_json = ?, result_json = ?, error_message = NULL WHERE job_id = ? AND status = 'running'")
+    .bind(asJson(payload), asJson(payload), jobId).run()
+  await env.GLOBAL_RANKINGS_QUEUE.send(
+    { kind: FACTION_DIRECTOR_WEEKLY_QUEUE_KIND, jobId },
+    { delaySeconds: WEEKLY_FACTION_DIRECTORY_BATCH_DELAY_SECONDS },
+  )
+}
+
+async function startScheduledWeeklyFactionDirectoryRefresh(
+  env: WorkerEnv,
+  scheduledAt: string,
+  automationRunId: string | null,
+): Promise<{ queued: boolean; pending: number; processed: number; memberCount: number; failedMemberCount: number }> {
+  const apiKey = workerServiceTornApiKey(env)
+  if (!apiKey) throw new Error("Worker TORN_API_KEY_SERVICE is not configured for the scheduled faction-directory refresh.")
+  const batch = await syncFactionDirectorDirectory(
+    env, apiKey, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE, true, false, true, true,
+  )
+  const payload: ScheduledWeeklyFactionDirectoryPayload = {
+    automationRunId,
+    scheduledAt,
+    phase: "refresh",
+    refreshBatches: 1,
+    pending: batch.pending,
+    memberCount: batch.memberCount,
+    invalidMemberCount: batch.invalidMemberCount,
+    failedPlayerIds: batch.failedPlayerIds,
+    retryRemainingIds: [],
+    retryFailedPlayerIds: [],
+    failureCategories: batch.failureCategories,
+  }
+
+  if (batch.pending === 0 && batch.failedPlayerIds.length === 0 && batch.invalidMemberCount === 0) {
+    await finishScheduledWeeklyFactionDirectoryRefresh(env, null, payload)
+    return { queued: false, pending: 0, processed: batch.processed, memberCount: batch.memberCount, failedMemberCount: 0 }
+  }
+
+  const db = requireDb(env)
+  const jobId = crypto.randomUUID()
+  const createdAt = new Date().toISOString()
+  await db.prepare("INSERT INTO admin_jobs (job_id, job_type, status, requested_by, created_at, job_payload_json, result_json) VALUES (?, 'scheduled-faction-directory', 'running', ?, ?, ?, ?)")
+    .bind(jobId, ADMIN_PLAYER_ID, createdAt, asJson(payload), asJson(payload)).run()
+  try {
+    await enqueueScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
+  } catch (error) {
+    await finishScheduledWeeklyFactionDirectoryRefresh(
+      env, jobId, payload,
+      error instanceof Error ? `could not enqueue continuation (${factionDirectoryFailureCategory(error)}).` : "could not enqueue continuation.",
+    )
+    throw error
+  }
+  return {
+    queued: true,
+    pending: batch.pending,
+    processed: batch.processed,
+    memberCount: batch.memberCount,
+    failedMemberCount: batch.failedMemberCount,
+  }
+}
+
+async function markScheduledWeeklyFactionDirectoryRefreshFailed(env: WorkerEnv, jobId: string, reason: string): Promise<void> {
+  const db = requireDb(env)
+  const job = await db.prepare("SELECT job_type, status, job_payload_json AS jobPayloadJson FROM admin_jobs WHERE job_id = ?")
+    .bind(jobId).first<{ job_type: string; status: string; jobPayloadJson: string | null }>()
+  if (!job || job.job_type !== "scheduled-faction-directory" || job.status !== "running") return
+  const payload = parseStoredJson(job.jobPayloadJson)
+  if (!isRecord(payload)) return
+  await finishScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload as unknown as ScheduledWeeklyFactionDirectoryPayload, reason)
+}
+
+async function continueScheduledWeeklyFactionDirectoryRefresh(env: WorkerEnv, jobId: string): Promise<void> {
+  const db = requireDb(env)
+  const job = await db.prepare("SELECT job_type, status, job_payload_json AS jobPayloadJson FROM admin_jobs WHERE job_id = ?")
+    .bind(jobId).first<{ job_type: string; status: string; jobPayloadJson: string | null }>()
+  if (!job || job.job_type !== "scheduled-faction-directory" || job.status !== "running") return
+  const rawPayload = parseStoredJson(job.jobPayloadJson)
+  if (!isRecord(rawPayload) || typeof rawPayload.scheduledAt !== "string" ||
+      (rawPayload.phase !== "refresh" && rawPayload.phase !== "retry")) {
+    throw new Error("The scheduled weekly faction-directory job state is invalid.")
+  }
+  const payload = rawPayload as unknown as ScheduledWeeklyFactionDirectoryPayload
+  const apiKey = workerServiceTornApiKey(env)
+  if (!apiKey) throw new Error("Worker TORN_API_KEY_SERVICE is not configured for the scheduled faction-directory continuation.")
+
+  if (payload.phase === "refresh") {
+    const batch = await syncFactionDirectorDirectory(
+      env, apiKey, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE, true, false, true, true,
+    )
+    payload.refreshBatches += 1
+    payload.pending = batch.pending
+    payload.memberCount = batch.memberCount
+    payload.invalidMemberCount = batch.invalidMemberCount
+    payload.failedPlayerIds = mergePlayerIds(payload.failedPlayerIds, batch.failedPlayerIds)
+    payload.failureCategories = mergeFailureCategories(payload.failureCategories, batch.failureCategories)
+
+    if (batch.pending > 0) {
+      if (payload.refreshBatches >= WEEKLY_FACTION_DIRECTORY_MAX_REFRESH_BATCHES) {
+        await finishScheduledWeeklyFactionDirectoryRefresh(
+          env, jobId, payload,
+          `refresh safety limit reached after ${payload.refreshBatches} batches.`,
+        )
+        return
+      }
+      await enqueueScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
+      return
+    }
+    if (payload.invalidMemberCount > 0) {
+      await finishScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
+      return
+    }
+    if (payload.failedPlayerIds.length > 0) {
+      payload.phase = "retry"
+      payload.retryRemainingIds = payload.failedPlayerIds.slice()
+      payload.retryFailedPlayerIds = []
+      await enqueueScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
+      return
+    }
+    await finishScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
+    return
+  }
+
+  const retryChunk = payload.retryRemainingIds.slice(0, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE)
+  const batch = await syncFactionDirectorDirectory(
+    env, apiKey, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE, true, true, true, false, retryChunk,
+  )
+  const attempted = new Set(batch.processedPlayerIds)
+  payload.retryRemainingIds = payload.retryRemainingIds.filter((id) => !attempted.has(id))
+  payload.retryFailedPlayerIds = mergePlayerIds(payload.retryFailedPlayerIds, batch.failedPlayerIds)
+  payload.failureCategories = mergeFailureCategories(payload.failureCategories, batch.failureCategories)
+  if (payload.retryRemainingIds.length > 0) {
+    await enqueueScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
+    return
+  }
+  if (payload.retryFailedPlayerIds.length > 0) {
+    payload.pending = payload.retryFailedPlayerIds.length
+    await finishScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
+    return
+  }
+  payload.failedPlayerIds = []
+  payload.pending = 0
+  await finishScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
+}
+
 async function refreshRankingProfiles(env: WorkerEnv, captureHistory = false, snapshotSchedule?: { cron: string; scheduledTime: number }): Promise<{ companiesChecked: number; companiesFailed: number; snapshotsAdded: number; snapshotsSkipped: number; snapshotsRejected: number }> {
   if (!env.DB || !env.KEY_ENCRYPTION_SECRET) return { companiesChecked: 0, companiesFailed: 0, snapshotsAdded: 0, snapshotsSkipped: 0, snapshotsRejected: 0 }
   const db = requireDb(env)
