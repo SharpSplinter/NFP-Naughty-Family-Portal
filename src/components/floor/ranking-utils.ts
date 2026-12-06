@@ -17,3 +17,22 @@ export function placement(company: RankableCompany, dimension: "type" | "stars",
     const rank = ordered.findIndex((row) => row.companyId === target.companyId) + 1
     return `${rank > 0 ? rank : reference.filter((row) => row.weeklyIncome !== null && row.weeklyIncome > target.weeklyIncome!).length + 1}/${reference.length}`
 }
+
+/** Keep legacy rows readable without ever printing a zero denominator. */
+export function globalTypeRankLabel(rank: number | null | undefined, companyTypeCount: number | null | undefined): string {
+  if (typeof rank !== "number" || !Number.isFinite(rank) || rank < 1) return "—"
+  const formattedRank = Math.trunc(rank).toLocaleString()
+  if (typeof companyTypeCount !== "number" || !Number.isFinite(companyTypeCount) || companyTypeCount < 1) {
+    return `#${formattedRank}`
+  }
+  return `#${formattedRank} / ${Math.trunc(companyTypeCount).toLocaleString()}`
+}
+
+/** A placement row is current only when it is at least as new as the benchmark snapshot. */
+export function isGlobalRankSnapshotCurrent(
+  rankReportingDay: string | null | undefined,
+  benchmarkReportingDay: string | null | undefined,
+): boolean {
+  if (!rankReportingDay || !benchmarkReportingDay) return true
+  return rankReportingDay >= benchmarkReportingDay
+}
