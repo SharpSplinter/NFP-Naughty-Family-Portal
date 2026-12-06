@@ -370,12 +370,12 @@ type FactionReferenceRankedWar = {
 }
 type FactionReferenceWarColumn = { warId: string; label: string; startedAt: number | null; endedAt: number | null; opponentFactionName: string | null }
 type FactionReferenceWeeklyPayload = {
-  week: { startAt: string; endAt: string }
+  week: { startAt: string; endAt: string; generatedAt?: string }
   totalMembers: number
   members: FactionReferenceWeeklyMember[]
 }
 type FactionReferenceBattlePayload = {
-  summary?: { memberCount?: number; completeBattleStatsMembers?: number; battleStatsCoverage?: number; personalStatLabels?: Array<{ label: string; knownMembers: number }> }
+  summary?: { memberCount?: number; completeBattleStatsMembers?: number; staleSpyMembers?: number; unknownSpyFreshnessMembers?: number; stalePersonalStatsMembers?: number; battleStatsCoverage?: number; personalStatLabels?: Array<{ label: string; knownMembers: number }> }
   members: FactionReferenceBattleMember[]
   rankings?: {
     totalGained?: Array<{ userId: string; previousRank: number | null }>
@@ -420,7 +420,7 @@ const factionReferenceCategories: Record<Exclude<FactionReferenceCategory, "RW">
     { id: "bloodBags", label: "BLOOD BAGS", source: "personal", aliases: ["bloodbags", "bloodbagsused", "bloodbagssent"] },
     { id: "crimes", label: "CRIMES", source: "personal", aliases: ["criminaloffences", "crimes", "totalcrimes"] },
     { id: "ocs", label: "OCS", source: "personal", aliases: ["organisedcrimes", "organizedcrimes", "organisedcrimescompleted", "ocsuccess", "organisedcrimesuccess"] },
-    { id: "busts", label: "BUSTS", source: "weekly", weeklyKey: "busts" },
+    { id: "busts", label: "BUSTS", source: "personal", aliases: ["busts", "membersbusted", "bustssuccessful"] },
     { id: "racesWon", label: "RACES WON", source: "personal", aliases: ["raceswon", "racewins", "racesvictories"] },
   ],
 }
@@ -619,8 +619,10 @@ function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToke
       <section className="faction-reference-status">
         <span>MEMBERS <strong>{weekly?.totalMembers ?? battle?.summary?.memberCount ?? "—"}</strong></span>
         <span>BATTLE STATS COVERAGE <strong>{coverageTotal ? coverage + " / " + coverageTotal : "—"}</strong></span>
+        <span>STALE SPY SOURCES <strong>{battle?.summary?.staleSpyMembers ?? "—"}</strong></span>
+        <span>STALE PERSONAL DATA <strong>{battle?.summary?.stalePersonalStatsMembers ?? "—"}</strong></span>
         <span>RANKED WARS <strong>{rw?.summary?.warCount ?? rw?.wars?.length ?? "—"}</strong></span>
-        <span>UPDATED <strong>{battle ? formatUtc(battle.members.length ? weekly?.week.startAt : null) : "—"}</strong></span>
+        <span>UPDATED <strong>{weekly ? formatUtc(weekly.week.generatedAt) : "—"}</strong></span>
       </section>
       {error && <p className="faction-reference-error" role="alert">{error}</p>}
       <nav className="faction-reference-tabs" aria-label="Faction weekly ranking categories">
