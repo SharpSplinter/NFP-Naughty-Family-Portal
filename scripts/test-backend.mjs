@@ -3060,7 +3060,7 @@ try {
   })
 
   await test("TornStats comparison settings omissions and stale timestamps trigger targeted Torn personalstats fallback", () => {
-    const nowAt = "2026-12-06T12:00:00.000Z"
+    const nowAt = new Date().toISOString()
     const nowSeconds = Math.floor(Date.parse(nowAt) / 1000)
     const incomplete = parseTornStatsUserSpyResponse({
       compare: {
