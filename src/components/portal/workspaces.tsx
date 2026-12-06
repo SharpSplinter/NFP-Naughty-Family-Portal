@@ -625,6 +625,7 @@ function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToke
         <span>UPDATED <strong>{weekly ? formatUtc(weekly.week.generatedAt) : "—"}</strong></span>
       </section>
       {error && <p className="faction-reference-error" role="alert">{error}</p>}
+      {category !== "RW" && <p className="faction-reference-warning">NETWORTH ESTIMATES MAY SHIFT WHEN FACTION VAULT DEPOSITS OR WITHDRAWALS OCCUR. Battle-stat and personal-stat values are timestamp-checked; stale or unavailable source data is left unranked.</p>}
       <nav className="faction-reference-tabs" aria-label="Faction weekly ranking categories">
         {(["CORE", "COMBAT", "PHARMA", "TRAVEL/CRIME/OTHER", "RW"] as FactionReferenceCategory[]).map(item => (
           <button type="button" key={item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>{item === "RW" ? "[RW]" : "[" + item + "]"}</button>
