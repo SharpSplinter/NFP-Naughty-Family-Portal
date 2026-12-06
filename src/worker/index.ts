@@ -1,4 +1,6 @@
 import { TornApiClient, TornApiClientError } from "../lib/torn/client"
+import { TornStatsApiClient, TornStatsApiError, type TornStatsUserData } from "../lib/tornstats/client"
+import { calculateWeeklyBattleStats, rankBattleStatsMembers, type TornStatsBattleSnapshot } from "../lib/faction-performance/battle-stats"
 import type { TornRequestOutcome, TornRequestTelemetryEvent } from "../lib/torn/types"
 import {
   FACTION_PUBLIC_STAT_COLUMNS,
@@ -43,7 +45,7 @@ import { evaluateIncomeDrop, evaluateIncomeIncrease, evaluatePercentageDrop, eva
 type QueueProducer = { send(message: unknown, options?: { delaySeconds?: number }): Promise<unknown> }
 type QueueMessage = { body: unknown; attempts?: number; ack(): void; retry(options?: { delaySeconds?: number }): void }
 type TornFixtureBinding = { fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }
-type WorkerEnv = { ALLOWED_ORIGIN?: string; NCD_DAILY_CACHE_NAMESPACE?: string; NCD_DAILY_READ_CACHE?: DailyReadCacheKV; DB?: D1Database; KEY_ENCRYPTION_SECRET?: string; TORN_API_KEY_SERVICE?: string; TORN_API_KEY_FULL_ACCESS?: string; TORN_API_KEY_CUSTOM?: string; TORN_API_BASE_URL?: string; TORN_API_FIXTURE?: TornFixtureBinding; GLOBAL_RANKINGS_QUEUE?: QueueProducer }
+type WorkerEnv = { ALLOWED_ORIGIN?: string; NCD_DAILY_CACHE_NAMESPACE?: string; NCD_DAILY_READ_CACHE?: DailyReadCacheKV; DB?: D1Database; KEY_ENCRYPTION_SECRET?: string; TORN_API_KEY_SERVICE?: string; TORN_API_KEY_FULL_ACCESS?: string; TORN_API_KEY_CUSTOM?: string; TORN_API_BASE_URL?: string; TORN_API_FIXTURE?: TornFixtureBinding; TORNSTATS_API_KEY?: string; TORNSTATS_API_BASE_URL?: string; GLOBAL_RANKINGS_QUEUE?: QueueProducer }
 function serviceFullAccessApiKey(env: WorkerEnv): string {
   // SERVICE is the production master binding. FULL_ACCESS remains a compatibility
   // alias for the isolated acceptance Worker until its secret is renamed there.
@@ -715,6 +717,19 @@ type FactionPerformanceRunRow = {
   lastEnqueuedAt: string | null
 }
 
+type FactionBattleStatsRunRow = {
+  runId: string
+  factionId: string
+  boundaryAt: string
+  targetUserIdsJson: string
+  nextIndex: number
+  availableCount: number
+  partialCount: number
+  unavailableCount: number
+  status: "queued" | "running" | "completed" | "partial" | "failed"
+  lastEnqueuedAt: string | null
+}
+
 // Process several historical log pages per Queue delivery. Queue operations are
 // charged per message (write/read/delete), so checkpointing each API page would
 // burn thousands of daily operations for large backfills.
@@ -739,6 +754,9 @@ const FACTION_STATS_COLLECTION_INTERVAL_MS = 4 * 60 * 60 * 1000
 const FACTION_STATS_COLLECTION_TICK_INTERVAL =
   FACTION_STATS_COLLECTION_INTERVAL_MS / FIVE_MINUTE_SCHEDULER_TICK_MS
 const FACTION_PERFORMANCE_QUEUE_KIND = "faction-performance-collection"
+const FACTION_BATTLE_STATS_QUEUE_KIND = "faction-battle-stats-collection"
+const TORNSTATS_REQUEST_INTERVAL_MS = 1100
+const TORNSTATS_MEMBERS_PER_QUEUE_MESSAGE = 4
 const FACTION_STATS_QUEUE_KIND = "faction-stats-collection"
 
 function factionCollectionSafeError(error: unknown): { summary: string; tornCode: number | null } {
@@ -746,6 +764,9 @@ function factionCollectionSafeError(error: unknown): { summary: string; tornCode
     error.message === "Faction performance collection exhausted its queue retries." ||
     error.message === "Faction stats collection exhausted its queue retries."
   )) {
+    return { summary: error.message, tornCode: null }
+  }
+  if (error instanceof TornStatsApiError) {
     return { summary: error.message, tornCode: null }
   }
   if (error instanceof TornApiClientError) {
@@ -1025,6 +1046,152 @@ async function enqueueFactionWeeklyBoundaryRun(env: WorkerEnv, scheduledTime: nu
   return enqueued
 }
 
+
+
+async function enqueueFactionBattleStatsBoundaryRun(env: WorkerEnv, scheduledTime: number): Promise<boolean> {
+  const apiKey = env.TORNSTATS_API_KEY?.trim()
+  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE || !apiKey) return false
+  const db = requireDb(env)
+  const boundaryAt = new Date(utcSundayStart(scheduledTime)).toISOString()
+  const active = await db.prepare(
+    "SELECT user_id AS userId FROM faction_membership_intervals WHERE faction_id = ? AND COALESCE(estimated_joined_at, first_seen_at) <= ? AND (left_observed_at IS NULL OR left_observed_at > ?) ORDER BY user_id"
+  ).bind(NAUGHTY_SOULS_FACTION_ID, boundaryAt, boundaryAt).all<{ userId: string }>()
+  const targetUserIds = Array.from(new Set((active.results ?? [])
+    .map(row => String(row.userId))
+    .filter(id => /^[1-9]\d*$/.test(id))))
+  if (!targetUserIds.length) return false
+
+  const now = new Date().toISOString()
+  const proposedRunId = crypto.randomUUID()
+  await db.prepare(
+    "INSERT OR IGNORE INTO faction_battle_stats_collection_runs (run_id, faction_id, boundary_at, target_user_ids_json, next_index, status, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 'queued', ?, ?)"
+  ).bind(proposedRunId, NAUGHTY_SOULS_FACTION_ID, boundaryAt, asJson(targetUserIds), now, now).run()
+  const run = await db.prepare(
+    "SELECT run_id AS runId, status, last_enqueued_at AS lastEnqueuedAt FROM faction_battle_stats_collection_runs WHERE faction_id = ? AND boundary_at = ?"
+  ).bind(NAUGHTY_SOULS_FACTION_ID, boundaryAt).first<{ runId: string; status: string; lastEnqueuedAt: string | null }>()
+  if (!run) throw new Error("TornStats boundary collection run could not be initialized.")
+  await db.prepare(
+    "UPDATE faction_weekly_boundary_runs SET battle_stats_run_id = ? WHERE faction_id = ? AND boundary_at = ? AND battle_stats_run_id IS NULL"
+  ).bind(run.runId, NAUGHTY_SOULS_FACTION_ID, boundaryAt).run()
+
+  if (["completed", "partial", "failed"].includes(run.status)) return false
+  const lastEnqueuedMs = run.lastEnqueuedAt ? Date.parse(run.lastEnqueuedAt) : Number.NEGATIVE_INFINITY
+  if (Number.isFinite(lastEnqueuedMs) && scheduledTime - lastEnqueuedMs < 4 * 60 * 1000) return false
+  await env.GLOBAL_RANKINGS_QUEUE.send({ kind: FACTION_BATTLE_STATS_QUEUE_KIND, runId: run.runId })
+  const enqueuedAt = new Date().toISOString()
+  await db.prepare(
+    "UPDATE faction_battle_stats_collection_runs SET last_enqueued_at = ?, updated_at = ? WHERE run_id = ? AND status IN ('queued', 'running')"
+  ).bind(enqueuedAt, enqueuedAt, run.runId).run()
+  return true
+}
+
+async function markFactionBattleStatsRunFailed(env: WorkerEnv, runId: string, summary: string): Promise<void> {
+  if (!env.DB) return
+  const now = new Date().toISOString()
+  await requireDb(env).prepare(
+    "UPDATE faction_battle_stats_collection_runs SET status = 'failed', completed_at = ?, last_error = ?, updated_at = ? WHERE run_id = ? AND status NOT IN ('completed', 'partial', 'failed')"
+  ).bind(now, summary, now, runId).run()
+}
+
+async function runFactionBattleStatsCollectionImpl(env: WorkerEnv, runId: string): Promise<void> {
+  const db = requireDb(env)
+  const run = await db.prepare(
+    "SELECT run_id AS runId, faction_id AS factionId, boundary_at AS boundaryAt, target_user_ids_json AS targetUserIdsJson, next_index AS nextIndex, available_count AS availableCount, partial_count AS partialCount, unavailable_count AS unavailableCount, status, last_enqueued_at AS lastEnqueuedAt FROM faction_battle_stats_collection_runs WHERE run_id = ?"
+  ).bind(runId).first<FactionBattleStatsRunRow>()
+  if (!run || ["completed", "partial", "failed"].includes(run.status)) return
+  const apiKey = env.TORNSTATS_API_KEY?.trim()
+  if (!apiKey) {
+    await markFactionBattleStatsRunFailed(env, runId, "TornStats API key is not configured.")
+    return
+  }
+  let targetUserIds: string[]
+  try {
+    const parsed: unknown = JSON.parse(run.targetUserIdsJson)
+    targetUserIds = Array.isArray(parsed)
+      ? Array.from(new Set(parsed.filter((value): value is string => typeof value === "string" && /^[1-9]\d*$/.test(value))))
+      : []
+  } catch {
+    throw new Error("TornStats boundary run has an invalid member list.")
+  }
+  if (!targetUserIds.length) {
+    await markFactionBattleStatsRunFailed(env, runId, "TornStats boundary run contains no valid faction member IDs.")
+    return
+  }
+
+  const now = new Date().toISOString()
+  await db.prepare(
+    "UPDATE faction_battle_stats_collection_runs SET status = 'running', started_at = COALESCE(started_at, ?), updated_at = ? WHERE run_id = ? AND status IN ('queued', 'running')"
+  ).bind(now, now, runId).run()
+
+  const client = new TornStatsApiClient({ apiKey, baseUrl: env.TORNSTATS_API_BASE_URL })
+  const startIndex = Math.max(0, Number(run.nextIndex) || 0)
+  const endIndex = Math.min(targetUserIds.length, startIndex + TORNSTATS_MEMBERS_PER_QUEUE_MESSAGE)
+  const pageRows: Array<{
+    userId: string
+    data: TornStatsUserData | null
+    status: "available" | "personal_only" | "unavailable" | "error"
+    errorStatus: number | null
+    collectedAt: string
+  }> = []
+
+  for (let index = startIndex; index < endIndex; index += 1) {
+    const userId = targetUserIds[index]
+    let data: TornStatsUserData | null = null
+    let status: "available" | "personal_only" | "unavailable" | "error" = "unavailable"
+    let errorStatus: number | null = null
+    try {
+      data = await client.getUserData(userId)
+      status = data?.battleStats ? "available" : data?.personalStats.length ? "personal_only" : "unavailable"
+    } catch (error) {
+      if (error instanceof TornStatsApiError && (error.retryable || error.status === 401)) throw error
+      errorStatus = error instanceof TornStatsApiError ? error.status : null
+      status = "error"
+    }
+    pageRows.push({ userId, data, status, errorStatus, collectedAt: new Date().toISOString() })
+    if (index + 1 < endIndex) await new Promise(resolve => setTimeout(resolve, TORNSTATS_REQUEST_INTERVAL_MS))
+  }
+
+  const availableCount = pageRows.filter(row => row.status === "available").length
+  const partialCount = pageRows.filter(row => row.status === "personal_only").length
+  const unavailableCount = pageRows.filter(row => row.status === "unavailable" || row.status === "error").length
+  const nextIndex = endIndex
+  const nextStatus = nextIndex < targetUserIds.length ? "queued"
+    : partialCount > 0 || unavailableCount > 0 ? "partial" : "completed"
+  const updatedAt = new Date().toISOString()
+  const statements = pageRows.map(({ userId, data, status, errorStatus, collectedAt }) => db.prepare(
+    "INSERT OR IGNORE INTO faction_battle_stat_snapshots (run_id, faction_id, boundary_at, user_id, member_name, strength, defense, speed, dexterity, total, spy_type, spy_difference, spy_timestamp_seconds, personal_stats_json, personal_stats_timestamp_seconds, personal_stats_count, collected_at, collection_status, error_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    runId, run.factionId, run.boundaryAt, userId, data?.memberName ?? null,
+    data?.battleStats?.strength ?? null, data?.battleStats?.defense ?? null,
+    data?.battleStats?.speed ?? null, data?.battleStats?.dexterity ?? null,
+    data?.battleStats?.total ?? null, data?.spyType ?? null, data?.spyDifference ?? null,
+    data?.spyTimestampSeconds ?? null, asJson(data?.personalStats ?? []),
+    data?.personalStatsTimestampSeconds ?? null, data?.personalStats.length ?? 0,
+    collectedAt, status, errorStatus,
+  ))
+  statements.push(db.prepare(
+    "UPDATE faction_battle_stats_collection_runs SET next_index = ?, available_count = available_count + ?, partial_count = partial_count + ?, unavailable_count = unavailable_count + ?, status = ?, completed_at = CASE WHEN ? IN ('completed', 'partial') THEN ? ELSE completed_at END, last_error = CASE WHEN ? = 'partial' THEN 'Some faction members have no usable TornStats spy data or returned only personal stats.' ELSE last_error END, updated_at = ? WHERE run_id = ? AND status IN ('queued', 'running')"
+  ).bind(nextIndex, availableCount, partialCount, unavailableCount, nextStatus, nextStatus, updatedAt, nextStatus, updatedAt, runId))
+  if (db.batch) await db.batch(statements)
+  else for (const statement of statements) await statement.run()
+
+  if (nextIndex < targetUserIds.length) {
+    const enqueuedAt = new Date().toISOString()
+    await db.prepare(
+      "UPDATE faction_battle_stats_collection_runs SET last_enqueued_at = ?, updated_at = ? WHERE run_id = ? AND status = 'queued'"
+    ).bind(enqueuedAt, enqueuedAt, runId).run()
+    if (!env.GLOBAL_RANKINGS_QUEUE) throw new Error("TornStats faction collection queue is not configured.")
+    await env.GLOBAL_RANKINGS_QUEUE.send({ kind: FACTION_BATTLE_STATS_QUEUE_KIND, runId }, { delaySeconds: 2 })
+    return
+  }
+  await db.prepare(
+    "UPDATE faction_weekly_boundary_runs SET battle_stats_run_id = ? WHERE faction_id = ? AND boundary_at = ?"
+  ).bind(runId, run.factionId, run.boundaryAt).run()
+}
+
+async function runFactionBattleStatsCollection(env: WorkerEnv, runId: string): Promise<void> {
+  return runFactionBattleStatsCollectionImpl(env, runId)
+}
 
 async function finalizeFactionWeeklyReport(env: WorkerEnv, weekStartMs: number): Promise<boolean> {
   if (!env.DB || !Number.isFinite(weekStartMs)) return false
@@ -3677,6 +3844,8 @@ async function handleGlobalRankingQueueBatch(batch: { messages: QueueMessage[]; 
         await markFactionStatsRunFailed(env, runId, new Error("Faction stats collection exhausted its queue retries."))
       } else if (body.kind === FACTION_PERFORMANCE_QUEUE_KIND && runId) {
         await markFactionPerformanceRunFailed(env, runId, new Error("Faction performance collection exhausted its queue retries."))
+      } else if (body.kind === FACTION_BATTLE_STATS_QUEUE_KIND && runId) {
+        await markFactionBattleStatsRunFailed(env, runId, "TornStats boundary collection exhausted its background queue retries.")
       } else if (body.kind === "faction-weekly-finalize") {
         console.error("Weekly report finalization exhausted its queue retries.")
       } else if (body.kind === "halloween-live-snapshot" && liveSnapshotJobId) {
@@ -3742,6 +3911,17 @@ async function handleGlobalRankingQueueBatch(batch: { messages: QueueMessage[]; 
         console.error("Faction stats collection attempt failed", { runId, summary: safe.summary, tornCode: safe.tornCode })
         const attempts = Math.max(1, Number(message.attempts ?? 1))
         message.retry({ delaySeconds: Math.min(60, attempts * 10) })
+      }
+      continue
+    }
+    if (body.kind === FACTION_BATTLE_STATS_QUEUE_KIND && runId) {
+      try {
+        await runFactionBattleStatsCollection(env, runId)
+        message.ack()
+      } catch (error) {
+        const attempts = Math.max(1, Number(message.attempts ?? 1))
+        const delaySeconds = error instanceof TornStatsApiError && error.status === 429 ? 60 : Math.min(90, attempts * 15)
+        message.retry({ delaySeconds })
       }
       continue
     }
@@ -6740,6 +6920,7 @@ async function runFiveMinuteScheduledJobs(env: WorkerEnv, scheduledTime: number)
   try { await enqueueFactionPerformanceCollections(env, scheduledTime) } catch { /* Idempotent schedule buckets retry on a later tick. */ }
   if (schedulerBucket % FACTION_WEEKLY_RETRY_TICK_INTERVAL === 0) {
     try { await enqueueFactionWeeklyBoundaryRun(env, scheduledTime) } catch { /* Retry the unique Sunday boundary on the next weekly reconciliation tick. */ }
+    try { await enqueueFactionBattleStatsBoundaryRun(env, scheduledTime) } catch { /* TornStats snapshot retries on the next weekly reconciliation tick. */ }
     try { await finalizeFactionWeeklyReport(env, utcSundayStart(scheduledTime) - WEEK_MS) } catch { /* Finalization retries on the next weekly reconciliation tick after ending captures become terminal. */ }
   }
   try { await enqueueScheduledHalloweenSnapshots(env, scheduledTime) } catch { /* Retry the next event sweep. */ }
@@ -9137,6 +9318,175 @@ export default {
         }, 200, origin, { "cache-control": "private, max-age=30" })
       } catch {
         return jsonResponse({ error: "Weekly ranking storage is not initialized or is temporarily unavailable. Apply the latest faction-performance migrations and verify the weekly boundary collector." }, 503, origin)
+      }
+    }
+
+    if (url.pathname === "/api/faction/weekly-battle-stats" && request.method === "GET") {
+      const session = await authenticate(request, env)
+      if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
+      if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID) {
+        return jsonResponse({ error: "Faction battle-stat rankings are available only to current Naughty Souls members." }, 403, origin)
+      }
+      const db = requireDb(env)
+      try {
+        const now = Date.now()
+        const weekStartParam = url.searchParams.get("weekStart")
+        const parsedStart = weekStartParam ? Date.parse(weekStartParam) : utcSundayStart(now)
+        if (!Number.isFinite(parsedStart) || new Date(utcSundayStart(parsedStart)).toISOString() !== new Date(parsedStart).toISOString()) {
+          return jsonResponse({ error: "Select a valid Sunday 00:00 UTC report boundary." }, 400, origin)
+        }
+        const weekStartAt = new Date(parsedStart).toISOString()
+        const weekEndAt = new Date(parsedStart + WEEK_MS).toISOString()
+        const previousWeekStartAt = new Date(parsedStart - WEEK_MS).toISOString()
+        const [memberRows, snapshotRows, runRows] = await Promise.all([
+          db.prepare(
+            "SELECT user_id AS userId, MAX(member_name) AS name, MAX(position) AS position, MAX(level) AS level FROM faction_membership_intervals WHERE faction_id = ? AND first_seen_at < ? AND (left_observed_at IS NULL OR left_observed_at > ?) GROUP BY user_id ORDER BY name COLLATE NOCASE, user_id"
+          ).bind(NAUGHTY_SOULS_FACTION_ID, weekEndAt, weekStartAt).all<{ userId: string; name: string | null; position: string | null; level: number | null }>(),
+          db.prepare(
+            "SELECT user_id AS userId, boundary_at AS boundaryAt, member_name AS memberName, strength, defense, speed, dexterity, total, spy_type AS spyType, spy_difference AS spyDifference, spy_timestamp_seconds AS spyTimestampSeconds, personal_stats_json AS personalStatsJson, personal_stats_timestamp_seconds AS personalStatsTimestampSeconds, personal_stats_count AS personalStatsCount, collected_at AS collectedAt, collection_status AS collectionStatus FROM faction_battle_stat_snapshots WHERE faction_id = ? AND boundary_at >= ? AND boundary_at <= ? ORDER BY boundary_at, user_id"
+          ).bind(NAUGHTY_SOULS_FACTION_ID, previousWeekStartAt, weekEndAt).all<Record<string, unknown>>(),
+          db.prepare(
+            "SELECT boundary_at AS boundaryAt, status, available_count AS availableCount, partial_count AS partialCount, unavailable_count AS unavailableCount, next_index AS nextIndex, json_array_length(target_user_ids_json) AS targetCount, completed_at AS completedAt, last_error AS lastError FROM faction_battle_stats_collection_runs WHERE faction_id = ? AND boundary_at IN (?, ?) ORDER BY boundary_at"
+          ).bind(NAUGHTY_SOULS_FACTION_ID, weekStartAt, weekEndAt).all<Record<string, unknown>>(),
+        ])
+        const byBoundary = new Map<string, Map<string, Record<string, unknown>>>()
+        for (const row of snapshotRows.results ?? []) {
+          const boundaryAt = String(row.boundaryAt)
+          let map = byBoundary.get(boundaryAt)
+          if (!map) { map = new Map(); byBoundary.set(boundaryAt, map) }
+          map.set(String(row.userId), row)
+        }
+        const previousMap = byBoundary.get(previousWeekStartAt) ?? new Map<string, Record<string, unknown>>()
+        const startMap = byBoundary.get(weekStartAt) ?? new Map<string, Record<string, unknown>>()
+        const endMap = byBoundary.get(weekEndAt) ?? new Map<string, Record<string, unknown>>()
+        const parseSnapshot = (row: Record<string, unknown> | undefined): TornStatsBattleSnapshot | null => {
+          if (!row) return null
+          const number = (value: unknown): number | null => value === null || value === undefined ? null : Number.isFinite(Number(value)) ? Number(value) : null
+          return {
+            userId: String(row.userId),
+            strength: number(row.strength) ?? undefined,
+            defense: number(row.defense) ?? undefined,
+            speed: number(row.speed) ?? undefined,
+            dexterity: number(row.dexterity) ?? undefined,
+            total: number(row.total) ?? undefined,
+            sourceTimestampSeconds: number(row.spyTimestampSeconds),
+            collectionStatus: String(row.collectionStatus) as TornStatsBattleSnapshot["collectionStatus"],
+          }
+        }
+        const parsePersonal = (row: Record<string, unknown> | undefined) => {
+          const raw = parseStoredJson(row?.personalStatsJson)
+          if (!Array.isArray(raw)) return []
+          return raw.filter((value): value is { label: string; amount: number; difference: number | null } =>
+            isRecord(value) && typeof value.label === "string" && typeof value.amount === "number" &&
+            Number.isFinite(value.amount) && (value.difference === null || typeof value.difference === "number"),
+          )
+        }
+        const members = (memberRows.results ?? []).map(member => {
+          const previous = parseSnapshot(previousMap.get(String(member.userId)))
+          const start = parseSnapshot(startMap.get(String(member.userId)))
+          const end = parseSnapshot(endMap.get(String(member.userId)))
+          const result = calculateWeeklyBattleStats(String(member.userId), start, end)
+          const priorResult = calculateWeeklyBattleStats(String(member.userId), previous, start)
+          const startRow = startMap.get(String(member.userId))
+          const endRow = endMap.get(String(member.userId))
+          const startPersonal = parsePersonal(startRow)
+          const endPersonal = parsePersonal(endRow)
+          const startByLabel = new Map(startPersonal.map(item => [item.label, item]))
+          const endByLabel = new Map(endPersonal.map(item => [item.label, item]))
+          const personalLabels = Array.from(new Set([...startByLabel.keys(), ...endByLabel.keys()])).sort()
+          const personalStats = personalLabels.map(label => {
+            const startItem = startByLabel.get(label)
+            const endItem = endByLabel.get(label)
+            return {
+              label,
+              startingAmount: startItem?.amount ?? null,
+              endingAmount: endItem?.amount ?? null,
+              weeklyChange: startItem && endItem ? endItem.amount - startItem.amount : null,
+              startingDifference: startItem?.difference ?? null,
+              endingDifference: endItem?.difference ?? null,
+            }
+          })
+          return {
+            userId: String(member.userId),
+            name: member.name ?? "Unknown member",
+            position: member.position,
+            level: member.level,
+            ...result,
+            personalStats,
+            personalStatsStartCount: startPersonal.length,
+            personalStatsEndCount: endPersonal.length,
+            source: {
+              startingSpyType: startRow?.spyType ?? null,
+              endingSpyType: endRow?.spyType ?? null,
+              startingSpyDifference: startRow?.spyDifference ?? null,
+              endingSpyDifference: endRow?.spyDifference ?? null,
+              startingCollectedAt: startRow?.collectedAt ?? null,
+              endingCollectedAt: endRow?.collectedAt ?? null,
+              startingCollectionStatus: startRow?.collectionStatus ?? "not_collected",
+              endingCollectionStatus: endRow?.collectionStatus ?? "not_collected",
+              previousTotalGained: priorResult.gained?.total ?? null,
+              previousPercentageGained: priorResult.percentageGained,
+            },
+          }
+        })
+        const totalGainedRanks = rankBattleStatsMembers(members, "totalGained")
+        const percentageRanks = rankBattleStatsMembers(members, "percentageGained")
+        const totalRankMap = new Map(totalGainedRanks.map(member => [member.userId, member.currentRank]))
+        const percentageRankMap = new Map(percentageRanks.map(member => [member.userId, member.currentRank]))
+        const previousRankMembers = members.map(member => ({
+          ...calculateWeeklyBattleStats(member.userId, parseSnapshot(previousMap.get(member.userId)), parseSnapshot(startMap.get(member.userId))),
+          name: member.name,
+          position: member.position,
+        }))
+        const previousTotalRankMap = new Map(rankBattleStatsMembers(previousRankMembers, "totalGained").map(member => [member.userId, member.currentRank]))
+        const previousPercentageRankMap = new Map(rankBattleStatsMembers(previousRankMembers, "percentageGained").map(member => [member.userId, member.currentRank]))
+        const rankRows = (metric: "totalGained" | "percentageGained") => {
+          const ranks = metric === "totalGained" ? totalRankMap : percentageRankMap
+          const previousRanks = metric === "totalGained" ? previousTotalRankMap : previousPercentageRankMap
+          return members.slice().sort((a, b) => {
+            const rankA = ranks.get(a.userId), rankB = ranks.get(b.userId)
+            if (rankA == null && rankB == null) return a.name.localeCompare(b.name)
+            if (rankA == null) return 1
+            if (rankB == null) return -1
+            return rankA - rankB
+          }).map(member => ({ ...member, rank: ranks.get(member.userId) ?? null, previousRank: previousRanks.get(member.userId) ?? null }))
+        }
+        const runByBoundary = Object.fromEntries((runRows.results ?? []).map(row => [String(row.boundaryAt), row]))
+        const known = members.filter(member => member.status === "complete")
+        const labelCoverage = new Map<string, number>()
+        for (const member of members) for (const stat of member.personalStats) {
+          if (stat.weeklyChange !== null) labelCoverage.set(stat.label, (labelCoverage.get(stat.label) ?? 0) + 1)
+        }
+        return jsonResponse({
+          factionId: NAUGHTY_SOULS_FACTION_ID,
+          generatedAt: new Date(now).toISOString(),
+          week: {
+            startAt: weekStartAt,
+            endAt: weekEndAt,
+            millisecondsRemaining: Math.max(0, Date.parse(weekEndAt) - now),
+            secondsRemaining: Math.max(0, Math.floor((Date.parse(weekEndAt) - now) / 1000)),
+          },
+          collection: {
+            starting: runByBoundary[weekStartAt] ?? null,
+            ending: runByBoundary[weekEndAt] ?? null,
+            source: "TornStats /spy/user",
+            personalStatsCapturedWithSpyRequests: true,
+          },
+          summary: {
+            memberCount: members.length,
+            completeBattleStatsMembers: known.length,
+            battleStatsCoverage: members.length ? known.length / members.length : 0,
+            personalStatLabels: Array.from(labelCoverage, ([label, knownMembers]) => ({ label, knownMembers }))
+              .sort((a, b) => a.label.localeCompare(b.label)),
+          },
+          rankings: {
+            totalGained: rankRows("totalGained"),
+            percentageGained: rankRows("percentageGained"),
+          },
+          members,
+        }, 200, origin, { "cache-control": "private, max-age=30" })
+      } catch {
+        return jsonResponse({ error: "TornStats weekly battle-stat storage is unavailable. Apply migration 0042 and verify the TornStats collection secret." }, 503, origin)
       }
     }
     if (url.pathname === "/api/faction/performance" && request.method === "GET") {
