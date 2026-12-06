@@ -5085,28 +5085,28 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   // Monday 00:10 UTC is Sunday 19:10 EST (UTC-5), for the faction directory/star-count lock-in.
   const isWeeklyStarIncomeBufferWindow = controller.cron.trim() === "10 0 * * 1"
   const startedAt = new Date(controller.scheduledTime).toISOString()
-  const factionDirectoryLimit = isWeeklyStarIncomeBufferWindow ? 250 : 35
-  const refreshDirectory = () => refreshFactionDirectoryFromServiceKey(env, factionDirectoryLimit, isWeeklyStarIncomeBufferWindow, isWeeklyStarIncomeBufferWindow)
-  const captureWeeklyFactionCounts = () => refreshThenCaptureWeeklyFactionSnapshot(
-    () => refreshDirectory(),
-    () => captureWeeklyFactionStarCounts(env, startedAt),
-  )
+  const refreshDirectory = () => refreshFactionDirectoryFromServiceKey(env, 35)
   const emptyCompanyRefresh = Promise.resolve({ companiesChecked: 0, companiesFailed: 0, snapshotsAdded: 0, snapshotsSkipped: 0, snapshotsRejected: 0 })
+
   try { await ensureAutomationSchema(env) } catch {
     const fallbackTasks: Promise<unknown>[] = [
       isDailyCompanyCaptureWindow ? refreshRankingProfiles(env, true, { cron: controller.cron, scheduledTime: controller.scheduledTime }) : emptyCompanyRefresh,
-      isWeeklyStarIncomeBufferWindow ? captureWeeklyFactionCounts()
+      isWeeklyStarIncomeBufferWindow
+        ? startScheduledWeeklyFactionDirectoryRefresh(env, startedAt, null)
         : isDailyGlobalCompanySnapshotWindow ? Promise.resolve(null) : refreshDirectory(),
     ]
     if (isDailyGlobalCompanySnapshotWindow) fallbackTasks.push(captureDailyGlobalCompanySnapshot(env, startedAt))
     await Promise.allSettled(fallbackTasks)
     return
   }
+
   const runId = crypto.randomUUID()
-  await db.prepare("INSERT INTO automation_runs (run_id, trigger_name, status, started_at) VALUES (?, ?, 'running', ?)").bind(runId, controller.cron || "scheduled", startedAt).run()
+  await db.prepare("INSERT INTO automation_runs (run_id, trigger_name, status, started_at) VALUES (?, ?, 'running', ?)")
+    .bind(runId, controller.cron || "scheduled", startedAt).run()
   const tasks: Promise<unknown>[] = [
     isDailyCompanyCaptureWindow ? refreshRankingProfiles(env, true, { cron: controller.cron, scheduledTime: controller.scheduledTime }) : emptyCompanyRefresh,
-    isWeeklyStarIncomeBufferWindow ? captureWeeklyFactionCounts()
+    isWeeklyStarIncomeBufferWindow
+      ? startScheduledWeeklyFactionDirectoryRefresh(env, startedAt, runId)
       : isDailyGlobalCompanySnapshotWindow ? Promise.resolve(null) : refreshDirectory(),
   ]
   if (isDailyGlobalCompanySnapshotWindow) tasks.push(captureDailyGlobalCompanySnapshot(env, startedAt))
@@ -5117,19 +5117,30 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   try { digestFailures = await deliverDailyAutomationDigests(env) } catch { digestFailures = 1 }
   const refresh = results[0]
   const refreshSummary = refresh.status === "fulfilled" ? refresh.value as { companiesChecked?: number; companiesFailed?: number } : { companiesChecked: 0, companiesFailed: 0 }
-  const failures = results.filter((item) => item.status === "rejected").map((item) => item.status === "rejected" ? (item.reason instanceof Error ? item.reason.message : "A scheduled task failed.") : "")
+  const weeklyQueueResult = isWeeklyStarIncomeBufferWindow && results[1]?.status === "fulfilled" && isRecord(results[1].value)
+    ? results[1].value as { queued?: boolean; pending?: number; failedMemberCount?: number }
+    : null
+  const weeklyQueued = weeklyQueueResult?.queued === true
+  const failures = results.filter((item) => item.status === "rejected")
+    .map((item) => item.status === "rejected" ? (item.reason instanceof Error ? item.reason.message : "A scheduled task failed.") : "")
   const companiesChecked = Number(refreshSummary.companiesChecked ?? 0)
   const companiesFailed = Number(refreshSummary.companiesFailed ?? 0) + (refresh.status === "rejected" ? 1 : 0)
-  const alerts = await db.prepare("SELECT COUNT(*) AS count FROM alert_events WHERE created_at >= ?").bind(startedAt).first<{ count: number }>().catch(() => null)
+  const alerts = await db.prepare("SELECT COUNT(*) AS count FROM alert_events WHERE created_at >= ?")
+    .bind(startedAt).first<{ count: number }>().catch(() => null)
   const allTasksFailed = results.every((item) => item.status === "rejected")
-  const hasFailures = failures.length > 0 || companiesFailed > 0 || staleRuleFailures > 0 || digestFailures > 0
+  const hasFailures = failures.length > 0 || companiesFailed > 0 || staleRuleFailures > 0 || digestFailures > 0 || weeklyQueued
   const status = allTasksFailed ? "failed" : (hasFailures ? "partial" : "succeeded")
   const finishedAt = new Date().toISOString()
-  const summary = [...failures, ...(companiesFailed ? [`${companiesFailed} company refresh(es) failed.`] : []), ...(staleRuleFailures ? [`${staleRuleFailures} stale-data rule evaluation(s) failed.`] : []), ...(digestFailures ? [`${digestFailures} daily digest delivery group(s) failed.`] : [])].join(" ").slice(0, 500) || null
+  const summary = [
+    ...failures,
+    ...(companiesFailed ? [`${companiesFailed} company refresh(es) failed.`] : []),
+    ...(weeklyQueued ? [`Weekly faction directory refresh continues in paced queue batches (${weeklyQueueResult?.pending ?? 0} pending).`] : []),
+    ...(staleRuleFailures ? [`${staleRuleFailures} stale-data rule evaluation(s) failed.`] : []),
+    ...(digestFailures ? [`${digestFailures} daily digest delivery group(s) failed.`] : []),
+  ].join(" ").slice(0, 500) || null
   await db.prepare("UPDATE automation_runs SET status = ?, finished_at = ?, companies_checked = ?, companies_failed = ?, alerts_created = ?, error_summary = ? WHERE run_id = ?")
     .bind(status, finishedAt, companiesChecked, companiesFailed, Number(alerts?.count ?? 0), summary, runId).run()
 }
-
 type AdminRefreshEndpoint = "company-profile" | "company-employees" | "company-stock" | "faction-directory"
 type AdminEndpointRefreshConfig = { endpoints: AdminRefreshEndpoint[]; scope: "all" | "selected"; targetPlayerIds: string[] }
 
