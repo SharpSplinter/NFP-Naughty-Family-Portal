@@ -489,33 +489,45 @@ export function calculateWeeklyBattleStats(
       Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt) ||
       Date.parse(a.capturedAt) - Date.parse(b.capturedAt),
     )
-  const samples = eligible.flatMap((snapshot) => {
+  const observations = eligible.flatMap((snapshot) => {
     const member = snapshot.members.find((candidate) => candidate.userId === userId)
     return member ? [{ snapshot, member, total: battleStatsTotal(member) }] : []
-  }).filter((sample) => sample.total !== null)
+  })
+  const freshnessFor = (sample: typeof observations[number]): TornStatsFreshness =>
+    tornStatsTimestampFreshness(
+      sample.member.battleStatsTimestamp,
+      Math.floor(Date.parse(sample.snapshot.capturedAt) / 1000),
+      TORNSTATS_BATTLE_STATS_FRESHNESS_SECONDS,
+    )
+  if (observations.length === 0) return empty
 
-  if (samples.length === 0) return empty
-  const baseline = samples[0]
-  const ending = samples[samples.length - 1]
+  // The latest observation must itself be usable; a stale or missing most-recent
+  // spy must not be masked by an older fresh sample.
+  const latestObservation = observations[observations.length - 1]
+  const latestFreshness = freshnessFor(latestObservation)
+  if (latestObservation.total === null || latestFreshness !== "fresh") {
+    const status = latestFreshness === "stale" || latestFreshness === "future" ? "stale" : "partial"
+    return {
+      ...empty,
+      endingBattleStatsTotal: latestObservation.total,
+      battleStatsEndingCapturedAt: latestObservation.snapshot.capturedAt,
+      battleStatsEndingTimestamp: latestObservation.member.battleStatsTimestamp,
+      battleStatsStatus: status,
+      battleStatsFreshness: status === "stale" ? "stale" : "unknown",
+    }
+  }
+
+  // Old cached spies at the start of a week are ignored. The first fresh spy
+  // captured after the stale period becomes the effective weekly baseline.
+  const freshSamples = observations.filter((sample) =>
+    sample.total !== null && freshnessFor(sample) === "fresh",
+  )
+  if (freshSamples.length === 0) return empty
+  const baseline = freshSamples[0]
+  const ending = freshSamples[freshSamples.length - 1]
   const baselineTotal = baseline.total
   const endingTotal = ending.total
   if (baselineTotal === null || endingTotal === null) return empty
-  const baselineFreshness = tornStatsTimestampFreshness(
-    baseline.member.battleStatsTimestamp,
-    Math.floor(Date.parse(baseline.snapshot.capturedAt) / 1000),
-    TORNSTATS_BATTLE_STATS_FRESHNESS_SECONDS,
-  )
-  const endingFreshness = tornStatsTimestampFreshness(
-    ending.member.battleStatsTimestamp,
-    Math.floor(Date.parse(ending.snapshot.capturedAt) / 1000),
-    TORNSTATS_BATTLE_STATS_FRESHNESS_SECONDS,
-  )
-  const sourceFreshness = baselineFreshness === "stale" || endingFreshness === "stale" ||
-      baselineFreshness === "future" || endingFreshness === "future"
-    ? "stale"
-    : baselineFreshness === "fresh" && endingFreshness === "fresh"
-      ? "fresh"
-      : "unknown"
   const details = {
     startingBattleStatsTotal: baselineTotal,
     endingBattleStatsTotal: endingTotal,
@@ -523,20 +535,14 @@ export function calculateWeeklyBattleStats(
     battleStatsEndingCapturedAt: ending.snapshot.capturedAt,
     battleStatsBaselineTimestamp: baseline.member.battleStatsTimestamp,
     battleStatsEndingTimestamp: ending.member.battleStatsTimestamp,
-    battleStatsFreshness: sourceFreshness,
-  } as const
-  if (sourceFreshness === "stale") {
-    return { ...empty, ...details, battleStatsStatus: "stale" }
+    battleStatsFreshness: "fresh" as const,
   }
   if (
-    samples.length < 2 ||
+    freshSamples.length < 2 ||
     baseline.snapshot.runId === ending.snapshot.runId ||
     baseline.member.battleStatsTimestamp === ending.member.battleStatsTimestamp
   ) {
     return { ...empty, ...details, battleStatsStatus: "waiting_for_update" }
-  }
-  if (sourceFreshness !== "fresh") {
-    return { ...empty, ...details, battleStatsStatus: "partial" }
   }
   if (endingTotal < baselineTotal) {
     return { ...empty, ...details, battleStatsStatus: "anomaly", battleStatsAnomaly: true }

@@ -3149,19 +3149,39 @@ try {
 
     const duplicateSpy = [
       snapshots[0],
-      { ...snapshots[1], members: [makeMember(1000, snapshots[1].capturedAt, snapshots[0].members[0].battleStatsTimestamp)] },
+      {
+        runId: "spy-duplicate",
+        scheduledAt: "2026-11-29T02:00:00.000Z",
+        capturedAt: "2026-11-29T02:05:00.000Z",
+        members: [makeMember(1000, "2026-11-29T02:05:00.000Z", snapshots[0].members[0].battleStatsTimestamp)],
+      },
     ]
     const duplicateResult = calculateWeeklyBattleStats("351311", duplicateSpy, startAt, endAt, "2026-12-06T00:10:00.000Z")
     assert.equal(duplicateResult.battleStatsStatus, "waiting_for_update")
     assert.equal(duplicateResult.battleStatsGained, null)
 
+    const staleTimestamp = Math.floor(Date.parse("2026-11-20T00:00:00.000Z") / 1000)
     const staleSpy = [
-      { ...snapshots[0], members: [makeMember(1000, snapshots[0].capturedAt, Math.floor(Date.parse("2026-11-20T00:00:00.000Z") / 1000))] },
-      snapshots[1],
+      { ...snapshots[0], members: [makeMember(1000, snapshots[0].capturedAt, staleTimestamp)] },
+      { ...snapshots[1], members: [makeMember(1000, snapshots[1].capturedAt, staleTimestamp)] },
     ]
     const staleResult = calculateWeeklyBattleStats("351311", staleSpy, startAt, endAt, "2026-12-06T00:10:00.000Z")
     assert.equal(staleResult.battleStatsStatus, "stale")
     assert.equal(staleResult.battleStatsGained, null)
+
+    const recoveredAfterStale = calculateWeeklyBattleStats("351311", [
+      staleSpy[0],
+      {
+        runId: "spy-recovered-baseline",
+        scheduledAt: "2026-11-29T02:00:00.000Z",
+        capturedAt: "2026-11-29T02:05:00.000Z",
+        members: [makeMember(1000, "2026-11-29T02:05:00.000Z", Math.floor(Date.parse("2026-11-29T01:30:00.000Z") / 1000))],
+      },
+      snapshots[1],
+    ], startAt, endAt, "2026-12-06T00:10:00.000Z")
+    assert.equal(recoveredAfterStale.battleStatsStatus, "complete")
+    assert.equal(recoveredAfterStale.battleStatsGained, 150)
+    assert.equal(recoveredAfterStale.battleStatsBaselineCapturedAt, "2026-11-29T02:05:00.000Z")
   })
 
   await test("TornStats API client calls v2 spy routes without exposing API keys in errors", async () => {
