@@ -443,6 +443,22 @@ try {
     assert.equal(members.get("222").personalStatsTimestampSeconds, 1796490000)
   })
 
+  await test("Torn v2 public personal-stat fallback uses the target's cat=all endpoint", async () => {
+    let requestedUrl = ""
+    const client = new TornApiClient({
+      apiKey: "fixture-torn-api-key",
+      fetcher: async url => {
+        requestedUrl = String(url)
+        return new Response(JSON.stringify({
+          timestamp: 1796500000,
+          personalstats: { drugs: { xanax: 20 }, timestamp: 1796500000 },
+        }), { status: 200, headers: { "content-type": "application/json" } })
+      },
+    })
+    await client.getUserPersonalStatsFor("776", { kind: "all" })
+    assert.equal(requestedUrl, "https://api.torn.com/v2/user/776/personalstats?cat=all")
+  })
+
   await test("TornStats faction spy client calls the documented v2 spy/faction endpoint", async () => {
     let requestedUrl = ""
     const client = new TornStatsApiClient({
