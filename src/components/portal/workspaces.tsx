@@ -355,7 +355,7 @@ type FactionReferenceBattleMember = {
   position?: string | null
   gained?: { total: number } | null
   percentageGained: number | null
-  personalStats?: Array<{ label: string; amount: number; difference: number | null; weeklyChange: number | null; previousWeeklyChange: number | null }>
+  personalStats?: Array<{ label: string; startingAmount: number | null; endingAmount: number | null; weeklyChange: number | null; previousWeeklyChange: number | null; startingDifference: number | null; endingDifference: number | null }>
   source?: { startingCollectionStatus?: string; endingCollectionStatus?: string; startingPersonalStatsFresh?: boolean; endingPersonalStatsFresh?: boolean }
 }
 type FactionReferenceRankedWar = {
