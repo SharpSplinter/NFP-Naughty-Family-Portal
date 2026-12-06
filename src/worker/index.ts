@@ -6629,18 +6629,42 @@ async function handleOrganizationRequest(
     try {
       const leader = await verifyFactionLeaderApiKey(env, apiKey, factionId)
       const existing = await db.prepare(
-        "SELECT organization_id AS organizationId FROM organization_factions WHERE faction_id = ?",
-      ).bind(factionId).first<{ organizationId: string }>()
-      if (existing) return jsonResponse({ error: "This faction was linked to an organization while setup was in progress. Refresh the page." }, 409, origin)
+        "SELECT organization_id AS organizationId, status FROM organization_factions WHERE faction_id = ?",
+      ).bind(factionId).first<{ organizationId: string; status: string }>()
+      if (existing && existing.status !== "removed") {
+        return jsonResponse({ error: "This faction already belongs to an active or reserved organization." }, 409, origin)
+      }
       const organizationId = "org-" + crypto.randomUUID()
       const now = new Date().toISOString()
-      const statements = [
-        db.prepare(
-          "INSERT INTO organizations (organization_id, organization_name, organization_type, owner_player_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)",
-        ).bind(organizationId, organizationName, organizationType, session.player_id, now, now),
-        db.prepare(
+      // Removed sister factions may establish a new primary workspace. The
+      // conditional organization insert and guarded registry update make the
+      // re-link race-safe; active and suspended registrations remain reserved.
+      const registerOrganization = db.prepare(
+        "INSERT INTO organizations (organization_id, organization_name, organization_type, owner_player_id, status, created_at, updated_at) SELECT ?, ?, ?, ?, 'active', ?, ? WHERE NOT EXISTS (SELECT 1 FROM organization_factions WHERE faction_id = ? AND status != 'removed')",
+      ).bind(organizationId, organizationName, organizationType, session.player_id, now, now, factionId)
+      const registerFaction = existing
+        ? db.prepare(
+          "UPDATE organization_factions SET organization_id = ?, faction_name = ?, relationship = 'primary', status = 'active', added_by = ?, added_at = ?, updated_at = ? WHERE faction_id = ? AND status = 'removed'",
+        ).bind(organizationId, leader.factionName, session.player_id, now, now, factionId)
+        : db.prepare(
           "INSERT INTO organization_factions (faction_id, organization_id, faction_name, relationship, status, added_by, added_at, updated_at) VALUES (?, ?, ?, 'primary', 'active', ?, ?, ?)",
-        ).bind(factionId, organizationId, leader.factionName, session.player_id, now, now),
+        ).bind(factionId, organizationId, leader.factionName, session.player_id, now, now)
+      const registrationStatements = [
+        registerOrganization,
+        ...(existing ? [db.prepare(
+          "DELETE FROM organization_credentials WHERE organization_id = ? AND faction_id = ?",
+        ).bind(existing.organizationId, factionId)] : []),
+        registerFaction,
+      ]
+      const registrationResults = db.batch
+        ? await db.batch(registrationStatements)
+        : await Promise.all(registrationStatements.map((statement) => statement.run()))
+      const factionRegistrationResult = registrationResults[registrationStatements.length - 1] as { meta?: { changes?: number } } | undefined
+      if (Number(factionRegistrationResult?.meta?.changes ?? 0) < 1) {
+        await db.prepare("DELETE FROM organizations WHERE organization_id = ?").bind(organizationId).run()
+        return jsonResponse({ error: "This faction was linked to another organization while setup was in progress. Refresh the page." }, 409, origin)
+      }
+      const ownerStatements = [
         db.prepare(
           "INSERT INTO organization_members (organization_id, player_id, organization_role, granted_by, granted_at) VALUES (?, ?, 'owner', ?, ?)",
         ).bind(organizationId, session.player_id, session.player_id, now),
@@ -6648,8 +6672,8 @@ async function handleOrganizationRequest(
           "UPDATE players SET player_name = ?, faction_id = ?, faction_verified_at = ?, updated_at = ? WHERE player_id = ?",
         ).bind(leader.playerName, factionId, now, now, session.player_id),
       ]
-      if (db.batch) await db.batch(statements)
-      else for (const statement of statements) await statement.run()
+      if (db.batch) await db.batch(ownerStatements)
+      else for (const statement of ownerStatements) await statement.run()
       await writeAdminAudit(env, session, "organization.initialized", "organization", organizationId, "succeeded",
         "Initialized an organization after Torn confirmed the current faction Leader/Admin.", {
           organizationName, organizationType, factionId, actorPlayerId: session.player_id,
@@ -6692,19 +6716,38 @@ async function handleOrganizationRequest(
     try {
       const leader = await verifyFactionLeaderApiKey(env, apiKey, targetFactionId)
       const existing = await db.prepare(
-        "SELECT organization_id AS organizationId FROM organization_factions WHERE faction_id = ?",
-      ).bind(targetFactionId).first<{ organizationId: string }>()
-      if (existing) return jsonResponse({ error: existing.organizationId === scope.organizationId
+        "SELECT organization_id AS organizationId, status FROM organization_factions WHERE faction_id = ?",
+      ).bind(targetFactionId).first<{ organizationId: string; status: string }>()
+      if (existing && existing.status !== "removed") return jsonResponse({ error: existing.organizationId === scope.organizationId
         ? "This faction is already linked to your organization."
         : "This faction already belongs to another organization. An organization cannot claim a faction already registered elsewhere." }, 409, origin)
       const now = new Date().toISOString()
+      // A removed faction can be linked to a new alliance, but only after its
+      // previous encrypted credentials are purged and its tombstone is claimed.
+      const registerFaction = existing
+        ? db.prepare(
+          "UPDATE organization_factions SET organization_id = ?, faction_name = ?, relationship = 'sister', status = 'active', added_by = ?, added_at = ?, updated_at = ? WHERE faction_id = ? AND status = 'removed'",
+        ).bind(scope.organizationId, leader.factionName, session.player_id, now, now, targetFactionId)
+        : db.prepare(
+          "INSERT INTO organization_factions (faction_id, organization_id, faction_name, relationship, status, added_by, added_at, updated_at) VALUES (?, ?, ?, 'sister', 'active', ?, ?, ?)",
+        ).bind(targetFactionId, scope.organizationId, leader.factionName, session.player_id, now, now)
+      const registrationStatements = [
+        ...(existing ? [db.prepare(
+          "DELETE FROM organization_credentials WHERE organization_id = ? AND faction_id = ?",
+        ).bind(existing.organizationId, targetFactionId)] : []),
+        registerFaction,
+      ]
+      const registrationResults = db.batch
+        ? await db.batch(registrationStatements)
+        : await Promise.all(registrationStatements.map((statement) => statement.run()))
+      const factionRegistrationResult = registrationResults[registrationStatements.length - 1] as { meta?: { changes?: number } } | undefined
+      if (Number(factionRegistrationResult?.meta?.changes ?? 0) < 1) {
+        return jsonResponse({ error: "This faction was linked to another organization while the request was in progress. Refresh and try again." }, 409, origin)
+      }
       const statements = [
         db.prepare(
           "INSERT INTO players (player_id, player_name, created_at, updated_at, faction_id, faction_verified_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, updated_at = excluded.updated_at, faction_id = excluded.faction_id, faction_verified_at = excluded.faction_verified_at",
         ).bind(leader.playerId, leader.playerName, now, now, targetFactionId, now),
-        db.prepare(
-          "INSERT INTO organization_factions (faction_id, organization_id, faction_name, relationship, status, added_by, added_at, updated_at) VALUES (?, ?, ?, 'sister', 'active', ?, ?, ?)",
-        ).bind(targetFactionId, scope.organizationId, leader.factionName, session.player_id, now, now),
         db.prepare(
           "UPDATE organizations SET organization_type = 'alliance', updated_at = ? WHERE organization_id = ?",
         ).bind(now, scope.organizationId),
