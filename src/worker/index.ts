@@ -761,6 +761,7 @@ const FACTION_PERFORMANCE_QUEUE_KIND = "faction-performance-collection"
 const FACTION_BATTLE_STATS_QUEUE_KIND = "faction-battle-stats-collection"
 const TORNSTATS_REQUEST_INTERVAL_MS = 1100
 const TORNSTATS_MAX_SPY_AGE_SECONDS = 7 * 24 * 60 * 60
+const TORNSTATS_PERSONAL_STATS_MAX_AGE_SECONDS = 24 * 60 * 60
 const TORNSTATS_MEMBERS_PER_QUEUE_MESSAGE = 4
 const FACTION_STATS_QUEUE_KIND = "faction-stats-collection"
 
