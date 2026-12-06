@@ -9672,17 +9672,36 @@ export default {
         const parsePersonal = (row: Record<string, unknown> | undefined) => {
           const raw = parseStoredJson(row?.personalStatsJson)
           if (!Array.isArray(raw)) return []
-          return raw.filter((value): value is { label: string; amount: number; difference: number | null } =>
+          return raw.filter((value): value is { label: string; amount: number; difference: number | null; source?: string; timestampSeconds?: number | null } =>
             isRecord(value) && typeof value.label === "string" && typeof value.amount === "number" &&
-            Number.isFinite(value.amount) && (value.difference === null || typeof value.difference === "number"),
+            Number.isFinite(value.amount) && (value.difference === null || typeof value.difference === "number") &&
+            (value.source === undefined || typeof value.source === "string") &&
+            (value.timestampSeconds === undefined || value.timestampSeconds === null || typeof value.timestampSeconds === "number"),
           )
         }
         const personalStatsSourceIsFresh = (row: Record<string, unknown> | undefined): boolean => {
           if (!row || typeof row.personalStatsTimestampSeconds !== "number" || typeof row.collectedAt !== "string") return false
           const collectedAtMs = Date.parse(row.collectedAt)
           if (!Number.isFinite(collectedAtMs)) return false
-          const ageSeconds = Math.floor(collectedAtMs / 1000) - row.personalStatsTimestampSeconds
-          return ageSeconds >= -300 && ageSeconds <= TORNSTATS_MAX_SPY_AGE_SECONDS
+          return isPersonalStatsTimestampFresh(
+            row.personalStatsTimestampSeconds,
+            Math.floor(collectedAtMs / 1000),
+            TORNSTATS_PERSONAL_STATS_MAX_AGE_SECONDS,
+          )
+        }
+        const personalStatValueIsFresh = (
+          stat: { timestampSeconds?: number | null },
+          row: Record<string, unknown> | undefined,
+        ): boolean => {
+          if (!row || typeof row.collectedAt !== "string") return false
+          const collectedAtMs = Date.parse(row.collectedAt)
+          if (!Number.isFinite(collectedAtMs)) return false
+          const timestamp = stat.timestampSeconds ?? (typeof row.personalStatsTimestampSeconds === "number" ? row.personalStatsTimestampSeconds : null)
+          return isPersonalStatsTimestampFresh(
+            timestamp,
+            Math.floor(collectedAtMs / 1000),
+            TORNSTATS_PERSONAL_STATS_MAX_AGE_SECONDS,
+          )
         }
         const members = (memberRows.results ?? []).map(member => {
           const previous = parseSnapshot(previousMap.get(String(member.userId)))
@@ -9711,8 +9730,10 @@ export default {
               label,
               startingAmount: startItem?.amount ?? null,
               endingAmount: endItem?.amount ?? null,
-              weeklyChange: startPersonalFresh && endPersonalFresh && startItem && endItem ? endItem.amount - startItem.amount : null,
-              previousWeeklyChange: previousPersonalFresh && startPersonalFresh && previousItem && startItem ? startItem.amount - previousItem.amount : null,
+              weeklyChange: startItem && endItem && personalStatValueIsFresh(startItem, startRow) && personalStatValueIsFresh(endItem, endRow)
+                ? endItem.amount - startItem.amount : null,
+              previousWeeklyChange: previousItem && startItem && personalStatValueIsFresh(previousItem, previousRow) && personalStatValueIsFresh(startItem, startRow)
+                ? startItem.amount - previousItem.amount : null,
               startingDifference: startItem?.difference ?? null,
               endingDifference: endItem?.difference ?? null,
             }
