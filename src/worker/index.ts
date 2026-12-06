@@ -465,64 +465,99 @@ async function authenticateUncached(request: Request, env: WorkerEnv): Promise<S
   if (!session || sessionAccessIsDenied(session)) return null
   const normalizedSession = { ...session, is_admin: Number(session.is_admin ?? 0) }
 
-  // The encrypted member-owned key proves the signed-in player's current faction.
-  // Faction IDs are tenant data now, not a single hard-coded portal allowlist.
+  // D1 rows on the migrated schema always include faction fields. Undefined is
+  // tolerated only by lightweight legacy test doubles.
   if (session.faction_id !== undefined || session.faction_verified_at !== undefined) {
     const factionId = typeof session.faction_id === "string" ? session.faction_id : ""
     if (!/^[1-9]\d*$/.test(factionId)) return null
     const nowMs = Date.now()
     const ageMs = session.faction_verified_at ? nowMs - Date.parse(session.faction_verified_at) : Number.POSITIVE_INFINITY
     const fresh = Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 5 * 60 * 1000
-    if (!fresh) {
+    const retryCleanup = session.membership_check_status === "cleanup_pending"
+    if (!fresh || retryCleanup) {
       const apiKey = await savedKey(env, session.player_id)
       if (!apiKey) return null
+
+      // A confirmed departure whose cleanup failed must never use outage grace.
+      // It can only recover through another successful check and cleanup.
       const attemptAgeMs = session.membership_check_attempted_at
         ? nowMs - Date.parse(session.membership_check_attempted_at)
         : Number.POSITIVE_INFINITY
       const attemptedRecently = Number.isFinite(attemptAgeMs) && attemptAgeMs >= 0 && attemptAgeMs <= 5 * 60 * 1000
       if (attemptedRecently && session.membership_check_status === "unavailable") {
         if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > 15 * 60 * 1000) return null
-      } else if (attemptedRecently) {
-        // Another request or scheduled sweep owns the verification window.
+      } else if (attemptedRecently && !retryCleanup) {
+        // 'checking' means another request or sweep owns the claim. Unknown
+        // legacy state also fails closed rather than assuming an outage.
         return null
       } else {
         const attemptedAt = new Date(nowMs).toISOString()
         const claimBefore = new Date(nowMs - 5 * 60 * 1000).toISOString()
         const claim = await requireDb(env).prepare(
-          "UPDATE players SET membership_check_attempted_at = ?, membership_check_status = 'checking' WHERE player_id = ? AND (membership_check_attempted_at IS NULL OR membership_check_attempted_at < ?)",
+          "UPDATE players SET membership_check_attempted_at = ?, membership_check_status = 'checking' WHERE player_id = ? AND (membership_check_status = 'cleanup_pending' OR membership_check_attempted_at IS NULL OR membership_check_attempted_at < ?)",
         ).bind(attemptedAt, session.player_id, claimBefore).run()
-        if (Number(claim.meta?.changes ?? 0) < 1) return null
-        let currentFactionId = ""
-        try {
-          currentFactionId = await verifyFactionMembershipWithKey(apiKey)
-        } catch {
-          await requireDb(env).prepare(
-            "UPDATE players SET membership_check_status = 'unavailable' WHERE player_id = ? AND membership_check_attempted_at = ?",
-          ).bind(session.player_id, attemptedAt).run().catch(() => undefined)
-          if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > 15 * 60 * 1000) return null
-          normalizedSession.membership_check_attempted_at = attemptedAt
-          normalizedSession.membership_check_status = "unavailable"
-          return normalizedSession
-        }
-        if (currentFactionId !== factionId) {
-          // A faction switch invalidates the old session. Clean up the legacy
-          // Naughty Souls-owned data only when leaving that original tenant.
-          if (factionId === NAUGHTY_SOULS_FACTION_ID) {
-            await removeDepartedFactionAccess(env, session.player_id).catch(() => undefined)
+        if (Number(claim.meta?.changes ?? 0) < 1) {
+          // Another request or the scheduled sweep claimed this check window.
+          // Only an already-recorded genuine outage may use bounded grace.
+          if (
+            session.membership_check_status !== "unavailable" ||
+            !Number.isFinite(ageMs) || ageMs < 0 || ageMs > 15 * 60 * 1000
+          ) return null
+        } else {
+          let currentFactionId = ""
+          let verified = true
+          try {
+            currentFactionId = await verifyFactionMembershipWithKey(apiKey)
+          } catch {
+            if (retryCleanup) {
+              await requireDb(env).prepare(
+                "UPDATE players SET membership_check_status = 'cleanup_pending' WHERE player_id = ?",
+              ).bind(session.player_id).run().catch(() => undefined)
+              return null
+            }
+            await requireDb(env).prepare(
+              "UPDATE players SET membership_check_status = 'unavailable' WHERE player_id = ? AND membership_check_attempted_at = ?",
+            ).bind(session.player_id, attemptedAt).run().catch(() => undefined)
+            // Grace is tied to the last successful verification, never to the
+            // attempted check timestamp. It is bounded for every tenant.
+            if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > 15 * 60 * 1000) return null
+            normalizedSession.membership_check_attempted_at = attemptedAt
+            normalizedSession.membership_check_status = "unavailable"
+            currentFactionId = factionId
+            verified = false
           }
-          const verifiedAt = new Date().toISOString()
-          await requireDb(env).prepare(
-            "UPDATE players SET faction_id = ?, faction_verified_at = ?, membership_check_attempted_at = ?, membership_check_status = NULL, updated_at = ? WHERE player_id = ?",
-          ).bind(currentFactionId || null, verifiedAt, attemptedAt, verifiedAt, session.player_id).run()
-          return null
+
+          if (currentFactionId !== factionId) {
+            // Departure is authoritative. Only the original Naughty Souls
+            // tenant owns legacy faction-shared data that needs departure cleanup.
+            if (factionId === NAUGHTY_SOULS_FACTION_ID) {
+              try {
+                await removeDepartedFactionAccess(env, session.player_id)
+              } catch {
+                await requireDb(env).prepare(
+                  "UPDATE players SET membership_check_status = 'cleanup_pending' WHERE player_id = ?",
+                ).bind(session.player_id).run().catch(() => undefined)
+                return null
+              }
+            }
+            const verifiedAt = new Date().toISOString()
+            await requireDb(env).prepare(
+              "UPDATE players SET faction_id = ?, faction_verified_at = ?, membership_check_attempted_at = ?, membership_check_status = NULL, updated_at = ? WHERE player_id = ?",
+            ).bind(currentFactionId || null, verifiedAt, attemptedAt, verifiedAt, session.player_id).run()
+            return null
+          }
+
+          if (verified) {
+            const verifiedAt = new Date().toISOString()
+            await requireDb(env).prepare(
+              "UPDATE players SET faction_id = ?, faction_verified_at = ?, membership_check_attempted_at = ?, membership_check_status = NULL, updated_at = ? WHERE player_id = ?",
+            ).bind(factionId, verifiedAt, attemptedAt, verifiedAt, session.player_id).run()
+            normalizedSession.faction_id = factionId
+            normalizedSession.faction_verified_at = verifiedAt
+            normalizedSession.membership_check_attempted_at = attemptedAt
+            normalizedSession.membership_check_status = null
+          }
         }
-        const verifiedAt = new Date().toISOString()
-        await requireDb(env).prepare(
-          "UPDATE players SET faction_id = ?, faction_verified_at = ?, membership_check_attempted_at = ?, membership_check_status = NULL, updated_at = ? WHERE player_id = ?",
-        ).bind(factionId, verifiedAt, attemptedAt, verifiedAt, session.player_id).run()
-        normalizedSession.faction_verified_at = verifiedAt
-        normalizedSession.membership_check_attempted_at = attemptedAt
-        normalizedSession.membership_check_status = null
       }
     }
   }
