@@ -1,5 +1,6 @@
 import { TornApiClient, TornApiClientError } from "../lib/torn/client"
-import { TornStatsApiClient, TornStatsApiError, type TornStatsUserData } from "../lib/tornstats/client"
+import { TornStatsApiClient, TornStatsApiError, parseTornStatsFactionSpyResponse, type TornStatsFactionMemberPersonalData, type TornStatsPersonalStat, type TornStatsUserData } from "../lib/tornstats/client"
+import { mergeTornStatsPersonalStats, missingRequiredPersonalStatGroups, parseTornV2PublicPersonalStats, shouldFallbackToTornPersonalStats, isPersonalStatsTimestampFresh } from "../lib/tornstats/personalstats"
 import { calculateWeeklyBattleStats, rankBattleStatsMembers, type TornStatsBattleSnapshot } from "../lib/faction-performance/battle-stats"
 import { parseRankedWarHistory, parseRankedWarReport, buildRankedWarMatrix } from "../lib/faction-performance/ranked-wars"
 import type { TornRequestOutcome, TornRequestTelemetryEvent } from "../lib/torn/types"
@@ -729,6 +730,8 @@ type FactionBattleStatsRunRow = {
   unavailableCount: number
   status: "queued" | "running" | "completed" | "partial" | "failed"
   lastEnqueuedAt: string | null
+  factionPersonalStatsJson: string | null
+  factionPersonalStatsFetchedAt: string | null
 }
 
 // Process several historical log pages per Queue delivery. Queue operations are
@@ -758,6 +761,7 @@ const FACTION_PERFORMANCE_QUEUE_KIND = "faction-performance-collection"
 const FACTION_BATTLE_STATS_QUEUE_KIND = "faction-battle-stats-collection"
 const TORNSTATS_REQUEST_INTERVAL_MS = 1100
 const TORNSTATS_MAX_SPY_AGE_SECONDS = 7 * 24 * 60 * 60
+const TORNSTATS_PERSONAL_STATS_MAX_AGE_SECONDS = 24 * 60 * 60
 const TORNSTATS_MEMBERS_PER_QUEUE_MESSAGE = 4
 const FACTION_STATS_QUEUE_KIND = "faction-stats-collection"
 
