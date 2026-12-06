@@ -142,8 +142,8 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
     try {
       const payload = await organizationFetch<OrganizationContext>(apiBase, sessionToken, "/api/organization/context")
       setContext(payload)
-      if (payload.organization && !selectedFactionId) {
-        setSelectedFactionId(payload.currentFaction.factionId)
+      if (payload.organization) {
+        setSelectedFactionId((current) => current || payload.currentFaction.factionId)
       }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not load your faction organization.")
@@ -151,7 +151,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
     } finally {
       setLoading(false)
     }
-  }, [apiBase, sessionToken, selectedFactionId])
+  }, [apiBase, sessionToken])
 
   const loadCredentials = useCallback(async (factionId: string) => {
     if (!factionId || !context?.organization) return

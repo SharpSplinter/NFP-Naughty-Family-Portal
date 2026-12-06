@@ -319,7 +319,7 @@ async function loadOrganizationCredential(
   provider: OrganizationCredentialProvider,
 ): Promise<string | null> {
   const row = await requireDb(env).prepare(
-    "SELECT c.ciphertext, c.iv FROM organization_credentials c JOIN organization_factions f ON f.organization_id = c.organization_id AND f.faction_id = c.faction_id WHERE c.faction_id = ? AND c.provider = ? AND f.status = 'active' AND c.validation_status = 'valid' LIMIT 1",
+    "SELECT c.ciphertext, c.iv FROM organization_credentials c JOIN organization_factions f ON f.organization_id = c.organization_id AND f.faction_id = c.faction_id JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' WHERE c.faction_id = ? AND c.provider = ? AND f.status = 'active' AND c.validation_status = 'valid' LIMIT 1",
   ).bind(factionId, provider).first<{ ciphertext: string; iv: string }>()
   if (!row) return null
   try { return await decryptKey(env, row.ciphertext, row.iv) } catch { return null }

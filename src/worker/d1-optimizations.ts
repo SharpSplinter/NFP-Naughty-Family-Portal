@@ -35,22 +35,22 @@ export const SESSION_ACCESS_SQL = `
     p.membership_check_attempted_at,
     p.membership_check_status,
     CASE WHEN a.player_id IS NULL THEN 0 ELSE 1 END AS is_admin,
-    of.organization_id AS organization_id,
+    orgf.organization_id AS organization_id,
     org.organization_name AS organization_name,
     org.organization_type AS organization_type,
-    of.faction_name AS faction_name,
+    orgf.faction_name AS faction_name,
     om.organization_role AS organization_role,
     st.disabled_at AS disabled_at,
     maintenance.value_json AS maintenance_mode_json
   FROM sessions s
   JOIN players p ON p.player_id = s.player_id
   LEFT JOIN administrators a ON a.player_id = p.player_id AND a.revoked_at IS NULL
-  LEFT JOIN organization_factions of
-    ON of.faction_id = p.faction_id AND of.status = 'active'
+  LEFT JOIN organization_factions orgf
+    ON orgf.faction_id = p.faction_id AND orgf.status = 'active'
   LEFT JOIN organizations org
-    ON org.organization_id = of.organization_id AND org.status = 'active'
+    ON org.organization_id = orgf.organization_id AND org.status = 'active'
   LEFT JOIN organization_members om
-    ON om.organization_id = of.organization_id AND om.player_id = p.player_id AND om.revoked_at IS NULL
+    ON om.organization_id = orgf.organization_id AND om.player_id = p.player_id AND om.revoked_at IS NULL
   LEFT JOIN dashboard_member_status st
     ON st.player_id = p.player_id
   LEFT JOIN admin_settings maintenance
