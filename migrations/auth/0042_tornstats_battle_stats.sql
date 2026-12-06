@@ -43,11 +43,12 @@ CREATE TABLE IF NOT EXISTS faction_battle_stat_snapshots (
   spy_type TEXT,
   spy_difference TEXT,
   spy_timestamp_seconds INTEGER,
+  spy_age_seconds INTEGER,
   personal_stats_json TEXT NOT NULL DEFAULT '[]',
   personal_stats_timestamp_seconds INTEGER,
   personal_stats_count INTEGER NOT NULL DEFAULT 0,
   collected_at TEXT NOT NULL,
-  collection_status TEXT NOT NULL CHECK (collection_status IN ('available', 'personal_only', 'unavailable', 'error')),
+  collection_status TEXT NOT NULL CHECK (collection_status IN ('available', 'stale', 'freshness_unknown', 'personal_only', 'unavailable', 'error')),
   error_status INTEGER,
   UNIQUE (faction_id, boundary_at, user_id)
 );
