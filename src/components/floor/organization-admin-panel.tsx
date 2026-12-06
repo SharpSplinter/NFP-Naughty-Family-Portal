@@ -95,8 +95,8 @@ function OrganizationStatus({ value }: { value: string }) {
   return <span className={"admin-status " + (good ? "good" : bad ? "danger" : "warning")}>{value.replaceAll("_", " ")}</span>
 }
 
-export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, playerName, embedded = false }: Props) {
-  const [tab, setTab] = useState<OrganizationTab>(props.initialTab ?? "overview")
+export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, playerName, embedded = false, initialTab }: Props) {
+  const [tab, setTab] = useState<OrganizationTab>(initialTab ?? "overview")
   const [context, setContext] = useState<OrganizationContext | null>(null)
   const [credentials, setCredentials] = useState<OrganizationCredential[]>([])
   const [members, setMembers] = useState<OrganizationMember[]>([])
