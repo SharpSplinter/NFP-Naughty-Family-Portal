@@ -9499,16 +9499,45 @@ export default {
             "SELECT boundary_at AS boundaryAt, status, available_count AS availableCount, partial_count AS partialCount, unavailable_count AS unavailableCount, next_index AS nextIndex, json_array_length(target_user_ids_json) AS targetCount, completed_at AS completedAt, last_error AS lastError FROM faction_battle_stats_collection_runs WHERE faction_id = ? AND boundary_at IN (?, ?) ORDER BY boundary_at"
           ).bind(NAUGHTY_SOULS_FACTION_ID, weekStartAt, weekEndAt).all<Record<string, unknown>>(),
         ])
-        const byBoundary = new Map<string, Map<string, Record<string, unknown>>>()
+        const snapshotsByUser = new Map<string, Record<string, unknown>[]>()
         for (const row of snapshotRows.results ?? []) {
-          const boundaryAt = String(row.boundaryAt)
-          let map = byBoundary.get(boundaryAt)
-          if (!map) { map = new Map(); byBoundary.set(boundaryAt, map) }
-          map.set(String(row.userId), row)
+          const userId = String(row.userId)
+          const list = snapshotsByUser.get(userId) ?? []
+          list.push(row)
+          snapshotsByUser.set(userId, list)
         }
-        const previousMap = byBoundary.get(previousWeekStartAt) ?? new Map<string, Record<string, unknown>>()
-        const startMap = byBoundary.get(weekStartAt) ?? new Map<string, Record<string, unknown>>()
-        const endMap = byBoundary.get(weekEndAt) ?? new Map<string, Record<string, unknown>>()
+        const selectSnapshot = (
+          userId: string,
+          startAt: string,
+          endAt: string,
+          direction: "earliest" | "latest",
+          includeEnd = false,
+        ): Record<string, unknown> | undefined => {
+          const startMs = Date.parse(startAt)
+          const endMs = Date.parse(endAt)
+          const candidates = (snapshotsByUser.get(userId) ?? []).filter(row => {
+            const capturedAt = Date.parse(String(row.boundaryAt))
+            return Number.isFinite(capturedAt) && capturedAt >= startMs &&
+              (includeEnd ? capturedAt <= endMs : capturedAt < endMs)
+          }).sort((a, b) => Date.parse(String(a.boundaryAt)) - Date.parse(String(b.boundaryAt)))
+          if (!candidates.length) return undefined
+          return direction === "earliest" ? candidates[0] : candidates[candidates.length - 1]
+        }
+        const priorEndAt = new Date(Date.parse(previousWeekStartAt) + FACTION_STATS_COLLECTION_INTERVAL_MS).toISOString()
+        const startEndAt = new Date(Date.parse(weekStartAt) + FACTION_STATS_COLLECTION_INTERVAL_MS).toISOString()
+        const latestAllowedAt = new Date(Math.min(now, Date.parse(weekEndAt))).toISOString()
+        const previousMap = new Map<string, Record<string, unknown>>()
+        const startMap = new Map<string, Record<string, unknown>>()
+        const endMap = new Map<string, Record<string, unknown>>()
+        for (const member of memberRows.results ?? []) {
+          const userId = String(member.userId)
+          const previous = selectSnapshot(userId, previousWeekStartAt, priorEndAt, "earliest")
+          const start = selectSnapshot(userId, weekStartAt, startEndAt, "earliest")
+          const end = selectSnapshot(userId, weekStartAt, latestAllowedAt, "latest", true)
+          if (previous) previousMap.set(userId, previous)
+          if (start) startMap.set(userId, start)
+          if (end) endMap.set(userId, end)
+        }
         const parseSnapshot = (row: Record<string, unknown> | undefined): TornStatsBattleSnapshot | null => {
           if (!row) return null
           const number = (value: unknown): number | null => value === null || value === undefined ? null : Number.isFinite(Number(value)) ? Number(value) : null
