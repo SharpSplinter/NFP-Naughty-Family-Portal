@@ -9,7 +9,7 @@ export type TornStatsBattleValues = {
 export type TornStatsBattleSnapshot = {
   userId: string
   sourceTimestampSeconds: number | null
-  collectionStatus: "available" | "personal_only" | "unavailable" | "error"
+  collectionStatus: "available" | "stale" | "freshness_unknown" | "personal_only" | "unavailable" | "error"
 } & Partial<TornStatsBattleValues>
 
 export type WeeklyBattleStatsResult = {
