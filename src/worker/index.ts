@@ -9252,7 +9252,8 @@ export default {
         const selectedMetric = allowedRankingMetrics.includes(requestedMetric)
           ? requestedMetric as WeeklyRankingMetric
           : "xantaken"
-        const [membersRows, boundary, statRows, gymRows] = await Promise.all([
+        const previousWeekStartAt = new Date(Date.parse(week.startAt) - WEEK_MS).toISOString()
+        const [membersRows, boundary, statRows, gymRows, previousResultRows] = await Promise.all([
           db.prepare(
             "SELECT user_id AS userId, member_name AS name, position, level, estimated_joined_at AS estimatedJoinedAt, first_seen_at AS firstSeenAt, left_observed_at AS leftObservedAt FROM faction_membership_intervals WHERE faction_id = ? AND first_seen_at < ? AND (left_observed_at IS NULL OR left_observed_at > ?) ORDER BY member_name COLLATE NOCASE, user_id"
           ).bind(NAUGHTY_SOULS_FACTION_ID, week.endAt, week.startAt).all<WeeklyMembership>(),
@@ -9265,6 +9266,9 @@ export default {
           db.prepare(
             "SELECT snapshot_id AS snapshotId, run_id AS runId, user_id AS userId, captured_at AS capturedAt, gym_energy_total AS gymEnergyTotal, collection_status AS collectionStatus FROM faction_gym_energy_snapshots WHERE faction_id = ? AND captured_at >= ? AND captured_at <= ? ORDER BY user_id, captured_at, snapshot_id"
           ).bind(NAUGHTY_SOULS_FACTION_ID, week.startAt, week.generatedAt).all<WeeklySnapshot>(),
+          db.prepare(
+            "SELECT user_id AS userId, metrics_json AS metricsJson, starting_networth AS startingNetworth, gym_energy AS gymEnergy FROM faction_weekly_member_results WHERE faction_id = ? AND week_start_at = ? AND result_status NOT IN ('incomplete', 'waiting_for_baseline', 'waiting_for_update', 'anomaly')"
+          ).bind(NAUGHTY_SOULS_FACTION_ID, previousWeekStartAt).all<Record<string, unknown>>(),
         ])
         const statSnapshots = statRows.results ?? []
         const gymSnapshots = gymRows.results ?? []
@@ -9279,6 +9283,50 @@ export default {
           gymBoundaryRunId: boundary?.gymEnergyRunId == null ? null : String(boundary.gymEnergyRunId),
         }))
         const members = rankWeeklyMembers(calculated, selectedMetric)
+        const previousValuesByMetric = new Map<string, Array<{ userId: string; value: number }>>()
+        const priorMetricNames = [...WEEKLY_METRIC_NAMES, "gymEnergy", "networthPercent"] as const
+        for (const metric of priorMetricNames) previousValuesByMetric.set(metric, [])
+        for (const row of previousResultRows.results ?? []) {
+          const rawMetrics = parseStoredJson(row.metricsJson)
+          for (const metric of WEEKLY_METRIC_NAMES) {
+            const value = isRecord(rawMetrics) && typeof rawMetrics[metric] === "number" && Number.isFinite(rawMetrics[metric])
+              ? rawMetrics[metric] as number
+              : null
+            if (value !== null) previousValuesByMetric.get(metric)?.push({ userId: String(row.userId), value })
+          }
+          const gymEnergy = row.gymEnergy === null || row.gymEnergy === undefined ? null : Number(row.gymEnergy)
+          if (typeof gymEnergy === "number" && Number.isFinite(gymEnergy)) {
+            previousValuesByMetric.get("gymEnergy")?.push({ userId: String(row.userId), value: gymEnergy })
+          }
+          const priorNetworth = isRecord(rawMetrics) && typeof rawMetrics.networth === "number" && Number.isFinite(rawMetrics.networth)
+            ? rawMetrics.networth
+            : null
+          const startingNetworth = row.startingNetworth === null || row.startingNetworth === undefined ? null : Number(row.startingNetworth)
+          if (priorNetworth !== null && typeof startingNetworth === "number" && Number.isFinite(startingNetworth) && startingNetworth > 0) {
+            previousValuesByMetric.get("networthPercent")?.push({ userId: String(row.userId), value: priorNetworth / startingNetworth * 100 })
+          }
+        }
+        const previousRanksByMetric = new Map<string, Map<string, number>>()
+        for (const [metric, rows] of previousValuesByMetric) {
+          const sorted = rows.slice().sort((a, b) => b.value - a.value || a.userId.localeCompare(b.userId))
+          const rankMap = new Map<string, number>()
+          let priorValue: number | null = null
+          let priorRank = 0
+          sorted.forEach((row, index) => {
+            const rank = priorValue === row.value ? priorRank : index + 1
+            rankMap.set(row.userId, rank)
+            priorValue = row.value
+            priorRank = rank
+          })
+          previousRanksByMetric.set(metric, rankMap)
+        }
+        const membersWithPreviousRanks = members.map(member => ({
+          ...member,
+          previousRanks: Object.fromEntries(priorMetricNames.map(metric => [
+            metric,
+            previousRanksByMetric.get(metric)?.get(member.userId) ?? null,
+          ])),
+        }))
         const statSummary = Object.fromEntries(WEEKLY_METRIC_NAMES.map((metric) => {
           const known = calculated.map((member) => member.metrics[metric]).filter((value): value is number => value !== null)
           return [metric, { total: known.reduce((sum, value) => sum + value, 0), knownMembers: known.length }]
@@ -9315,7 +9363,7 @@ export default {
           summary,
           completeMembers: calculated.filter((member) => member.status === "complete").length,
           totalMembers: calculated.length,
-          members,
+          members: membersWithPreviousRanks,
         }, 200, origin, { "cache-control": "private, max-age=30" })
       } catch {
         return jsonResponse({ error: "Weekly ranking storage is not initialized or is temporarily unavailable. Apply the latest faction-performance migrations and verify the weekly boundary collector." }, 503, origin)
