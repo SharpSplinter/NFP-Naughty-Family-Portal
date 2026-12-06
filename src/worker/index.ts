@@ -1268,7 +1268,7 @@ async function runFactionTornStatsCollection(env: WorkerEnv, runId: string): Pro
       "INSERT INTO faction_membership_intervals (interval_id, faction_id, user_id, member_name, position, level, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
     ).bind(
       crypto.randomUUID(), run.factionId, member.userId, member.name ?? "Unknown member",
-      member.position, member.level, scheduledAt, now,
+      member.position, member.level, run.scheduledAt, now,
     ))
     for (const member of members) {
       await db.prepare(
