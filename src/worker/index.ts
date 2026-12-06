@@ -611,8 +611,9 @@ async function verifyFactionLeaderApiKey(
   env: WorkerEnv,
   apiKey: string,
   factionId: string,
+  validatedPlayer?: { id: string; name: string; factionId: string; factionName: string },
 ): Promise<{ playerId: string; playerName: string; factionName: string }> {
-  const player = await validateTornKey(apiKey)
+  const player = validatedPlayer ?? await validateTornKey(apiKey)
   if (player.factionId !== factionId) {
     throw Object.assign(new Error("The submitted Torn key belongs to a different faction."), { status: 403 })
   }
@@ -7802,6 +7803,26 @@ export default {
         const db = requireDb(env)
         const memberStatus = await db.prepare("SELECT disabled_at FROM dashboard_member_status WHERE player_id = ?").bind(player.id).first<{ disabled_at: string | null }>()
         if (memberStatus?.disabled_at) return jsonResponse({ error: "Dashboard access for this account has been disabled. Contact the dashboard administrator." }, 403, origin)
+        const existingOrganizationFaction = await db.prepare(
+          "SELECT organization_id AS organizationId FROM organization_factions WHERE faction_id = ? AND status = 'active' LIMIT 1",
+        ).bind(player.factionId).first<{ organizationId: string }>()
+        const activeGlobalRole = await db.prepare(
+          "SELECT player_id FROM administrators WHERE player_id = ? AND revoked_at IS NULL",
+        ).bind(player.id).first<{ player_id: string }>()
+        const isPlatformAdministrator = player.id === ADMIN_PLAYER_ID || Boolean(activeGlobalRole)
+        if (!existingOrganizationFaction && !isPlatformAdministrator) {
+          try {
+            await verifyFactionLeaderApiKey(env, apiKey, player.factionId, player)
+          } catch {
+            // An unregistered faction has no tenant to authorize its members
+            // yet. Only a verifiable Leader/Co-leader/Admin may initialize it.
+            // Fail closed when Torn cannot verify the position.
+            return jsonResponse({
+              error: "This faction has not initialized its portal workspace. Only a current faction Leader, Co-leader, or designated Admin can sign in to complete first-use setup.",
+              setupRequired: true,
+            }, 403, origin)
+          }
+        }
 
         const now = new Date().toISOString()
         await db.prepare("INSERT INTO players (player_id, player_name, created_at, updated_at, faction_id, faction_verified_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, updated_at = excluded.updated_at, faction_id = excluded.faction_id, faction_verified_at = excluded.faction_verified_at").bind(player.id, player.name, now, now, player.factionId, now).run()
