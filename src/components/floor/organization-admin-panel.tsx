@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { PortalFeatureCatalog, type PortalFeatureSignals } from "./portal-feature-catalog"
 
 type OrganizationFaction = {
   factionId: string
@@ -17,14 +18,6 @@ type OrganizationAdministrator = {
   grantedAt?: string
   grantedByName?: string | null
 }
-type OrganizationFeature = {
-  available: boolean
-  note?: string
-  records?: number
-  configured?: boolean
-  snapshots?: number
-  lastCapturedAt?: string | null
-}
 type OrganizationContext = {
   setupRequired: boolean
   currentFaction: {
@@ -42,16 +35,7 @@ type OrganizationContext = {
   canManage: boolean
   factions: OrganizationFaction[]
   administrators: OrganizationAdministrator[]
-  featureHealth?: {
-    factionWeekly?: OrganizationFeature
-    factionCompanyRankings?: OrganizationFeature
-    companyWorkspace?: OrganizationFeature
-    trainingCalculator?: OrganizationFeature
-    halloween?: OrganizationFeature
-    christmasTown?: OrganizationFeature
-    gymTraining?: OrganizationFeature
-    tornStats?: OrganizationFeature
-  }
+  featureHealth?: PortalFeatureSignals
 }
 type OrganizationCredential = {
   provider: "torn" | "tornstats"
@@ -75,6 +59,7 @@ type Props = {
   playerId: string
   playerName: string
   embedded?: boolean
+  initialTab?: OrganizationTab
 }
 
 type OrganizationTab = "overview" | "factions" | "integrations" | "members" | "features"
@@ -111,7 +96,7 @@ function OrganizationStatus({ value }: { value: string }) {
 }
 
 export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, playerName, embedded = false }: Props) {
-  const [tab, setTab] = useState<OrganizationTab>("overview")
+  const [tab, setTab] = useState<OrganizationTab>(props.initialTab ?? "overview")
   const [context, setContext] = useState<OrganizationContext | null>(null)
   const [credentials, setCredentials] = useState<OrganizationCredential[]>([])
   const [members, setMembers] = useState<OrganizationMember[]>([])
@@ -342,17 +327,6 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
     </section>
   }
 
-  const featureCards = [
-    ["Faction Weekly & Battle Stats", context?.featureHealth?.factionWeekly, "Weekly CORE snapshots and battle-stat rankings."],
-    ["Faction Company Rankings", context?.featureHealth?.factionCompanyRankings, "Faction director directory, weekly star counts, and global company-type ranks."],
-    ["Company Dashboard", context?.featureHealth?.companyWorkspace, "Member-owned companies, employee views and company analytics."],
-    ["TornStats", context?.featureHealth?.tornStats, "Faction spies, battle-stat estimates and stale-sample fallback."],
-    ["Halloween", context?.featureHealth?.halloween, "Personal event collection and archive records."],
-    ["Christmas Town", context?.featureHealth?.christmasTown, "Personal event collection and activity records."],
-    ["Training Calculator", context?.featureHealth?.trainingCalculator, "In-portal gym, energy, happiness and perk calculations."],
-    ["Gym Training History", context?.featureHealth?.gymTraining, "Private member training log history; never automatically shared with faction admins."],
-  ] as const
-
   return <section className={embedded ? "admin-section-stack" : "admin-console"}>
     <div className="admin-section-heading">
       <div><h2>Organization administration</h2><p>{context?.organization?.organizationName} · {context?.organization?.organizationType === "alliance" ? "Alliance workspace" : "Faction workspace"} · {context?.role?.replaceAll("_", " ") || "Member"}</p></div>
@@ -467,18 +441,11 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
     </div>}
 
     {tab === "features" && <div className="admin-section-stack">
-      <div className="admin-section-heading"><div><h3>Current portal feature readiness</h3><p>Feature status is scoped to the selected faction where the service supports faction-owned data. Member-owned company and training records remain private to each player.</p></div><button type="button" className="secondary-button" onClick={() => void loadContext()}>Refresh feature status</button></div>
-      <div className="admin-metric-grid organization-feature-grid">
-        {featureCards.map(([label, feature, description]) => <article className="admin-metric-card" key={label}>
-          <small>{label}</small>
-          <strong>{feature?.configured === false ? "Not configured" : feature?.available ? "Available" : "No records yet"}</strong>
-          {label === "TornStats" && <span>{feature?.snapshots ?? 0} completed snapshots</span>}
-          {label !== "TornStats" && feature?.records !== undefined && <span>{feature.records} recorded jobs</span>}
-          <small>{feature?.note || description}</small>
-          {feature?.lastCapturedAt && <small>Last capture: {formatOrganizationDate(feature.lastCapturedAt)}</small>}
-        </article>)}
+      <div className="admin-section-heading">
+        <div><h3>Portal feature inventory</h3><p>Feature availability, tenant boundaries, personal-data ownership, and planned work across the entire portal.</p></div>
+        <button type="button" className="secondary-button" onClick={() => void loadContext()} disabled={loading}>Refresh feature status ↻</button>
       </div>
-      <p className="field-hint">The organization registry and API connections are multi-faction aware. Some legacy event archives and company-ranking services still use their existing member/faction scope; this panel reports whether those collectors have records rather than treating an empty table as a successful collection.</p>
+      <PortalFeatureCatalog signals={context?.featureHealth} />
     </div>}
   </section>
 }
