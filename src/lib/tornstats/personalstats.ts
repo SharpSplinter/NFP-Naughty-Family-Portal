@@ -97,7 +97,19 @@ function flattenNumericStats(
   for (const [key, child] of Object.entries(value)) {
     if (key.toLowerCase() === "timestamp") continue
     if (typeof child === "number" && Number.isFinite(child) && child >= 0) {
-      const label = toTitleCase(key)
+      const fullPath = [...path, key].join(".").toLowerCase()
+      const specialPathLabels: Record<string, string> = {
+        "attacks.won": "Attacks Won",
+        "attacks.defends": "Defends Won",
+        "attacks.mugged": "Mugs",
+        "travel.time": "Travel Time",
+        "bloodbags.used": "Blood Bags",
+        "crimes.total": "Crimes",
+        "crimes.organised": "Organised Crimes",
+        "crimes.organized": "Organized Crimes",
+        "racingrecords.raceswon": "Races Won",
+      }
+      const label = specialPathLabels[fullPath] ?? toTitleCase(key)
       if (label) output.push({
         label,
         amount: child,
