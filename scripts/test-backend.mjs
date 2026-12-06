@@ -63,6 +63,8 @@ try {
   const require = createRequire(import.meta.url)
   const { runEngine } = require(join(temp, "lib/company/engine.js"))
   const { TornApiClient, TornApiClientError } = require(join(temp, "lib/torn/client.js"))
+  const { parseTornStatsUserResponse, TornStatsApiClient } = require(join(temp, "lib/tornstats/client.js"))
+  const { calculateWeeklyBattleStats, rankBattleStatsMembers } = require(join(temp, "lib/faction-performance/battle-stats.js"))
   const { isGymTrainingLog } = require(join(temp, "lib/gym-training/logs.js"))
   const { classifyFactionInactivity } = require(join(temp, "lib/faction-performance/activity.js"))
   const {
@@ -213,6 +215,119 @@ try {
     passed += 1
     console.log("PASS", name)
   }
+
+
+  await test("TornStats spy parser captures all available battle stats and personal-stat amounts", () => {
+    const parsed = parseTornStatsUserResponse({
+      status: true,
+      timestamp: "1796500000",
+      name: "Member One",
+      compare: {
+        status: true,
+        timestamp: "1796499000",
+        data: {
+          "Xanax Taken": { amount: 812, difference: 14 },
+          "Attacks Won": { amount: 3210, difference: -9 },
+          "Travel Time": { amount: 123456, difference: 7 },
+          "Stat Enhancers Used": 3,
+          "Not Numeric": { amount: "unavailable", difference: null },
+        },
+        spy: {
+          type: "faction-share",
+          status: true,
+          difference: "18 hours ago",
+          strength: 1000,
+          defense: 2000,
+          speed: 3000,
+          dexterity: 4000,
+          total: 10000,
+        },
+      },
+    }, "8317")
+    assert.equal(parsed.userId, "8317")
+    assert.equal(parsed.memberName, "Member One")
+    assert.deepEqual(parsed.battleStats, { strength: 1000, defense: 2000, speed: 3000, dexterity: 4000, total: 10000 })
+    assert.equal(parsed.spyType, "faction-share")
+    assert.equal(parsed.spyDifference, "18 hours ago")
+    assert.equal(parsed.spyTimestampSeconds, 1796500000)
+    assert.equal(parsed.personalStatsTimestampSeconds, 1796499000)
+    assert.deepEqual(parsed.personalStats, [
+      { label: "Attacks Won", amount: 3210, difference: -9 },
+      { label: "Stat Enhancers Used", amount: 3, difference: null },
+      { label: "Travel Time", amount: 123456, difference: 7 },
+      { label: "Xanax Taken", amount: 812, difference: 14 },
+    ])
+  })
+
+  await test("TornStats parser preserves personal stats when the spy section is unavailable", () => {
+    const parsed = parseTornStatsUserResponse({
+      status: true,
+      compare: {
+        status: true,
+        timestamp: 1796499000,
+        data: { "Xanax Taken": { amount: 100, difference: 2 } },
+        spy: { status: false, message: "No spy found." },
+      },
+    }, "123456")
+    assert.equal(parsed.battleStats, null)
+    assert.deepEqual(parsed.personalStats, [{ label: "Xanax Taken", amount: 100, difference: 2 }])
+  })
+
+  await test("TornStats user lookup uses the documented v2 spy endpoint and preserves its returned data", async () => {
+    let requestedUrl = ""
+    const client = new TornStatsApiClient({
+      apiKey: "fixture-api-key",
+      fetcher: async (url) => {
+        requestedUrl = String(url)
+        return new Response(JSON.stringify({
+          status: true,
+          compare: { status: true, data: { "Xanax Taken": { amount: 10, difference: 0 } }, spy: {
+            status: true, strength: 1, defense: 2, speed: 3, dexterity: 4, total: 10,
+          } },
+        }), { status: 200, headers: { "content-type": "application/json" } })
+      },
+    })
+    const result = await client.getUserData("776")
+    assert.equal(requestedUrl, "https://www.tornstats.com/api/v2/fixture-api-key/spy/user/776")
+    assert.equal(result.battleStats.total, 10)
+    assert.equal(result.personalStats[0].amount, 10)
+  })
+
+  await test("weekly TornStats battle-stat changes calculate totals and percentages without inventing missing values", () => {
+    const start = {
+      userId: "1", collectionStatus: "available", sourceTimestampSeconds: 1796000000,
+      strength: 100, defense: 200, speed: 300, dexterity: 400, total: 1000,
+    }
+    const end = {
+      userId: "1", collectionStatus: "available", sourceTimestampSeconds: 1796500000,
+      strength: 120, defense: 240, speed: 360, dexterity: 480, total: 1200,
+    }
+    const result = calculateWeeklyBattleStats("1", start, end)
+    assert.equal(result.status, "complete")
+    assert.deepEqual(result.gained, { strength: 20, defense: 40, speed: 60, dexterity: 80, total: 200 })
+    assert.equal(result.percentageGained, 20)
+    assert.equal(calculateWeeklyBattleStats("2", null, end).status, "waiting_for_baseline")
+    assert.equal(calculateWeeklyBattleStats("3", start, null).status, "waiting_for_update")
+    assert.equal(calculateWeeklyBattleStats("4", start, { ...end, total: 900 }).status, "anomaly")
+  })
+
+  await test("TornStats weekly rankings share tied ranks and leave unavailable members unranked", () => {
+    const make = (userId, name, gained, percentage) => ({
+      userId, name, position: null, starting: null, ending: null,
+      gained: gained === null ? null : { strength: gained, defense: 0, speed: 0, dexterity: 0, total: gained },
+      percentageGained: percentage, sourceStartTimestampSeconds: null, sourceEndTimestampSeconds: null,
+      status: gained === null ? "waiting_for_update" : "complete",
+    })
+    const ranked = rankBattleStatsMembers([
+      make("1", "Alpha", 100, 10),
+      make("2", "Bravo", 100, 10),
+      make("3", "Charlie", 50, 5),
+      make("4", "Delta", null, null),
+    ], "totalGained")
+    assert.deepEqual(ranked.map(member => [member.name, member.currentRank]), [
+      ["Alpha", 1], ["Bravo", 1], ["Charlie", 3], ["Delta", null],
+    ])
+  })
 
   await test("Worker D1 accounting meters first/all/run/batch statement metadata", async () => {
     const nativeStatements = new WeakSet()
