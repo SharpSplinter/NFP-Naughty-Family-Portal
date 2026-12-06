@@ -1,6 +1,6 @@
 import { TornApiClient, TornApiClientError } from "../lib/torn/client"
 import { TornStatsApiClient, TornStatsApiError, parseTornStatsFactionSpyResponse, type TornStatsFactionMemberPersonalData, type TornStatsPersonalStat, type TornStatsUserData } from "../lib/tornstats/client"
-import { mergeTornStatsPersonalStats, missingRequiredPersonalStatGroups, parseTornV2PublicPersonalStats, shouldFallbackToTornPersonalStats, isPersonalStatsTimestampFresh } from "../lib/tornstats/personalstats"
+import { mergeTornStatsPersonalStats, parseTornV2PublicPersonalStats, shouldFallbackToTornPersonalStats, isPersonalStatsTimestampFresh } from "../lib/tornstats/personalstats"
 import { calculateWeeklyBattleStats, rankBattleStatsMembers, type TornStatsBattleSnapshot } from "../lib/faction-performance/battle-stats"
 import { parseRankedWarHistory, parseRankedWarReport, buildRankedWarMatrix } from "../lib/faction-performance/ranked-wars"
 import type { TornRequestOutcome, TornRequestTelemetryEvent } from "../lib/torn/types"
@@ -761,7 +761,6 @@ const FACTION_PERFORMANCE_QUEUE_KIND = "faction-performance-collection"
 const FACTION_BATTLE_STATS_QUEUE_KIND = "faction-battle-stats-collection"
 const TORNSTATS_REQUEST_INTERVAL_MS = 1100
 const TORNSTATS_MAX_SPY_AGE_SECONDS = 7 * 24 * 60 * 60
-const TORNSTATS_PERSONAL_STATS_MAX_AGE_SECONDS = 24 * 60 * 60
 const TORNSTATS_MEMBERS_PER_QUEUE_MESSAGE = 4
 const FACTION_STATS_QUEUE_KIND = "faction-stats-collection"
 
@@ -1069,7 +1068,7 @@ async function enqueueFactionBattleStatsBoundaryRun(env: WorkerEnv, scheduledTim
   ).bind(NAUGHTY_SOULS_FACTION_ID, snapshotAt, snapshotAt).all<{ userId: string }>()
   const targetUserIds = Array.from(new Set((active.results ?? [])
     .map(row => String(row.userId))
-    .filter(id => /^[1-9]\\d*$/.test(id))))
+    .filter(id => /^[1-9]\d*$/.test(id))))
   if (!targetUserIds.length) return false
 
   const now = new Date().toISOString()
@@ -1244,7 +1243,6 @@ async function runFactionBattleStatsCollectionImpl(env: WorkerEnv, runId: string
     const latestPersonalStatsTimestamp = personalStatsTimestamps
       .filter((value): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0)
       .reduce<number | null>((latest, value) => latest === null || value > latest ? value : latest, null)
-    const fallbackMissingGroups = missingRequiredPersonalStatGroups(personalStats, nowSeconds)
     const personalStatsNeedFallback = shouldFallbackToTornPersonalStats(personalStats, personalStatsTimestamps, nowSeconds)
     const anyPersonalStats = personalStats.length > 0
 
