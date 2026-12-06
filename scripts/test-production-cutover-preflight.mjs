@@ -8,6 +8,7 @@ import {
 const workflow = readFileSync(".github/workflows/worker-deploy.yml", "utf8");
 const restoreWorkflow = readFileSync(".github/workflows/restore-production-backup-rehearsal.yml", "utf8");
 const evidenceWorkflow = readFileSync(".github/workflows/production-cutover-evidence.yml", "utf8");
+const evidenceCollector = readFileSync("scripts/production-cutover-evidence.mjs", "utf8");
 const pagesWorkflow = readFileSync(".github/workflows/manual-pages-deploy.yml", "utf8");
 assert.match(restoreWorkflow, /workflow_dispatch:/);
 assert.match(restoreWorkflow, /environment:\s+name: production-backup/);
@@ -51,6 +52,10 @@ assert.match(workflow, /confirm_target == 'naughtyfamily-api'/);
 assert.match(evidenceWorkflow, /workflow_dispatch:/);
 assert.match(evidenceWorkflow, /environment:\s+name: production/);
 assert.match(evidenceWorkflow, /production-cutover-evidence\.mjs/);
+assert.match(evidenceCollector, /readdirSync\("migrations\\/auth"\)/, "Evidence should compare against release migration files, not a fixed pending-migration count.");
+assert.match(evidenceCollector, /appliedNames\.includes\("0041_global_company_rank_count\.sql"\)/, "The current production migration baseline 0041 must be verified as applied.");
+assert.match(evidenceCollector, /pending_migrations: pendingMigrations/, "Evidence should report genuinely pending release migrations for the deployment workflow.");
+assert.doesNotMatch(evidenceCollector, /Migration 0041 is already applied; re-evaluate the deployment plan/, "The evidence check must not reject the already-cut-over production baseline.");
 assert.ok(
   !evidenceWorkflow.includes("cloudflare/wrangler-action@v4") &&
   !evidenceWorkflow.includes("pages deploy") &&
