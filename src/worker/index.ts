@@ -9343,7 +9343,7 @@ export default {
           (cached?.cacheStatus === "complete" ? cacheFresh : cacheAgeMs < cacheRetryDelay)) {
         return jsonResponse({
           ...cachedData,
-          cache: { status: cacheFresh ? "fresh" : "stale", capturedAt: cached.capturedAt, ageSeconds: Math.floor(cacheAgeMs / 1000) },
+          cache: { status: cacheFresh ? "fresh" : "stale", capturedAt: cached?.capturedAt ?? null, ageSeconds: Math.floor(cacheAgeMs / 1000) },
         }, 200, origin, { "cache-control": "private, max-age=300" })
       }
 
