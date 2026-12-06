@@ -7810,7 +7810,8 @@ export default {
           "SELECT player_id FROM administrators WHERE player_id = ? AND revoked_at IS NULL",
         ).bind(player.id).first<{ player_id: string }>()
         const isPlatformAdministrator = player.id === ADMIN_PLAYER_ID || Boolean(activeGlobalRole)
-        if (!existingOrganizationFaction && !isPlatformAdministrator) {
+        const isLegacyNaughtySoulsFaction = player.factionId === NAUGHTY_SOULS_FACTION_ID
+        if (!existingOrganizationFaction && !isPlatformAdministrator && !isLegacyNaughtySoulsFaction) {
           try {
             await verifyFactionLeaderApiKey(env, apiKey, player.factionId, player)
           } catch {
