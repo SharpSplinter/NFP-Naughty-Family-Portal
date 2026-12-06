@@ -128,6 +128,12 @@ assert.match(worker, /\/api\/organization\/factions/)
 assert.match(worker, /\/api\/organization\/credentials/)
 assert.match(worker, /\/api\/organization\/members\/grant/)
 assert.match(worker, /\/api\/organization\/members\/revoke/)
+// Removed faction rows may be re-registered after old encrypted credentials are purged.
+// Active and suspended faction registrations remain exclusive to their current tenant.
+assert.ok(worker.includes("SELECT organization_id AS organizationId, status FROM organization_factions WHERE faction_id = ?"))
+assert.ok(worker.includes("WHERE faction_id = ? AND status = 'removed'"))
+assert.ok(worker.includes("DELETE FROM organization_credentials WHERE organization_id = ? AND faction_id = ?"))
+assert.ok(worker.includes("status != 'removed'"))
 assert.match(worker, /async function saveOrganizationCredential/)
 assert.match(worker, /await encryptKey\(env, values\.apiKey\)/)
 assert.match(worker, /await decryptKey\(env, row\.ciphertext, row\.iv\)/)
