@@ -365,7 +365,7 @@ try {
           "8317": {
             name: "Naughty Souls",
             members: {
-              "111": { name: "Alpha", level: 100, attacks: 17, score: 900 },
+              "111": { username: "Alpha", level: 100, attacks: 17, score: 900 },
               "222": { name: "Bravo", level: 90, attacks: 0, score: 0 },
             },
           },
