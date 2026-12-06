@@ -57,3 +57,17 @@ CREATE INDEX IF NOT EXISTS faction_battle_stat_snapshots_period_idx
 
 CREATE INDEX IF NOT EXISTS faction_battle_stat_snapshots_member_idx
   ON faction_battle_stat_snapshots(faction_id, user_id, boundary_at DESC);
+
+-- Source snapshots are append-only. Queue retries use INSERT OR IGNORE and
+-- checkpoint progress in the same batch, so an accepted boundary cannot drift.
+CREATE TRIGGER IF NOT EXISTS faction_battle_stat_snapshots_no_update
+BEFORE UPDATE ON faction_battle_stat_snapshots
+BEGIN
+  SELECT RAISE(ABORT, 'TornStats weekly boundary snapshots are immutable.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS faction_battle_stat_snapshots_no_delete
+BEFORE DELETE ON faction_battle_stat_snapshots
+BEGIN
+  SELECT RAISE(ABORT, 'TornStats weekly boundary snapshots are immutable.');
+END;
