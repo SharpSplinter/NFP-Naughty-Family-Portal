@@ -57,8 +57,14 @@ function timestampSeconds(value: unknown): number | null {
 }
 
 function unwrapRankedWars(payload: unknown): unknown {
-  if (!isRecord(payload)) return payload
-  return payload.rankedwars ?? payload.wars ?? payload.ranked_wars ?? payload
+  let current = payload
+  for (let depth = 0; depth < 4 && isRecord(current); depth += 1) {
+    if (current.rankedwars !== undefined) current = current.rankedwars
+    else if (current.wars !== undefined) current = current.wars
+    else if (current.ranked_wars !== undefined) current = current.ranked_wars
+    else break
+  }
+  return current
 }
 
 /** Normalize Torn's descending faction ranked-war history into stable war IDs. */
