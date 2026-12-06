@@ -810,10 +810,10 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
                   const isBattleMetric = option.value === "battleStatsGained" || option.value === "battleStatsChangePercent"
                   const startingValue = isBattleMetric
                     ? member.battleStats.startingBattleStatsTotal
-                    : option.value === "gymEnergy" ? member.startingGymEnergy : member.startingMetrics[option.value]
+                    : option.value === "gymEnergy" ? member.startingGymEnergy : member.startingMetrics[option.value as FactionWeeklyMetric]
                   const endingValue = isBattleMetric
                     ? member.battleStats.endingBattleStatsTotal
-                    : option.value === "gymEnergy" ? member.endingGymEnergy : member.endingMetrics[option.value]
+                    : option.value === "gymEnergy" ? member.endingGymEnergy : member.endingMetrics[option.value as FactionWeeklyMetric]
                   const baselineAt = isBattleMetric
                     ? member.battleStats.battleStatsBaselineCapturedAt
                     : option.value === "gymEnergy" ? member.gymEnergyBaselineCapturedAt : member.baselineCapturedAt

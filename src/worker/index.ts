@@ -235,10 +235,10 @@ function withWeeklyBattleStats<T extends { userId: string; name: string }>(
   }))
 }
 
-function rankFactionWeeklyMembers<T extends WeeklyMemberWithBattleStats>(
-  members: T[],
+function rankFactionWeeklyMembers(
+  members: WeeklyMemberWithBattleStats[],
   metric: FactionWeeklyRankingMetric,
-): Array<T & { rank: number | null }> {
+): Array<WeeklyMemberWithBattleStats & { rank: number | null }> {
   if (metric === "battleStatsGained" || metric === "battleStatsChangePercent") {
     const ranked = rankWeeklyBattleStats(
       members.map((member) => ({
@@ -250,7 +250,8 @@ function rankFactionWeeklyMembers<T extends WeeklyMemberWithBattleStats>(
     )
     return ranked.map(({ battleStatsRank, ...member }) => ({ ...member, rank: battleStatsRank }))
   }
-  return rankWeeklyMembers(members, metric)
+  const ranks = new Map(rankWeeklyMembers(members, metric).map((member) => [member.userId, member.rank]))
+  return members.map((member) => ({ ...member, rank: ranks.get(member.userId) ?? null }))
 }
 
 function factionWeeklyMetricValue(
