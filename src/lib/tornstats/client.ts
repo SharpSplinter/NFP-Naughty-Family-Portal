@@ -218,7 +218,7 @@ export class TornStatsApiClient {
     if (!/^[1-9]\\d*$/.test(String(factionId))) {
       throw new TornStatsApiError("TornStats faction ID must be a positive integer.", 400, false)
     }
-    return this.getJson(`/faction/${encodeURIComponent(String(factionId))}`)
+    return this.getJson(`/spy/faction/${encodeURIComponent(String(factionId))}`)
   }
 
   private async getJson(path: string): Promise<Record<string, unknown>> {
