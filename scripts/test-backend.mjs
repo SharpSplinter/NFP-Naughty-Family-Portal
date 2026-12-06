@@ -15,6 +15,7 @@ const sourceFiles = [
   "src/lib/company/types.ts",
   "src/lib/torn/client.ts",
   "src/lib/tornstats/client.ts",
+  "src/lib/tornstats/personalstats.ts",
   "src/lib/faction-performance/battle-stats.ts",
   "src/lib/faction-performance/ranked-wars.ts",
   "src/lib/torn/personalstats.ts",
@@ -67,6 +68,12 @@ try {
   const { runEngine } = require(join(temp, "lib/company/engine.js"))
   const { TornApiClient, TornApiClientError } = require(join(temp, "lib/torn/client.js"))
   const { parseTornStatsUserResponse, TornStatsApiClient } = require(join(temp, "lib/tornstats/client.js"))
+  const { parseTornStatsFactionSpyResponse } = require(join(temp, "lib/tornstats/client.js"))
+  const {
+    parseTornV2PublicPersonalStats,
+    shouldFallbackToTornPersonalStats,
+    isPersonalStatsTimestampFresh,
+  } = require(join(temp, "lib/tornstats/personalstats.js"))
   const { calculateWeeklyBattleStats, rankBattleStatsMembers } = require(join(temp, "lib/faction-performance/battle-stats.js"))
   const { parseRankedWarHistory, parseRankedWarReport, buildRankedWarMatrix } = require(join(temp, "lib/faction-performance/ranked-wars.js"))
   const { isGymTrainingLog } = require(join(temp, "lib/gym-training/logs.js"))
@@ -391,6 +398,101 @@ try {
     assert.equal(bravo.hitsLast5KnownWars, 1)
     assert.equal(bravo.hitsByWar["1199"], 0)
     assert.equal(bravo.hitsByWar["1200"], null)
+  })
+
+
+  await test("TornStats faction spy parser reads fixed default personal stats and the member timestamp", () => {
+    const members = parseTornStatsFactionSpyResponse({
+      status: true,
+      faction: {
+        ID: 8317,
+        members: {
+          "111": {
+            id: 111,
+            name: "Alpha",
+            personalstats: {
+              "Xanax Taken": 80,
+              "Refills": 20,
+              "Attacks Won": 300,
+              "Defends Won": 15,
+              "Networth": 5000000,
+              timestamp: 1796500000,
+            },
+          },
+          "222": {
+            id: 222,
+            name: "Bravo",
+            personalstats: { "Xanax Taken": 10, timestamp: 1796490000 },
+          },
+        },
+      },
+    }, "8317")
+    assert.equal(members.size, 2)
+    assert.equal(members.get("111").memberName, "Alpha")
+    assert.equal(members.get("111").personalStatsTimestampSeconds, 1796500000)
+    assert.deepEqual(members.get("111").personalStats.map(stat => [stat.label, stat.amount]), [
+      ["Attacks Won", 300],
+      ["Defends Won", 15],
+      ["Networth", 5000000],
+      ["Refills", 20],
+      ["Xanax Taken", 80],
+    ])
+    assert.equal(members.get("222").personalStatsTimestampSeconds, 1796490000)
+  })
+
+  await test("TornStats faction spy client calls the documented v2 spy/faction endpoint", async () => {
+    let requestedUrl = ""
+    const client = new TornStatsApiClient({
+      apiKey: "fixture-api-key",
+      fetcher: async url => {
+        requestedUrl = String(url)
+        return new Response(JSON.stringify({ status: true, faction: { members: {} } }), { status: 200 })
+      },
+    })
+    await client.getFactionSpy("8317")
+    assert.equal(requestedUrl, "https://www.tornstats.com/api/v2/fixture-api-key/spy/faction/8317")
+  })
+
+  await test("Torn v2 public personal-stats fallback parses all available public fields", () => {
+    const parsed = parseTornV2PublicPersonalStats({
+      timestamp: 1796500000,
+      personalstats: {
+        drugs: { xanax: 100, lsd: 10, total: 120, overdoses: 1, cannabis: 2 },
+        items: { used: { alcohol: 3, boosters: 4, energy_drinks: 5, stat_enhancers: 6 } },
+        other: { refills: { energy: 7 } },
+        networth: { total: 123456 },
+        attacks: { won: 30, defends: 4 },
+        travel: { time: 800 },
+        bloodbags: { used: 9 },
+        crimes: { total: 12 },
+        timestamp: 1796500000,
+      },
+    })
+    assert.equal(parsed.timestampSeconds, 1796500000)
+    assert.equal(parsed.personalStats.find(stat => stat.label === "Xanax Taken").amount, 100)
+    assert.equal(parsed.personalStats.find(stat => stat.label === "Refills").amount, 7)
+    assert.equal(parsed.personalStats.find(stat => stat.label === "Networth").amount, 123456)
+    assert.equal(parsed.personalStats.find(stat => stat.label === "Attacks Won").amount, 30)
+    assert.equal(parsed.personalStats.find(stat => stat.label === "Defends Won").amount, 4)
+    assert.equal(parsed.personalStats.find(stat => stat.label === "Travel Time").amount, 800)
+    assert.equal(parsed.personalStats.find(stat => stat.label === "Blood Bags").amount, 9)
+  })
+
+  await test("Torn personal-stat fallback is reserved for stale or incomplete TornStats sources", () => {
+    const now = 1796500000
+    const completeLabels = [
+      "Xanax Taken", "LSD Taken", "Overdoses", "Alcohol Used", "Boosters Used",
+      "Energy Drinks Used", "Refills", "Stat Enhancers Used", "Networth", "Attacks Won",
+      "Defends Won", "Travel Time", "Blood Bags", "Crimes", "Organised Crimes", "Busts", "Races Won",
+    ]
+    const fresh = completeLabels.map(label => ({
+      label, amount: 1, difference: null, source: "faction", timestampSeconds: now - 60,
+    }))
+    assert.equal(isPersonalStatsTimestampFresh(now - 60, now), true)
+    assert.equal(isPersonalStatsTimestampFresh(now - 25 * 60 * 60, now), false)
+    assert.equal(shouldFallbackToTornPersonalStats(fresh, [now - 60], now), false)
+    assert.equal(shouldFallbackToTornPersonalStats(fresh, [now - 25 * 60 * 60], now), true)
+    assert.equal(shouldFallbackToTornPersonalStats(fresh.slice(0, 5), [now - 60], now), true)
   })
 
   await test("Worker D1 accounting meters first/all/run/batch statement metadata", async () => {
