@@ -500,9 +500,9 @@ try {
   await test("Torn personal-stat fallback is reserved for stale or incomplete TornStats sources", () => {
     const now = 1796500000
     const completeLabels = [
-      "Xanax Taken", "LSD Taken", "Overdoses", "Alcohol Used", "Boosters Used",
-      "Energy Drinks Used", "Refills", "Stat Enhancers Used", "Networth", "Attacks Won",
-      "Defends Won", "Travel Time", "Blood Bags", "Crimes", "Organised Crimes", "Busts", "Races Won",
+      "Activity Hours", "Active Days", "Attacks Won", "Defends Won", "Respect Gained",
+      "Ranked War Hits", "Mugs", "Travel Time", "Blood Bags", "Crimes",
+      "Organised Crimes", "Busts", "Races Won",
     ]
     const fresh = completeLabels.map(label => ({
       label, amount: 1, difference: null, source: "faction", timestampSeconds: now - 60,
