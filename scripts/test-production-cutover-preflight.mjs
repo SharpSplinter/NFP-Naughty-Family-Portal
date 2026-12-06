@@ -20,7 +20,7 @@ assert.ok(restoreWorkflow.includes("/actions/artifacts/$ARTIFACT_ID/zip"));
 assert.ok(restoreWorkflow.includes('--decrypt --output "$restore_dir/production-export.sql"'));
 assert.doesNotMatch(restoreWorkflow, /tar -xzf/);
 assert.match(restoreWorkflow, /SQL_EXPORT_SHA256/);
-assert.match(restoreWorkflow, /Replay migrations 0013-0041/);
+assert.match(restoreWorkflow, /Replay migrations 0013-0043/);
 assert.match(restoreWorkflow, /replay-production-backup-migrations.py/);
 assert.doesNotMatch(restoreWorkflow, /7z x|p7zip/);
 assert.ok(!restoreWorkflow.includes("cloudflare/wrangler-action@v4") && !restoreWorkflow.includes("api.cloudflare.com"),
