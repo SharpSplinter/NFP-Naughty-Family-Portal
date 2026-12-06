@@ -117,7 +117,7 @@ assert.match(orgMigration, /'org-8317'/, "the original Naughty Souls tenant must
 assert.match(orgMigration, /'8317'/)
 assert.match(orgMigration, /'351311', 'owner'/)
 
-assert.match(authOptimizations, /LEFT JOIN organization_factions of/)
+assert.match(authOptimizations, /LEFT JOIN organization_factions orgf/)
 assert.match(authOptimizations, /LEFT JOIN organization_members om/)
 assert.match(authOptimizations, /organization_role AS organization_role/)
 assert.match(worker, /async function handleOrganizationRequest/)
