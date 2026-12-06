@@ -14,7 +14,9 @@ const sourceFiles = [
   "src/lib/company/star-income-buffers.ts",
   "src/lib/company/types.ts",
   "src/lib/torn/client.ts",
+  "src/lib/tornstats/client.ts",
   "src/lib/torn/personalstats.ts",
+  "src/lib/faction-performance/tornstats.ts",
   "src/lib/faction-performance/collector.ts",
   "src/lib/faction-performance/activity.ts",
   "src/lib/faction-performance/weekly.ts",
@@ -63,6 +65,15 @@ try {
   const require = createRequire(import.meta.url)
   const { runEngine } = require(join(temp, "lib/company/engine.js"))
   const { TornApiClient, TornApiClientError } = require(join(temp, "lib/torn/client.js"))
+  const { TornStatsApiClient, TornStatsApiClientError } = require(join(temp, "lib/tornstats/client.js"))
+  const {
+    parseTornStatsFactionSpyResponse,
+    parseTornStatsUserSpyResponse,
+    shouldFetchTornStatsUserSpy,
+    shouldFetchTornPublicPersonalStats,
+    applyTornPublicPersonalStats,
+    calculateWeeklyBattleStats,
+  } = require(join(temp, "lib/faction-performance/tornstats.js"))
   const { isGymTrainingLog } = require(join(temp, "lib/gym-training/logs.js"))
   const { classifyFactionInactivity } = require(join(temp, "lib/faction-performance/activity.js"))
   const {
@@ -2987,6 +2998,220 @@ try {
     assert.equal(Object.values(decoded.metrics).filter((value) => value !== null).length, 18)
     assert.equal(livePersonalStatsFixtures.capture.targetMemberSampleCount, 2)
     assert.equal(livePersonalStatsFixtures.capture.targetMemberPopularMetricCount, 18)
+  })
+
+  await test("TornStats faction and user spy parsers preserve source timestamps and member-specific stats", () => {
+    const nowMs = Date.parse("2026-12-06T12:00:00.000Z")
+    const nowSeconds = Math.floor(nowMs / 1000)
+    const factionMembers = parseTornStatsFactionSpyResponse({
+      status: true,
+      faction: {
+        members: {
+          "351311": {
+            name: "sharpsplinter",
+            level: 100,
+            position: "Leader",
+            personalstats: {
+              "Xanax Taken": 412,
+              Refills: 168,
+              "Stat Enhancers Used": 2,
+              timestamp: nowSeconds - 30 * 60,
+            },
+          },
+        },
+      },
+    }, nowMs)
+    assert.equal(factionMembers.length, 1)
+    assert.equal(factionMembers[0].personalStats.xantaken, 412)
+    assert.equal(factionMembers[0].personalStats.refills, 168)
+    assert.equal(factionMembers[0].personalStatsTimestamp, nowSeconds - 30 * 60)
+    assert.equal(factionMembers[0].personalStatsFreshness, "fresh")
+
+    const userSpy = parseTornStatsUserSpyResponse({
+      compare: {
+        status: true,
+        timestamp: String(nowSeconds - 2 * 60 * 60),
+        data: {
+          Refills: { amount: 170, difference: 0 },
+        },
+        spy: {
+          status: true,
+          type: "faction-share",
+          difference: "18 hours ago",
+          strength: 100,
+          defense: 200,
+          speed: 300,
+          dexterity: 400,
+          total: 1000,
+        },
+      },
+    }, "351311", nowMs)
+    assert.equal(userSpy.battleStats.total, 1000)
+    assert.equal(userSpy.battleStatsFreshness, "fresh")
+    assert.equal(userSpy.battleStatsTimestampSource, "relative")
+    assert.equal(userSpy.personalStats.refills, 170)
+    assert.equal(userSpy.personalStatsFreshness, "stale")
+    assert.deepEqual(userSpy.missingPersonalStats, ["xantaken"])
+    assert.equal(shouldFetchTornStatsUserSpy(parseTornStatsUserSpyResponse({
+      compare: { status: true, timestamp: String(nowSeconds), data: { Refills: { amount: 170 } }, spy: {
+        difference: "8 days ago", strength: 100, defense: 200, speed: 300, dexterity: 400, total: 1000,
+      } },
+    }, "351311", nowMs)), true)
+  })
+
+  await test("TornStats comparison settings omissions and stale timestamps trigger targeted Torn personalstats fallback", () => {
+    const nowAt = new Date().toISOString()
+    const nowSeconds = Math.floor(Date.parse(nowAt) / 1000)
+    const incomplete = parseTornStatsUserSpyResponse({
+      compare: {
+        status: true,
+        timestamp: String(nowSeconds - 10 * 60),
+        data: { Refills: { amount: 171 } },
+        spy: {
+          difference: "2 hours ago",
+          strength: 100,
+          defense: 200,
+          speed: 300,
+          dexterity: 400,
+          total: 1000,
+        },
+      },
+    }, "351311", Date.parse(nowAt))
+    assert.equal(shouldFetchTornPublicPersonalStats(incomplete, Date.parse(nowAt)), true)
+    const stale = parseTornStatsFactionSpyResponse({
+      status: true,
+      faction: { members: { "351311": { personalstats: {
+        "Xanax Taken": 400,
+        Refills: 160,
+        timestamp: nowSeconds - 3 * 86400,
+      } } } },
+    }, Date.parse(nowAt))[0]
+    assert.equal(shouldFetchTornPublicPersonalStats(stale, Date.parse(nowAt)), true)
+
+    const fallback = applyTornPublicPersonalStats(incomplete, {
+      xantaken: 415,
+      refills: 173,
+    }, nowAt)
+    assert.equal(fallback.personalStats.xantaken, 415)
+    assert.equal(fallback.personalStats.refills, 173)
+    assert.equal(fallback.personalStatsFreshness, "fresh")
+    assert.deepEqual(fallback.missingPersonalStats, [])
+    assert.equal(fallback.personalStatsFallbackStatus, "completed")
+    assert.equal(fallback.personalStatSamples.xantaken.source, "torn-v2-fetch")
+    assert.equal(fallback.personalStatSamples.refills.source, "torn-v2-fetch")
+  })
+
+  await test("weekly battle-stat gain requires two fresh, distinct spy timestamps and preserves unknown values", () => {
+    const startAt = "2026-11-29T00:00:00.000Z"
+    const endAt = "2026-12-06T00:00:00.000Z"
+    const makeMember = (total, capturedAt, spyTimestamp) => ({
+      userId: "351311",
+      name: "sharpsplinter",
+      level: 100,
+      position: "Leader",
+      battleStats: {
+        strength: total * 0.1,
+        defense: total * 0.2,
+        speed: total * 0.3,
+        dexterity: total * 0.4,
+        total,
+      },
+      battleStatsTimestamp: spyTimestamp,
+      battleStatsTimestampSource: "timestamp",
+      battleStatsFreshness: "fresh",
+      personalStats: {},
+      personalStatSamples: {},
+      personalStatsTimestamp: null,
+      personalStatsFreshness: "unknown",
+      missingPersonalStats: ["xantaken", "refills"],
+      battleStatsLookupStatus: "available",
+      personalStatsFallbackStatus: "pending",
+      capturedAt,
+    })
+    const snapshots = [
+      {
+        runId: "spy-baseline",
+        scheduledAt: startAt,
+        capturedAt: "2026-11-29T00:05:00.000Z",
+        members: [makeMember(1000, "2026-11-29T00:05:00.000Z", Math.floor(Date.parse("2026-11-28T23:00:00.000Z") / 1000))],
+      },
+      {
+        runId: "spy-ending",
+        scheduledAt: "2026-12-05T20:00:00.000Z",
+        capturedAt: "2026-12-05T20:05:00.000Z",
+        members: [makeMember(1150, "2026-12-05T20:05:00.000Z", Math.floor(Date.parse("2026-12-05T19:00:00.000Z") / 1000))],
+      },
+    ]
+    const result = calculateWeeklyBattleStats("351311", snapshots, startAt, endAt, "2026-12-06T00:10:00.000Z")
+    assert.equal(result.battleStatsStatus, "complete")
+    assert.equal(result.battleStatsGained, 150)
+    assert.equal(result.battleStatsChangePercent, 15)
+
+    const duplicateSpy = [
+      snapshots[0],
+      {
+        runId: "spy-duplicate",
+        scheduledAt: "2026-11-29T02:00:00.000Z",
+        capturedAt: "2026-11-29T02:05:00.000Z",
+        members: [makeMember(1000, "2026-11-29T02:05:00.000Z", snapshots[0].members[0].battleStatsTimestamp)],
+      },
+    ]
+    const duplicateResult = calculateWeeklyBattleStats("351311", duplicateSpy, startAt, endAt, "2026-12-06T00:10:00.000Z")
+    assert.equal(duplicateResult.battleStatsStatus, "waiting_for_update")
+    assert.equal(duplicateResult.battleStatsGained, null)
+
+    const staleTimestamp = Math.floor(Date.parse("2026-11-20T00:00:00.000Z") / 1000)
+    const staleSpy = [
+      { ...snapshots[0], members: [makeMember(1000, snapshots[0].capturedAt, staleTimestamp)] },
+      { ...snapshots[1], members: [makeMember(1000, snapshots[1].capturedAt, staleTimestamp)] },
+    ]
+    const staleResult = calculateWeeklyBattleStats("351311", staleSpy, startAt, endAt, "2026-12-06T00:10:00.000Z")
+    assert.equal(staleResult.battleStatsStatus, "stale")
+    assert.equal(staleResult.battleStatsGained, null)
+
+    const recoveredAfterStale = calculateWeeklyBattleStats("351311", [
+      staleSpy[0],
+      {
+        runId: "spy-recovered-baseline",
+        scheduledAt: "2026-11-29T02:00:00.000Z",
+        capturedAt: "2026-11-29T02:05:00.000Z",
+        members: [makeMember(1000, "2026-11-29T02:05:00.000Z", Math.floor(Date.parse("2026-11-29T01:30:00.000Z") / 1000))],
+      },
+      snapshots[1],
+    ], startAt, endAt, "2026-12-06T00:10:00.000Z")
+    assert.equal(recoveredAfterStale.battleStatsStatus, "complete")
+    assert.equal(recoveredAfterStale.battleStatsGained, 150)
+    assert.equal(recoveredAfterStale.battleStatsBaselineCapturedAt, "2026-11-29T02:05:00.000Z")
+  })
+
+  await test("TornStats API client calls v2 spy routes without exposing API keys in errors", async () => {
+    let requestedUrl = ""
+    const client = new TornStatsApiClient({
+      apiKey: "fixture-secret-key",
+      baseUrl: "https://tornstats.example/api/v2",
+      fetcher: async (input) => {
+        requestedUrl = String(input)
+        return new Response(JSON.stringify({ status: true, compare: { status: true } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      },
+    })
+    const response = await client.getUserSpy("351311")
+    assert.equal(response.status, true)
+    assert.equal(requestedUrl, "https://tornstats.example/api/v2/fixture-secret-key/spy/user/351311")
+
+    const failing = new TornStatsApiClient({
+      apiKey: "do-not-leak-this-key",
+      baseUrl: "https://tornstats.example/api/v2",
+      fetcher: async () => new Response("{}", { status: 429 }),
+    })
+    await assert.rejects(
+      () => failing.getFactionSpies("8317"),
+      (error) => error instanceof TornStatsApiClientError &&
+        error.status === 429 &&
+        !error.message.includes("do-not-leak-this-key"),
+    )
   })
 
   await test("live sanitized faction roster and gym-energy fixtures confirm collection field names", () => {

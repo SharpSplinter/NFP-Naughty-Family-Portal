@@ -160,8 +160,8 @@ export function PortalHome(props: WorkspaceProps) {
             <button type="button" className="portal-card portal-card-admin" onClick={() => props.onNavigate("/admin")}>
               <div className="portal-card-top"><span className="portal-card-icon">♛</span><span className="portal-card-arrow">↗</span></div>
               <span className="portal-card-label">RESTRICTED ACCESS</span>
-              <strong>Admin Panel</strong>
-              <p>Member access, administrator roles, system health, and platform controls.</p>
+              <strong>Administration</strong>
+              <p>Faction setup, sister factions, encrypted Torn/TornStats integrations, organization roles, and global platform controls where authorized.</p>
               <span className="portal-card-open">Open administration <b>→</b></span>
             </button>
           )}
@@ -231,7 +231,21 @@ type FactionWeeklyMetric =
   | "xantaken" | "lsdtaken" | "drugsused" | "overdosed" | "alcoholused" | "boostersused"
   | "energydrinkused" | "refills" | "statenhancersused" | "networth" | "cantaken"
   | "exttaken" | "kettaken" | "opitaken" | "shrtaken" | "spetaken" | "pcptaken" | "victaken"
-type FactionWeeklyRankingMetric = FactionWeeklyMetric | "gymEnergy"
+type FactionWeeklyRankingMetric = FactionWeeklyMetric | "gymEnergy" | "battleStatsGained" | "battleStatsChangePercent"
+
+type FactionWeeklyBattleStats = {
+  battleStatsGained: number | null
+  battleStatsChangePercent: number | null
+  startingBattleStatsTotal: number | null
+  endingBattleStatsTotal: number | null
+  battleStatsBaselineCapturedAt: string | null
+  battleStatsEndingCapturedAt: string | null
+  battleStatsBaselineTimestamp: number | null
+  battleStatsEndingTimestamp: number | null
+  battleStatsStatus: "complete" | "partial" | "waiting_for_baseline" | "waiting_for_update" | "stale" | "anomaly"
+  battleStatsFreshness: "fresh" | "stale" | "unknown" | "future"
+  battleStatsAnomaly: boolean
+}
 
 type FactionWeeklyMember = {
   userId: string
@@ -248,6 +262,7 @@ type FactionWeeklyMember = {
   startingNetworth: number | null
   endingNetworth: number | null
   gymEnergy: number | null
+  battleStats: FactionWeeklyBattleStats
   knownMetricCount: number
   anomalyMetrics: FactionWeeklyRankingMetric[]
   rank: number | null
@@ -301,7 +316,20 @@ type FactionWeeklyPayload = {
     gymEnergyLate: boolean | null
   }
   selectedMetric: FactionWeeklyRankingMetric
-  summary: Record<FactionWeeklyMetric, { total: number; knownMembers: number }> & { gymEnergy: { total: number; knownMembers: number } }
+  summary: Record<FactionWeeklyMetric, { total: number; knownMembers: number }> & {
+    gymEnergy: { total: number; knownMembers: number }
+    battleStatsGained: { total: number; knownMembers: number }
+    battleStatsChangePercent: { average: number | null; knownMembers: number }
+  }
+  tornStatsCollection: {
+    status: "not_configured" | "awaiting_first_snapshot" | "available"
+    lastCapturedAt: string | null
+    memberCount: number | null
+    battleStatsMemberCount: number | null
+    freshBattleStatsMemberCount: number | null
+    personalStatsFallbackCount: number | null
+    missingPersonalStatsCount: number | null
+  }
   completeMembers: number
   totalMembers: number
   members: FactionWeeklyMember[]
@@ -318,6 +346,8 @@ const factionWeeklyMetricOptions: Array<{ value: FactionWeeklyRankingMetric; lab
   { value: "overdosed", label: "Overdoses" },
   { value: "statenhancersused", label: "Stat enhancers" },
   { value: "networth", label: "Networth change" },
+  { value: "battleStatsGained", label: "Battle Stats Gained" },
+  { value: "battleStatsChangePercent", label: "% Battle Stat Change" },
   { value: "cantaken", label: "Cannabis" },
   { value: "exttaken", label: "Ecstasy" },
   { value: "kettaken", label: "Ketamine" },
@@ -611,6 +641,7 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
   const formatNumber = (value: number | null, selected: FactionWeeklyRankingMetric = metric) => {
     if (value === null || !Number.isFinite(value)) return "—"
     if (selected === "networth") return (value < 0 ? "−$" : "$") + Math.round(Math.abs(value)).toLocaleString()
+    if (selected === "battleStatsChangePercent") return value.toFixed(2) + "%"
     return Math.round(value).toLocaleString()
   }
   const formatUtc = (value: string) => new Intl.DateTimeFormat(undefined, {
@@ -626,7 +657,11 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
     complete: "Complete", partial: "Partial data", incomplete: "Incomplete",
     waiting_for_baseline: "Waiting for Sunday baseline", waiting_for_update: "Waiting for next sample", anomaly: "Counter anomaly",
   })[value]
-  const metricValue = (member: FactionWeeklyMember, key: FactionWeeklyRankingMetric) => key === "gymEnergy" ? member.gymEnergy : member.metrics[key]
+  const metricValue = (member: FactionWeeklyMember, key: FactionWeeklyRankingMetric): number | null => {
+    if (key === "gymEnergy") return member.gymEnergy
+    if (key === "battleStatsGained" || key === "battleStatsChangePercent") return member.battleStats[key]
+    return member.metrics[key]
+  }
   const metricTotal = (key: FactionWeeklyMetric) => {
     const aggregate = payload?.summary[key]
     return !aggregate || aggregate.knownMembers === 0 ? "—" : formatNumber(aggregate.total, key)
@@ -675,6 +710,9 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
         <span>First stats capture: <strong>{timingLabel(payload?.boundary.statsCapturedAt, payload?.boundary.statsTimingDeviationSeconds, payload?.boundary.statsLate)}</strong></span>
         <span>Gym-energy baseline: <strong>{gymStatus.replace(/_/g, " ")}</strong></span>
         <span>First gym capture: <strong>{timingLabel(payload?.boundary.gymEnergyCapturedAt, payload?.boundary.gymEnergyTimingDeviationSeconds, payload?.boundary.gymEnergyLate)}</strong></span>
+        <span>TornStats: <strong>{payload?.tornStatsCollection.status.replace(/_/g, " ") || "not loaded"}</strong></span>
+        <span>Latest TornStats capture: <strong>{payload?.tornStatsCollection.lastCapturedAt ? formatUtc(payload.tornStatsCollection.lastCapturedAt) : "Awaiting snapshot"}</strong></span>
+        <span>Fresh battle-stat samples: <strong>{payload?.tornStatsCollection.freshBattleStatsMemberCount ?? "—"} / {payload?.tornStatsCollection.memberCount ?? "—"}</strong></span>
         <span>Updated: <strong>{payload ? formatUtc(payload.generatedAt) : "—"}</strong></span>
       </section>
       <section className="faction-weekly-summary">
@@ -686,6 +724,8 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
         <article><small>KNOWN BOOSTERS THIS WEEK</small><strong>{metricTotal("boostersused")}</strong><span>{payload?.summary.boostersused.knownMembers ?? 0} members with known deltas</span></article>
         <article><small>KNOWN ENERGY DRINKS THIS WEEK</small><strong>{metricTotal("energydrinkused")}</strong><span>{payload?.summary.energydrinkused.knownMembers ?? 0} members with known deltas</span></article>
         <article><small>KNOWN GYM ENERGY THIS WEEK</small><strong>{gymEnergyTotal}</strong><span>{gymKnownMembers} members with known deltas</span></article>
+        <article><small>BATTLE STATS GAINED</small><strong>{formatNumber(payload?.summary.battleStatsGained.total ?? null, "battleStatsGained")}</strong><span>{payload?.summary.battleStatsGained.knownMembers ?? 0} members with fresh weekly samples</span></article>
+        <article><small>AVERAGE BATTLE STAT CHANGE</small><strong>{formatNumber(payload?.summary.battleStatsChangePercent.average ?? null, "battleStatsChangePercent")}</strong><span>{payload?.summary.battleStatsChangePercent.knownMembers ?? 0} members with a non-zero baseline</span></article>
       </section>
       <section className="halloween-panel faction-weekly-ranking-panel">
         <div className="faction-directory-heading"><div><div className="halloween-status"><i /> LIVE WEEKLY LEADERBOARD</div><h2>{factionWeeklyMetricOptions.find(option => option.value === metric)?.label || "Weekly activity"}</h2><p>Sorted by weekly change, not lifetime totals. Members without a valid baseline or ending sample remain unranked.</p></div><input aria-label="Search faction members" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search member or Torn ID…" /></div>
@@ -703,7 +743,7 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
         <p className="faction-weekly-filter-help">Data status describes snapshot completeness; participation describes how much of the reporting week is represented; counter anomalies flag values that decreased between samples. Search and filters combine, so a member must match every selected condition. Clear filters restores the full list.</p>
         {busy && !payload ? <p className="historical-key-muted">Loading weekly snapshots…</p> : filtered.length ? (
           <DataTableFrame className="historical-leaderboard" ariaLabel="Weekly faction rankings">
-            <table><thead><tr>{sortHeader("RANK", "rank")}{sortHeader("MEMBER", "name")}{sortHeader("POSITION", "position")}{sortHeader("SELECTED METRIC", "selectedMetric")}{sortHeader("XANAX", "xantaken")}{sortHeader("LSD", "lsdtaken")}{sortHeader("ALCOHOL", "alcoholused")}{sortHeader("BOOSTERS", "boostersused")}{sortHeader("ENERGY DRINKS", "energydrinkused")}{sortHeader("REFILLS", "refills")}{sortHeader("GYM ENERGY", "gymEnergy")}{sortHeader("STARTING NETWORTH", "startingNetworth")}{sortHeader("CURRENT NETWORTH", "endingNetworth")}{sortHeader("NETWORTH CHANGE", "networth")}{sortHeader("DATA", "completeness")}</tr></thead><tbody>
+            <table><thead><tr>{sortHeader("RANK", "rank")}{sortHeader("MEMBER", "name")}{sortHeader("POSITION", "position")}{sortHeader("SELECTED METRIC", "selectedMetric")}{sortHeader("XANAX", "xantaken")}{sortHeader("LSD", "lsdtaken")}{sortHeader("ALCOHOL", "alcoholused")}{sortHeader("BOOSTERS", "boostersused")}{sortHeader("ENERGY DRINKS", "energydrinkused")}{sortHeader("REFILLS", "refills")}{sortHeader("GYM ENERGY", "gymEnergy")}{sortHeader("BATTLE STATS GAINED", "battleStatsGained")}{sortHeader("% BATTLE STAT CHANGE", "battleStatsChangePercent")}{sortHeader("STARTING NETWORTH", "startingNetworth")}{sortHeader("CURRENT NETWORTH", "endingNetworth")}{sortHeader("NETWORTH CHANGE", "networth")}{sortHeader("DATA", "completeness")}</tr></thead><tbody>
               {filtered.map(member => <tr key={member.userId}>
                 <td>{member.rank === null ? "—" : "#" + member.rank}</td>
                 <td><button type="button" className="faction-weekly-member-link" onClick={() => setSelectedMember({ member, weekStartAt: payload?.week.startAt || "", weekEndAt: payload?.week.endAt || "", archived: false })} aria-expanded={selectedMember?.member.userId === member.userId}>{member.name}</button><small>#{member.userId}</small></td>
@@ -716,6 +756,8 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
                 <td>{formatNumber(member.metrics.energydrinkused)}</td>
                 <td>{formatNumber(member.metrics.refills)}</td>
                 <td>{formatNumber(member.gymEnergy, "drugsused")}</td>
+                <td>{formatNumber(member.battleStats.battleStatsGained, "battleStatsGained")}</td>
+                <td>{formatNumber(member.battleStats.battleStatsChangePercent, "battleStatsChangePercent")}</td>
                 <td>{formatNumber(member.startingNetworth, "networth")}</td>
                 <td>{formatNumber(member.endingNetworth, "networth")}</td>
                 <td>{formatNumber(member.metrics.networth, "networth")}</td>
@@ -745,6 +787,9 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
               <article><small>DATA STATUS</small><strong>{statusLabel(member.status)}</strong></article>
               <article><small>PARTICIPATION</small><strong>{member.participation.replace(/_/g, " ")}</strong></article>
               <article><small>KNOWN COUNTERS</small><strong>{member.knownMetricCount} / 18</strong></article>
+              <article><small>BATTLE STAT DATA</small><strong>{member.battleStats.battleStatsStatus.replace(/_/g, " ")}</strong></article>
+              <article><small>STARTING BATTLE STATS</small><strong>{formatNumber(member.battleStats.startingBattleStatsTotal, "battleStatsGained")}</strong></article>
+              <article><small>ENDING BATTLE STATS</small><strong>{formatNumber(member.battleStats.endingBattleStatsTotal, "battleStatsGained")}</strong></article>
               <article><small>STARTING NETWORTH</small><strong>{formatNumber(member.startingNetworth, "networth")}</strong></article>
               <article><small>ENDING NETWORTH</small><strong>{formatNumber(member.endingNetworth, "networth")}</strong></article>
             </div>
@@ -753,26 +798,38 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
               <span>Stats ending sample: <strong>{member.endingCapturedAt ? formatUtc(member.endingCapturedAt) : "Unavailable"}</strong></span>
               <span>Gym baseline: <strong>{member.gymEnergyBaselineCapturedAt ? formatUtc(member.gymEnergyBaselineCapturedAt) : "Unavailable"}</strong></span>
               <span>Gym ending sample: <strong>{member.gymEnergyEndingCapturedAt ? formatUtc(member.gymEnergyEndingCapturedAt) : "Unavailable"}</strong></span>
+              <span>Battle-stat baseline source: <strong>{member.battleStats.battleStatsBaselineTimestamp ? formatUtc(new Date(member.battleStats.battleStatsBaselineTimestamp * 1000).toISOString()) : "Unavailable"}</strong></span>
+              <span>Battle-stat ending source: <strong>{member.battleStats.battleStatsEndingTimestamp ? formatUtc(new Date(member.battleStats.battleStatsEndingTimestamp * 1000).toISOString()) : "Unavailable"}</strong></span>
+              <span>Battle-stat freshness: <strong>{member.battleStats.battleStatsFreshness}</strong></span>
               <span>Ending source: <strong>{member.endingIsBoundary ? "Sunday boundary capture" : "Latest in-week capture"}</strong></span>
             </div>
             <div className="historical-leaderboard faction-weekly-snapshot-history">
               <table>
                 <thead><tr><th>METRIC</th><th>SUNDAY BASELINE</th><th>LATEST LIFETIME VALUE</th><th>WEEKLY DELTA</th><th>METRIC COVERAGE &amp; FRESHNESS</th></tr></thead>
                 <tbody>{factionWeeklyMetricOptions.map(option => {
-                  const startingValue = option.value === "gymEnergy" ? member.startingGymEnergy : member.startingMetrics[option.value]
-                  const endingValue = option.value === "gymEnergy" ? member.endingGymEnergy : member.endingMetrics[option.value]
-                  const baselineAt = option.value === "gymEnergy" ? member.gymEnergyBaselineCapturedAt : member.baselineCapturedAt
-                  const endingAt = option.value === "gymEnergy" ? member.gymEnergyEndingCapturedAt : member.endingCapturedAt
-                  let coverage = "Known at both samples"
+                  const isBattleMetric = option.value === "battleStatsGained" || option.value === "battleStatsChangePercent"
+                  const startingValue = isBattleMetric
+                    ? member.battleStats.startingBattleStatsTotal
+                    : option.value === "gymEnergy" ? member.startingGymEnergy : member.startingMetrics[option.value as FactionWeeklyMetric]
+                  const endingValue = isBattleMetric
+                    ? member.battleStats.endingBattleStatsTotal
+                    : option.value === "gymEnergy" ? member.endingGymEnergy : member.endingMetrics[option.value as FactionWeeklyMetric]
+                  const baselineAt = isBattleMetric
+                    ? member.battleStats.battleStatsBaselineCapturedAt
+                    : option.value === "gymEnergy" ? member.gymEnergyBaselineCapturedAt : member.baselineCapturedAt
+                  const endingAt = isBattleMetric
+                    ? member.battleStats.battleStatsEndingCapturedAt
+                    : option.value === "gymEnergy" ? member.gymEnergyEndingCapturedAt : member.endingCapturedAt
+                  let coverage = isBattleMetric ? member.battleStats.battleStatsStatus.replace(/_/g, " ") : "Known at both samples"
                   if (!baselineAt) coverage = "Baseline unavailable"
                   else if (!endingAt) coverage = "Ending sample unavailable"
                   else if (startingValue === null) coverage = "Missing at baseline"
                   else if (endingValue === null) coverage = "Missing at ending"
-                  else if (member.anomalyMetrics.includes(option.value)) coverage = "Counter decreased"
+                  else if (!isBattleMetric && member.anomalyMetrics.includes(option.value)) coverage = "Counter decreased"
                   return <tr key={option.value}>
                     <td>{option.label}</td>
-                    <td>{formatNumber(startingValue, option.value)}</td>
-                    <td>{formatNumber(endingValue, option.value)}</td>
+                    <td>{formatNumber(startingValue, isBattleMetric ? "battleStatsGained" : option.value)}</td>
+                    <td>{formatNumber(endingValue, isBattleMetric ? "battleStatsGained" : option.value)}</td>
                     <td><strong>{formatNumber(metricValue(member, option.value), option.value)}</strong></td>
                     <td><span>{coverage}</span><small>Baseline: {baselineAt ? formatUtc(baselineAt) : "Unavailable"}</small><small>Ending: {endingAt ? formatUtc(endingAt) : "Unavailable"}</small></td>
                   </tr>
@@ -780,6 +837,7 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
               </table>
             </div>
             {member.anomalyMetrics.length > 0 && <p className="faction-weekly-profile-anomaly">Counter decreases flagged: {member.anomalyMetrics.join(", ")}. These values are excluded from positive-use rankings.</p>}
+            {member.battleStats.battleStatsAnomaly && <p className="faction-weekly-profile-anomaly">Battle-stat total decreased between snapshots. The value is withheld from positive-gain rankings pending review.</p>}
             <div className="faction-weekly-member-metrics">
               {factionWeeklyMetricOptions.map(option => <article key={option.value}><small>{option.label} · WEEKLY</small><strong>{formatNumber(metricValue(member, option.value), option.value)}</strong></article>)}
             </div>
