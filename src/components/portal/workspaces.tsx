@@ -514,21 +514,6 @@ function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToke
     })
   }
   const allMembers = Array.from(mergedMembers.values())
-  const currentRankByUser = new Map<string, number | null>()
-  const previousRankByUser = new Map<string, number | null>()
-  if (battleRanks) {
-    for (const [metric, rows] of [
-      ["totalGained", battleRanks.totalGained ?? []],
-      ["percentageGained", battleRanks.percentageGained ?? []],
-    ] as const) {
-      for (const row of rows) {
-        const key = metric + ":" + row.userId
-        currentRankByUser.set(key, null)
-        previousRankByUser.set(key, row.previousRank)
-      }
-    }
-  }
-
   const metricValue = (member: typeof allMembers[number], metric: FactionReferenceMetric): number | null => {
     if (metric.source === "battleTotal") return member.battle?.gained?.total ?? null
     if (metric.source === "battlePercent") return member.battle?.percentageGained ?? null
