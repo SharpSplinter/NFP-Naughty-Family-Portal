@@ -1,8 +1,8 @@
 PRAGMA foreign_keys = ON;
 
--- One TornStats spy snapshot is stored per member and Sunday 00:00 UTC
--- boundary. The source timestamp is retained separately from collection time:
--- a recent API read is not proof that the underlying spy itself is recent.
+-- Store one TornStats lookup per member and exact Sunday 00:00 UTC boundary.
+-- A single user spy request returns both battle-stat estimates and any
+-- compare.data personal-stat amounts made available by the member's settings.
 ALTER TABLE faction_weekly_boundary_runs
   ADD COLUMN battle_stats_run_id TEXT;
 
@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS faction_battle_stats_collection_runs (
   target_user_ids_json TEXT NOT NULL,
   next_index INTEGER NOT NULL DEFAULT 0 CHECK (next_index >= 0),
   available_count INTEGER NOT NULL DEFAULT 0 CHECK (available_count >= 0),
+  partial_count INTEGER NOT NULL DEFAULT 0 CHECK (partial_count >= 0),
   unavailable_count INTEGER NOT NULL DEFAULT 0 CHECK (unavailable_count >= 0),
   status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'partial', 'failed')),
   last_enqueued_at TEXT,
@@ -39,10 +40,15 @@ CREATE TABLE IF NOT EXISTS faction_battle_stat_snapshots (
   speed REAL,
   dexterity REAL,
   total REAL,
-  source_timestamp_seconds INTEGER,
-  source_type TEXT,
+  spy_type TEXT,
+  spy_difference TEXT,
+  spy_timestamp_seconds INTEGER,
+  personal_stats_json TEXT NOT NULL DEFAULT '[]',
+  personal_stats_timestamp_seconds INTEGER,
+  personal_stats_count INTEGER NOT NULL DEFAULT 0,
   collected_at TEXT NOT NULL,
-  collection_status TEXT NOT NULL CHECK (collection_status IN ('available', 'stale', 'future', 'unavailable', 'error')),
+  collection_status TEXT NOT NULL CHECK (collection_status IN ('available', 'personal_only', 'unavailable', 'error')),
+  error_status INTEGER,
   UNIQUE (faction_id, boundary_at, user_id)
 );
 
