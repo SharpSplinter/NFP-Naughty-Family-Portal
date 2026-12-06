@@ -17,6 +17,7 @@ export type TornStatsUserData = {
   spyType: string | null
   spyDifference: string | null
   spyTimestampSeconds: number | null
+  spyAgeSeconds: number | null
   personalStats: TornStatsPersonalStat[]
   personalStatsTimestampSeconds: number | null
 }
@@ -60,6 +61,27 @@ function timestampSeconds(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0
     ? value
     : null
+}
+
+function relativeAgeSeconds(value: unknown): number | null {
+  if (typeof value !== "string") return null
+  const normalized = value.trim().toLowerCase()
+  if (!normalized) return null
+  if (/^(just now|moments ago|less than a minute ago)$/.test(normalized)) return 0
+  const match = normalized.match(/(\\d+(?:\\.\\d+)?)\\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\\s*ago/)
+  if (!match) return null
+  const amount = Number(match[1])
+  if (!Number.isFinite(amount) || amount < 0) return null
+  const unit = match[2]
+  const multiplier = unit.startsWith("sec") ? 1
+    : unit.startsWith("min") ? 60
+      : unit.startsWith("hour") || unit.startsWith("hr") ? 3600
+        : unit.startsWith("day") ? 86400
+          : unit.startsWith("week") ? 604800
+            : unit.startsWith("month") ? 2592000
+              : unit.startsWith("year") ? 31536000
+                : null
+  return multiplier === null ? null : Math.round(amount * multiplier)
 }
 
 function parsePersonalStats(value: unknown): TornStatsPersonalStat[] {
@@ -124,7 +146,8 @@ export function parseTornStatsUserResponse(payload: unknown, userId: string): To
     battleStats,
     spyType: typeof spy?.type === "string" && spy.type.trim() ? spy.type.trim() : null,
     spyDifference: typeof spy?.difference === "string" ? spy.difference : null,
-    spyTimestampSeconds: timestampSeconds(spy?.timestamp ?? payload.timestamp ?? compare?.timestamp),
+    spyTimestampSeconds: timestampSeconds(spy?.timestamp),
+    spyAgeSeconds: relativeAgeSeconds(spy?.difference),
     personalStats,
     personalStatsTimestampSeconds,
   }
@@ -193,6 +216,7 @@ export class TornStatsApiClient {
           spyType: null,
           spyDifference: null,
           spyTimestampSeconds: null,
+          spyAgeSeconds: null,
           personalStats: [],
           personalStatsTimestampSeconds: null,
         }
