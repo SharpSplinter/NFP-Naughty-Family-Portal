@@ -9522,15 +9522,26 @@ export default {
             Number.isFinite(value.amount) && (value.difference === null || typeof value.difference === "number"),
           )
         }
+        const personalStatsSourceIsFresh = (row: Record<string, unknown> | undefined): boolean => {
+          if (!row || typeof row.personalStatsTimestampSeconds !== "number" || typeof row.collectedAt !== "string") return false
+          const collectedAtMs = Date.parse(row.collectedAt)
+          if (!Number.isFinite(collectedAtMs)) return false
+          const ageSeconds = Math.floor(collectedAtMs / 1000) - row.personalStatsTimestampSeconds
+          return ageSeconds >= -300 && ageSeconds <= TORNSTATS_MAX_SPY_AGE_SECONDS
+        }
         const members = (memberRows.results ?? []).map(member => {
           const previous = parseSnapshot(previousMap.get(String(member.userId)))
           const start = parseSnapshot(startMap.get(String(member.userId)))
           const end = parseSnapshot(endMap.get(String(member.userId)))
           const result = calculateWeeklyBattleStats(String(member.userId), start, end)
           const priorResult = calculateWeeklyBattleStats(String(member.userId), previous, start)
+          const previousRow = previousMap.get(String(member.userId))
           const startRow = startMap.get(String(member.userId))
           const endRow = endMap.get(String(member.userId))
-          const previousPersonal = parsePersonal(previousMap.get(String(member.userId)))
+          const previousPersonalFresh = personalStatsSourceIsFresh(previousRow)
+          const startPersonalFresh = personalStatsSourceIsFresh(startRow)
+          const endPersonalFresh = personalStatsSourceIsFresh(endRow)
+          const previousPersonal = parsePersonal(previousRow)
           const startPersonal = parsePersonal(startRow)
           const endPersonal = parsePersonal(endRow)
           const previousByLabel = new Map(previousPersonal.map(item => [item.label, item]))
@@ -9545,8 +9556,8 @@ export default {
               label,
               startingAmount: startItem?.amount ?? null,
               endingAmount: endItem?.amount ?? null,
-              weeklyChange: startItem && endItem ? endItem.amount - startItem.amount : null,
-              previousWeeklyChange: previousItem && startItem ? startItem.amount - previousItem.amount : null,
+              weeklyChange: startPersonalFresh && endPersonalFresh && startItem && endItem ? endItem.amount - startItem.amount : null,
+              previousWeeklyChange: previousPersonalFresh && startPersonalFresh && previousItem && startItem ? startItem.amount - previousItem.amount : null,
               startingDifference: startItem?.difference ?? null,
               endingDifference: endItem?.difference ?? null,
             }
@@ -9566,6 +9577,9 @@ export default {
               endingSpyDifference: endRow?.spyDifference ?? null,
               startingSpyAgeSeconds: startRow?.spyAgeSeconds ?? null,
               endingSpyAgeSeconds: endRow?.spyAgeSeconds ?? null,
+              startingPersonalStatsFresh: startPersonalFresh,
+              endingPersonalStatsFresh: endPersonalFresh,
+              previousPersonalStatsFresh: previousPersonalFresh,
               startingCollectedAt: startRow?.collectedAt ?? null,
               endingCollectedAt: endRow?.collectedAt ?? null,
               startingCollectionStatus: startRow?.collectionStatus ?? "not_collected",
@@ -9623,6 +9637,7 @@ export default {
             completeBattleStatsMembers: known.length,
             staleSpyMembers: members.filter(member => member.source.startingCollectionStatus === "stale" || member.source.endingCollectionStatus === "stale").length,
             unknownSpyFreshnessMembers: members.filter(member => member.source.startingCollectionStatus === "freshness_unknown" || member.source.endingCollectionStatus === "freshness_unknown").length,
+            stalePersonalStatsMembers: members.filter(member => !member.source.startingPersonalStatsFresh || !member.source.endingPersonalStatsFresh).length,
             battleStatsCoverage: members.length ? known.length / members.length : 0,
             personalStatLabels: Array.from(labelCoverage, ([label, knownMembers]) => ({ label, knownMembers }))
               .sort((a, b) => a.label.localeCompare(b.label)),
