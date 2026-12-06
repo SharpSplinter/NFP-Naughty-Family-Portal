@@ -1,13 +1,24 @@
-export type TornStatsBattleStats = {
+export type TornStatsPersonalStat = {
+  label: string
+  amount: number
+  difference: number | null
+}
+
+export type TornStatsUserData = {
   userId: string
   memberName: string | null
-  strength: number
-  defense: number
-  speed: number
-  dexterity: number
-  total: number
-  sourceTimestampSeconds: number | null
-  sourceType: string | null
+  battleStats: {
+    strength: number
+    defense: number
+    speed: number
+    dexterity: number
+    total: number
+  } | null
+  spyType: string | null
+  spyDifference: string | null
+  spyTimestampSeconds: number | null
+  personalStats: TornStatsPersonalStat[]
+  personalStatsTimestampSeconds: number | null
 }
 
 export class TornStatsApiError extends Error {
@@ -35,6 +46,15 @@ function numeric(value: unknown): number | null {
   return null
 }
 
+function signedNumeric(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
 function timestampSeconds(value: unknown): number | null {
   if (typeof value === "string" && /^\d{9,12}$/.test(value.trim())) value = Number(value)
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0
@@ -42,47 +62,71 @@ function timestampSeconds(value: unknown): number | null {
     : null
 }
 
+function parsePersonalStats(value: unknown): TornStatsPersonalStat[] {
+  if (!isRecord(value)) return []
+  const output: TornStatsPersonalStat[] = []
+  for (const [label, raw] of Object.entries(value)) {
+    if (!label.trim() || label.length > 100 || label.toLowerCase() === "timestamp") continue
+    let amount: number | null = null
+    let difference: number | null = null
+    if (typeof raw === "number" || typeof raw === "string") {
+      amount = numeric(raw)
+    } else if (isRecord(raw)) {
+      amount = numeric(raw.amount ?? raw.value)
+      difference = signedNumeric(raw.difference)
+    }
+    if (amount === null) continue
+    output.push({ label: label.trim(), amount, difference })
+  }
+  return output.sort((a, b) => a.label.localeCompare(b.label))
+}
+
 /**
- * Parses only the spy/battle-stat portion of TornStats' documented
- * /api/v2/{key}/spy/user/{user_id} response. Compare/personal-stat fields are
- * deliberately ignored so the portal does not retain unrelated member data.
+ * Parses the documented TornStats /spy/user response. The compare.data object
+ * contains the member's available personal-stat amounts alongside spy data.
+ * Preserve every numeric personal-stat field, not just the labels currently
+ * used by the leaderboard, so future categories can reuse already-collected
+ * snapshots without another API call.
  */
-export function parseTornStatsUserSpy(payload: unknown, userId: string): TornStatsBattleStats | null {
+export function parseTornStatsUserResponse(payload: unknown, userId: string): TornStatsUserData | null {
   if (!/^[1-9]\d*$/.test(userId) || !isRecord(payload)) return null
+  if (payload.status === false) return null
+
   const compare = isRecord(payload.compare) ? payload.compare : null
   const spy = compare && isRecord(compare.spy)
     ? compare.spy
     : isRecord(payload.spy) ? payload.spy : null
-  if (!spy || compare?.status === false || spy.status === false) return null
+  const personalStats = parsePersonalStats(compare?.data ?? payload.personalstats)
+  const personalStatsTimestampSeconds = timestampSeconds(compare?.timestamp ?? payload.personalstats_timestamp)
 
-  const strength = numeric(spy.strength)
-  const defense = numeric(spy.defense)
-  const speed = numeric(spy.speed)
-  const dexterity = numeric(spy.dexterity)
-  if (strength === null || defense === null || speed === null || dexterity === null) return null
-
-  const suppliedTotal = numeric(spy.total)
-  const total = suppliedTotal ?? strength + defense + speed + dexterity
-  const sourceTimestampSeconds = timestampSeconds(
-    compare?.timestamp ?? spy.timestamp ?? payload.timestamp,
-  )
-  const memberName = typeof payload.name === "string"
-    ? payload.name
-    : typeof payload.player_name === "string" ? payload.player_name : null
-  const sourceType = typeof spy.type === "string" && spy.type.trim()
-    ? spy.type.trim()
-    : null
+  let battleStats: TornStatsUserData["battleStats"] = null
+  if (spy && spy.status !== false) {
+    const strength = numeric(spy.strength)
+    const defense = numeric(spy.defense)
+    const speed = numeric(spy.speed)
+    const dexterity = numeric(spy.dexterity)
+    if (strength !== null && defense !== null && speed !== null && dexterity !== null) {
+      battleStats = {
+        strength,
+        defense,
+        speed,
+        dexterity,
+        total: numeric(spy.total) ?? strength + defense + speed + dexterity,
+      }
+    }
+  }
 
   return {
     userId,
-    memberName,
-    strength,
-    defense,
-    speed,
-    dexterity,
-    total,
-    sourceTimestampSeconds,
-    sourceType,
+    memberName: typeof payload.name === "string"
+      ? payload.name
+      : typeof payload.player_name === "string" ? payload.player_name : null,
+    battleStats,
+    spyType: typeof spy?.type === "string" && spy.type.trim() ? spy.type.trim() : null,
+    spyDifference: typeof spy?.difference === "string" ? spy.difference : null,
+    spyTimestampSeconds: timestampSeconds(spy?.timestamp ?? payload.timestamp ?? compare?.timestamp),
+    personalStats,
+    personalStatsTimestampSeconds,
   }
 }
 
@@ -106,7 +150,7 @@ export class TornStatsApiClient {
     this.timeoutMs = options.timeoutMs ?? 15000
   }
 
-  async getUserSpy(userId: string): Promise<TornStatsBattleStats | null> {
+  async getUserData(userId: string): Promise<TornStatsUserData | null> {
     if (!/^[1-9]\d*$/.test(userId)) {
       throw new TornStatsApiError("TornStats member ID must be a positive integer.", 400, false)
     }
@@ -142,9 +186,18 @@ export class TornStatsApiClient {
         if (message.includes("rate") || message.includes("limit")) {
           throw new TornStatsApiError("TornStats rate limit reached.", 429, true)
         }
-        return null
+        return {
+          userId,
+          memberName: null,
+          battleStats: null,
+          spyType: null,
+          spyDifference: null,
+          spyTimestampSeconds: null,
+          personalStats: [],
+          personalStatsTimestampSeconds: null,
+        }
       }
-      return parseTornStatsUserSpy(payload, userId)
+      return parseTornStatsUserResponse(payload, userId)
     } catch (error) {
       if (error instanceof TornStatsApiError) throw error
       if (error instanceof Error && error.name === "AbortError") {
