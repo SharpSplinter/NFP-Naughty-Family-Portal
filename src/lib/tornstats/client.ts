@@ -2,6 +2,15 @@ export type TornStatsPersonalStat = {
   label: string
   amount: number
   difference: number | null
+  source?: "faction" | "compare" | "torn-api"
+  timestampSeconds?: number | null
+}
+
+export type TornStatsFactionMemberPersonalData = {
+  userId: string
+  memberName: string | null
+  personalStats: TornStatsPersonalStat[]
+  personalStatsTimestampSeconds: number | null
 }
 
 export type TornStatsUserData = {
@@ -84,7 +93,7 @@ function relativeAgeSeconds(value: unknown): number | null {
   return multiplier === null ? null : Math.round(amount * multiplier)
 }
 
-function parsePersonalStats(value: unknown): TornStatsPersonalStat[] {
+function parsePersonalStats(value: unknown, source?: "faction" | "compare" | "torn-api", timestamp?: number | null): TornStatsPersonalStat[] {
   if (!isRecord(value)) return []
   const output: TornStatsPersonalStat[] = []
   for (const [label, raw] of Object.entries(value)) {
@@ -98,7 +107,7 @@ function parsePersonalStats(value: unknown): TornStatsPersonalStat[] {
       difference = signedNumeric(raw.difference)
     }
     if (amount === null) continue
-    output.push({ label: label.trim(), amount, difference })
+    output.push({ label: label.trim(), amount, difference, ...(source ? { source } : {}), ...(timestamp === undefined ? {} : { timestampSeconds: timestamp }) })
   }
   return output.sort((a, b) => a.label.localeCompare(b.label))
 }
@@ -118,8 +127,8 @@ export function parseTornStatsUserResponse(payload: unknown, userId: string): To
   const spy = compare && isRecord(compare.spy)
     ? compare.spy
     : isRecord(payload.spy) ? payload.spy : null
-  const personalStats = parsePersonalStats(compare?.data ?? payload.personalstats)
   const personalStatsTimestampSeconds = timestampSeconds(compare?.timestamp ?? payload.personalstats_timestamp)
+  const personalStats = parsePersonalStats(compare?.data ?? payload.personalstats, "compare", personalStatsTimestampSeconds)
 
   let battleStats: TornStatsUserData["battleStats"] = null
   if (spy && spy.status !== false) {
@@ -153,6 +162,38 @@ export function parseTornStatsUserResponse(payload: unknown, userId: string): To
   }
 }
 
+/**
+ * The faction-spy endpoint supplies a fixed default personal-stat set for every
+ * member. Its freshness timestamp is inside each member's personalstats object,
+ * not at the top level of the response.
+ */
+export function parseTornStatsFactionSpyResponse(
+  payload: unknown,
+  factionId: string,
+): Map<string, TornStatsFactionMemberPersonalData> {
+  if (!/^[1-9]\\d*$/.test(factionId) || !isRecord(payload)) return new Map()
+  const faction = isRecord(payload.faction) ? payload.faction : payload
+  const members = isRecord(faction.members) ? faction.members : null
+  if (!members) return new Map()
+  const result = new Map<string, TornStatsFactionMemberPersonalData>()
+  for (const [key, raw] of Object.entries(members)) {
+    if (!isRecord(raw)) continue
+    const userId = String(raw.id ?? key)
+    if (!/^[1-9]\\d*$/.test(userId)) continue
+    const personalstats = isRecord(raw.personalstats) ? raw.personalstats : null
+    if (!personalstats) continue
+    const personalStatsTimestampSeconds = timestampSeconds(personalstats.timestamp)
+    const personalStats = parsePersonalStats(personalstats, "faction", personalStatsTimestampSeconds)
+    result.set(userId, {
+      userId,
+      memberName: typeof raw.name === "string" ? raw.name : null,
+      personalStats,
+      personalStatsTimestampSeconds,
+    })
+  }
+  return result
+}
+
 export class TornStatsApiClient {
   private readonly apiKey: string
   private readonly baseUrl: string
@@ -171,6 +212,45 @@ export class TornStatsApiClient {
     this.baseUrl = (options.baseUrl ?? "https://www.tornstats.com/api/v2").replace(/\/$/, "")
     this.fetcher = options.fetcher ?? fetch.bind(globalThis)
     this.timeoutMs = options.timeoutMs ?? 15000
+  }
+
+  async getFactionSpy(factionId: string | number): Promise<Record<string, unknown>> {
+    if (!/^[1-9]\\d*$/.test(String(factionId))) {
+      throw new TornStatsApiError("TornStats faction ID must be a positive integer.", 400, false)
+    }
+    return this.getJson(`/faction/${encodeURIComponent(String(factionId))}`)
+  }
+
+  private async getJson(path: string): Promise<Record<string, unknown>> {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
+    try {
+      const response = await this.fetcher(`${this.baseUrl}/${encodeURIComponent(this.apiKey)}${path}`, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      })
+      if (!response.ok) {
+        throw new TornStatsApiError(
+          response.status === 429 ? "TornStats rate limit reached." : "TornStats faction lookup failed.",
+          response.status,
+          response.status === 429 || response.status >= 500,
+        )
+      }
+      const payload: unknown = await response.json().catch(() => null)
+      if (!isRecord(payload)) throw new TornStatsApiError("TornStats returned an invalid faction response.", 502, true)
+      if (payload.status === false) {
+        const message = typeof payload.message === "string" ? payload.message.toLowerCase() : ""
+        if (message.includes("rate") || message.includes("limit")) throw new TornStatsApiError("TornStats rate limit reached.", 429, true)
+      }
+      return payload
+    } catch (error) {
+      if (error instanceof TornStatsApiError) throw error
+      if (error instanceof Error && error.name === "AbortError") throw new TornStatsApiError("TornStats request timed out.", 504, true)
+      throw new TornStatsApiError("TornStats request failed.", 502, true)
+    } finally {
+      clearTimeout(timeout)
+    }
   }
 
   async getUserData(userId: string): Promise<TornStatsUserData | null> {
