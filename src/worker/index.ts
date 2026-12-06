@@ -6557,7 +6557,7 @@ async function handleOrganizationRequest(
         "SELECT m.player_id AS playerId, p.player_name AS playerName, m.organization_role AS role, m.granted_at AS grantedAt, grantor.player_name AS grantedByName FROM organization_members m JOIN players p ON p.player_id = m.player_id LEFT JOIN players grantor ON grantor.player_id = m.granted_by WHERE m.organization_id = ? AND m.revoked_at IS NULL ORDER BY CASE WHEN m.organization_role = 'owner' THEN 0 ELSE 1 END, p.player_name COLLATE NOCASE",
       ).bind(scope.organizationId).all<Record<string, unknown>>(),
       db.prepare(
-        "SELECT (SELECT COUNT(*) FROM faction_tornstats_snapshots WHERE faction_id = ? AND status = 'completed') AS tornStatsSnapshots, (SELECT MAX(captured_at) FROM faction_tornstats_snapshots WHERE faction_id = ? AND status = 'completed') AS lastTornStatsAt, (SELECT COUNT(*) FROM halloween_collection_jobs) AS halloweenJobs, (SELECT COUNT(*) FROM christmas_town_collection_jobs) AS christmasTownJobs, (SELECT COUNT(*) FROM gym_training_collection_jobs) AS gymTrainingJobs",
+        "SELECT (SELECT COUNT(*) FROM faction_tornstats_snapshots WHERE faction_id = ? AND status = 'completed') AS tornStatsSnapshots, (SELECT MAX(captured_at) FROM faction_tornstats_snapshots WHERE faction_id = ? AND status = 'completed') AS lastTornStatsAt",
       ).bind(factionId, factionId).first<Record<string, unknown>>(),
     ])
     return {
@@ -6588,19 +6588,16 @@ async function handleOrganizationRequest(
         companyWorkspace: { available: true, note: "Company connections remain member-owned and are isolated by Torn player ID." },
         trainingCalculator: { available: true, note: "The Training Calculator is available in the member portal; its inputs and personal calculations are not faction-shared." },
         halloween: {
-          available: Number(counts?.halloweenJobs ?? 0) > 0,
-          records: Number(counts?.halloweenJobs ?? 0),
-          note: "Personal member event archives; counts shown are platform-wide and are not shared between factions.",
+          available: true,
+          note: "The Halloween workspace is member-private; each member sees only their own event records.",
         },
         christmasTown: {
-          available: Number(counts?.christmasTownJobs ?? 0) > 0,
-          records: Number(counts?.christmasTownJobs ?? 0),
-          note: "Personal member event archives; counts shown are platform-wide and are not shared between factions.",
+          available: true,
+          note: "The Christmas Town workspace is member-private; each member sees only their own event records.",
         },
         gymTraining: {
-          available: Number(counts?.gymTrainingJobs ?? 0) > 0,
-          records: Number(counts?.gymTrainingJobs ?? 0),
-          note: "Personal training history; member records remain private and are not aggregated by faction.",
+          available: true,
+          note: "Gym training history is member-private and is never aggregated or exposed to organization administrators.",
         },
         tornStats: {
           configured: Boolean(await loadOrganizationCredential(env, factionId, "tornstats").catch(() => null)
