@@ -1,6 +1,7 @@
 import { TornApiClient, TornApiClientError } from "../lib/torn/client"
 import { TornStatsApiClient, TornStatsApiError, type TornStatsUserData } from "../lib/tornstats/client"
 import { calculateWeeklyBattleStats, rankBattleStatsMembers, type TornStatsBattleSnapshot } from "../lib/faction-performance/battle-stats"
+import { parseRankedWarHistory, parseRankedWarReport, buildRankedWarMatrix } from "../lib/faction-performance/ranked-wars"
 import type { TornRequestOutcome, TornRequestTelemetryEvent } from "../lib/torn/types"
 import {
   FACTION_PUBLIC_STAT_COLUMNS,
@@ -9321,6 +9322,91 @@ export default {
       }
     }
 
+
+    if (url.pathname === "/api/faction/rw-rankings" && request.method === "GET") {
+      const session = await authenticate(request, env)
+      if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
+      if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID) {
+        return jsonResponse({ error: "Ranked War rankings are available only to current Naughty Souls members." }, 403, origin)
+      }
+      const db = requireDb(env)
+      const now = Date.now()
+      const cached = await db.prepare(
+        "SELECT wars_json AS warsJson, member_count AS memberCount, war_count AS warCount, captured_at AS capturedAt, cache_status AS cacheStatus, last_error AS lastError FROM faction_ranked_war_cache WHERE faction_id = ?"
+      ).bind(NAUGHTY_SOULS_FACTION_ID).first<Record<string, unknown>>()
+      const cachedAt = cached?.capturedAt == null ? NaN : Date.parse(String(cached.capturedAt))
+      const cacheFresh = Number.isFinite(cachedAt) && now - cachedAt < 6 * 60 * 60 * 1000
+      const cachedData = cached ? parseStoredJson(cached.warsJson) : null
+      if (cacheFresh && cached?.cacheStatus === "complete" && isRecord(cachedData) &&
+          Array.isArray(cachedData.wars) && Array.isArray(cachedData.members)) {
+        return jsonResponse({
+          ...cachedData,
+          cache: { status: "fresh", capturedAt: cached.capturedAt, ageSeconds: Math.floor((now - cachedAt) / 1000) },
+        }, 200, origin, { "cache-control": "private, max-age=300" })
+      }
+
+      const apiKey = workerServiceTornApiKey(env)
+      if (!apiKey) {
+        if (isRecord(cachedData)) return jsonResponse({
+          ...cachedData,
+          cache: { status: "stale", capturedAt: cached?.capturedAt ?? null, warning: "Torn service key is unavailable; showing the last cached war matrix." },
+        }, 200, origin, { "cache-control": "private, max-age=60" })
+        return jsonResponse({ error: "The shared Torn service key is not configured for Ranked War collection." }, 503, origin)
+      }
+
+      try {
+        const client = createTornApiClient(env, apiKey, "faction-ranked-war-rankings")
+        const history = await client.getFactionRankedWars(NAUGHTY_SOULS_FACTION_ID, 20, 0)
+        const warSummaries = parseRankedWarHistory(history, 20)
+        if (!warSummaries.length) throw new Error("Torn returned no ranked-war history for this faction.")
+        const reports = []
+        const failedWarIds: string[] = []
+        for (let index = 0; index < warSummaries.length; index += 1) {
+          const war = warSummaries[index]
+          try {
+            const payload = await client.getFactionRankedWarReport(war.warId)
+            const report = parseRankedWarReport(payload, NAUGHTY_SOULS_FACTION_ID, war)
+            if (report) reports.push(report)
+            else failedWarIds.push(war.warId)
+          } catch {
+            failedWarIds.push(war.warId)
+          }
+          if (index + 1 < warSummaries.length) await new Promise(resolve => setTimeout(resolve, 350))
+        }
+        if (!reports.length) throw new Error("Torn did not return any usable Ranked War reports for Naughty Souls.")
+        const matrix = buildRankedWarMatrix(reports)
+        const capturedAt = new Date().toISOString()
+        const result = {
+          factionId: NAUGHTY_SOULS_FACTION_ID,
+          generatedAt: capturedAt,
+          source: "Torn API v2 faction rankedwars + rankedwarreport",
+          wars: matrix.wars,
+          members: matrix.members,
+          summary: {
+            memberCount: matrix.members.length,
+            warCount: matrix.wars.length,
+            requestedWarCount: warSummaries.length,
+            failedWarIds,
+            status: failedWarIds.length ? "partial" : "complete",
+          },
+        }
+        const serialized = asJson(result)
+        await db.prepare(
+          "INSERT INTO faction_ranked_war_cache (faction_id, wars_json, member_count, war_count, captured_at, cache_status, last_error) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(faction_id) DO UPDATE SET wars_json = excluded.wars_json, member_count = excluded.member_count, war_count = excluded.war_count, captured_at = excluded.captured_at, cache_status = excluded.cache_status, last_error = excluded.last_error"
+        ).bind(NAUGHTY_SOULS_FACTION_ID, serialized, matrix.members.length, matrix.wars.length, capturedAt, failedWarIds.length ? "partial" : "complete",
+          failedWarIds.length ? "One or more ranked-war reports could not be collected." : null).run()
+        return jsonResponse({
+          ...result,
+          cache: { status: "refreshed", capturedAt, ageSeconds: 0 },
+        }, 200, origin, { "cache-control": "private, max-age=300" })
+      } catch {
+        if (isRecord(cachedData)) return jsonResponse({
+          ...cachedData,
+          cache: { status: "stale", capturedAt: cached?.capturedAt ?? null, warning: "Torn ranked-war refresh failed; showing the last cached matrix." },
+        }, 200, origin, { "cache-control": "private, max-age=60" })
+        return jsonResponse({ error: "Ranked War history could not be collected. Verify the Torn service key and the rankedwarreport selection." }, 503, origin)
+      }
+    }
     if (url.pathname === "/api/faction/weekly-battle-stats" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
