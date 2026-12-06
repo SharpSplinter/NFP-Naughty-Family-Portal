@@ -1635,6 +1635,15 @@ async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: st
   ).all<{ companyId: string }>()
   const trackedIds = new Set((trackedQuery.results ?? []).map((row) => String(row.companyId)).filter((id) => /^[1-9]\d*$/.test(id)))
   const rankedCompanies = rankTrackedCompanySnapshotRows(companies, trackedIds)
+  if (trackedIds.size === 0) {
+    throw new Error("No portal-tracked company IDs were available for the daily global ranking snapshot; the prior complete snapshot was preserved.")
+  }
+  if (rankedCompanies.length === 0) {
+    throw new Error(`The daily global company CSV did not contain any of the ${trackedIds.size} portal-tracked companies; no placement snapshot was published.`)
+  }
+  if (rankedCompanies.some((row) => !Number.isSafeInteger(row.companyTypeCount) || row.companyTypeCount < 1)) {
+    throw new Error("A tracked global company rank had no valid all-star company-type denominator; the prior snapshot was preserved.")
+  }
   const starIncomeBuffers = buildGlobalStarIncomeBuffers(companies.map((company) => ({
     companyTypeId: company.companyTypeId, companyType: company.companyType,
     starRating: company.starRating, weeklyIncome: company.weeklyIncome,
