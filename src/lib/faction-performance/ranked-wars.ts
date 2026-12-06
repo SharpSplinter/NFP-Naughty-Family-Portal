@@ -136,7 +136,11 @@ export function parseRankedWarReport(
     seen.add(userId)
     members.push({
       userId,
-      name: typeof value.name === "string" && value.name.trim() ? value.name.trim() : `Player #${userId}`,
+      name: typeof value.name === "string" && value.name.trim()
+        ? value.name.trim()
+        : typeof value.username === "string" && value.username.trim()
+          ? value.username.trim()
+          : `Player #${userId}`,
       level: nonnegativeInteger(value.level),
       hits,
       score: nonnegativeInteger(value.score),
