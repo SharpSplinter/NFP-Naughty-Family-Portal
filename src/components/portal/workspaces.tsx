@@ -329,6 +329,360 @@ const factionWeeklyMetricOptions: Array<{ value: FactionWeeklyRankingMetric; lab
   { value: "gymEnergy", label: "Gym energy" },
 ]
 
+
+type FactionReferenceCategory = "CORE" | "COMBAT" | "PHARMA" | "TRAVEL/CRIME/OTHER" | "RW"
+type FactionReferenceMetric = {
+  id: string
+  label: string
+  source: "battleTotal" | "battlePercent" | "weekly" | "networthPercent" | "personal"
+  weeklyKey?: string
+  aliases?: string[]
+  format?: "number" | "percent" | "hours" | "days" | "money"
+}
+type FactionReferenceWeeklyMember = {
+  userId: string
+  name: string
+  position?: string | null
+  metrics?: Record<string, number | null>
+  startingNetworth?: number | null
+  endingNetworth?: number | null
+  networth?: number | null
+}
+type FactionReferenceBattleMember = {
+  userId: string
+  name: string
+  position?: string | null
+  gained?: { total: number } | null
+  percentageGained: number | null
+  personalStats?: Array<{ label: string; amount: number; difference: number | null; weeklyChange: number | null }>
+  source?: { startingCollectionStatus?: string; endingCollectionStatus?: string }
+}
+type FactionReferenceRankedWar = {
+  userId: string
+  name: string
+  level: number | null
+  hitsLast5: number
+  hitsLast10: number
+  hitsLast5KnownWars: number
+  hitsLast10KnownWars: number
+  hitsByWar: Record<string, number | null>
+}
+type FactionReferenceWarColumn = { warId: string; label: string; startedAt: number | null; endedAt: number | null; opponentFactionName: string | null }
+type FactionReferenceWeeklyPayload = {
+  week: { startAt: string; endAt: string }
+  totalMembers: number
+  members: FactionReferenceWeeklyMember[]
+}
+type FactionReferenceBattlePayload = {
+  summary?: { memberCount?: number; completeBattleStatsMembers?: number; battleStatsCoverage?: number; personalStatLabels?: Array<{ label: string; knownMembers: number }> }
+  members: FactionReferenceBattleMember[]
+  rankings?: {
+    totalGained?: Array<{ userId: string; previousRank: number | null }>
+    percentageGained?: Array<{ userId: string; previousRank: number | null }>
+  }
+}
+type FactionReferenceWarPayload = {
+  generatedAt: string
+  wars: FactionReferenceWarColumn[]
+  members: FactionReferenceRankedWar[]
+  summary?: { memberCount?: number; warCount?: number; requestedWarCount?: number; failedWarIds?: string[]; status?: string }
+  cache?: { status?: string; capturedAt?: string | null; warning?: string }
+}
+
+const factionReferenceCategories: Record<Exclude<FactionReferenceCategory, "RW">, FactionReferenceMetric[]> = {
+  CORE: [
+    { id: "battleTotal", label: "BATTLE STATS GAINED", source: "battleTotal", format: "number" },
+    { id: "battlePercent", label: "% BATTLE STAT CHANGE", source: "battlePercent", format: "percent" },
+    { id: "networth", label: "NETWORTH GAINED", source: "weekly", weeklyKey: "networth", format: "money" },
+    { id: "networthPercent", label: "% NETWORTH GAINED", source: "networthPercent", format: "percent" },
+    { id: "activityHours", label: "ACTIVITY (HRS)", source: "personal", aliases: ["activityhrs", "activityhours", "hoursofactivity", "hoursactive", "activitytime"], format: "hours" },
+    { id: "activeDays", label: "ACTIVE DAYS STREAK", source: "personal", aliases: ["activedaysstreak", "consecutivedaysactive", "activedays"], format: "days" },
+  ],
+  COMBAT: [
+    { id: "attacksWon", label: "ATTACKS WON", source: "personal", aliases: ["attackswon", "attacksvictories"] },
+    { id: "defendsWon", label: "DEFENDS WON", source: "personal", aliases: ["defendswon", "defenceswon", "defenseswon", "defends"] },
+    { id: "respectGained", label: "RESPECT GAINED", source: "personal", aliases: ["respectgained", "respectearned", "respectforfaction", "attacksrespect"] },
+    { id: "rankedWarHits", label: "RANKED WAR HITS", source: "personal", aliases: ["rankedwarhits", "rankedwarattacks", "rankedhits"] },
+    { id: "mugged", label: "MUGGED", source: "personal", aliases: ["attacksmug", "mugged", "mugs", "muggings"] },
+  ],
+  PHARMA: [
+    { id: "xanax", label: "XANAX", source: "weekly", weeklyKey: "xantaken" },
+    { id: "lsd", label: "LSD", source: "weekly", weeklyKey: "lsdtaken" },
+    { id: "overdoses", label: "OVERDOSES", source: "weekly", weeklyKey: "overdosed" },
+    { id: "alcohol", label: "ALCOHOL", source: "weekly", weeklyKey: "alcoholused" },
+    { id: "boosters", label: "BOOSTERS", source: "weekly", weeklyKey: "boostersused" },
+    { id: "ecans", label: "E-CANS", source: "weekly", weeklyKey: "energydrinkused" },
+    { id: "statEnhancers", label: "STAT ENHANCERS", source: "weekly", weeklyKey: "statenhancersused" },
+  ],
+  "TRAVEL/CRIME/OTHER": [
+    { id: "travelHours", label: "TRAVEL (HRS)", source: "personal", aliases: ["traveltime", "traveltimehours", "travelhours", "hourswhiletraveling"], format: "hours" },
+    { id: "bloodBags", label: "BLOOD BAGS", source: "personal", aliases: ["bloodbags", "bloodbagsused", "bloodbagssent"] },
+    { id: "crimes", label: "CRIMES", source: "personal", aliases: ["criminaloffences", "crimes", "totalcrimes"] },
+    { id: "ocs", label: "OCS", source: "personal", aliases: ["organisedcrimes", "organizedcrimes", "organisedcrimescompleted", "ocsuccess", "organisedcrimesuccess"] },
+    { id: "busts", label: "BUSTS", source: "weekly", weeklyKey: "busts" },
+    { id: "racesWon", label: "RACES WON", source: "personal", aliases: ["raceswon", "racewins", "racesvictories"] },
+  ],
+}
+
+function factionReferenceNormalize(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "")
+}
+
+function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToken }: FactionWorkspaceProps) {
+  const [category, setCategory] = useState<FactionReferenceCategory>("CORE")
+  const [weekly, setWeekly] = useState<FactionReferenceWeeklyPayload | null>(null)
+  const [battle, setBattle] = useState<FactionReferenceBattlePayload | null>(null)
+  const [rw, setRw] = useState<FactionReferenceWarPayload | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [refreshBusy, setRefreshBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [battleError, setBattleError] = useState("")
+  const [rwError, setRwError] = useState("")
+  const [search, setSearch] = useState("")
+  const [showDetailed, setShowDetailed] = useState(false)
+
+  const load = async (forceRefresh = false) => {
+    setBusy(true)
+    setError("")
+    setBattleError("")
+    setRwError("")
+    const headers = { Authorization: "Bearer " + sessionToken }
+    const request = async <T,>(path: string): Promise<T> => {
+      const response = await fetch(apiBase + path, { headers, cache: forceRefresh ? "no-store" : "default" })
+      const result = await response.json() as { error?: string } & T
+      if (!response.ok) throw new Error(result.error || "Could not load faction rankings.")
+      return result
+    }
+    const results = await Promise.allSettled([
+      request<FactionReferenceWeeklyPayload>("/api/faction/weekly-rankings"),
+      request<FactionReferenceBattlePayload>("/api/faction/weekly-battle-stats"),
+      request<FactionReferenceWarPayload>("/api/faction/rw-rankings"),
+    ])
+    if (results[0].status === "fulfilled") setWeekly(results[0].value)
+    else {
+      setWeekly(null)
+      setError(results[0].reason instanceof Error ? results[0].reason.message : "Weekly member statistics are unavailable.")
+    }
+    if (results[1].status === "fulfilled") setBattle(results[1].value)
+    else {
+      setBattle(null)
+      setBattleError(results[1].reason instanceof Error ? results[1].reason.message : "TornStats battle-stat collection is not available yet.")
+    }
+    if (results[2].status === "fulfilled") setRw(results[2].value)
+    else {
+      setRw(null)
+      setRwError(results[2].reason instanceof Error ? results[2].reason.message : "Ranked War history is not available.")
+    }
+    setBusy(false)
+  }
+
+  useEffect(() => { void load() }, [apiBase, sessionToken])
+
+  const formatUtc = (value?: string | null) => value
+    ? new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value)) + " UTC"
+    : "—"
+  const formatValue = (value: number | null, format: FactionReferenceMetric["format"]) => {
+    if (value === null || !Number.isFinite(value)) return "—"
+    if (format === "percent") return value.toFixed(2) + "%"
+    if (format === "hours") return value.toFixed(1) + "h"
+    if (format === "days") return value.toFixed(0) + "d"
+    if (format === "money") return (value < 0 ? "−$" : "$") + Math.round(Math.abs(value)).toLocaleString()
+    return Math.round(value).toLocaleString()
+  }
+
+  const weeklyMembers = weekly?.members ?? []
+  const battleMembers = battle?.members ?? []
+  const battleRanks = battle?.rankings
+  const mergedMembers = new Map<string, {
+    userId: string
+    name: string
+    position: string | null
+    weekly?: FactionReferenceWeeklyMember
+    battle?: FactionReferenceBattleMember
+  }>()
+  for (const member of weeklyMembers) mergedMembers.set(member.userId, {
+    userId: member.userId, name: member.name || "Unknown member", position: member.position ?? null, weekly: member,
+  })
+  for (const member of battleMembers) {
+    const current = mergedMembers.get(member.userId)
+    mergedMembers.set(member.userId, {
+      userId: member.userId,
+      name: member.name || current?.name || "Unknown member",
+      position: member.position ?? current?.position ?? null,
+      weekly: current?.weekly,
+      battle: member,
+    })
+  }
+  const allMembers = Array.from(mergedMembers.values())
+  const currentRankByUser = new Map<string, number | null>()
+  const previousRankByUser = new Map<string, number | null>()
+  if (battleRanks) {
+    for (const [metric, rows] of [
+      ["totalGained", battleRanks.totalGained ?? []],
+      ["percentageGained", battleRanks.percentageGained ?? []],
+    ] as const) {
+      for (const row of rows) {
+        const key = metric + ":" + row.userId
+        currentRankByUser.set(key, null)
+        previousRankByUser.set(key, row.previousRank)
+      }
+    }
+  }
+
+  const metricValue = (member: typeof allMembers[number], metric: FactionReferenceMetric): number | null => {
+    if (metric.source === "battleTotal") return member.battle?.gained?.total ?? null
+    if (metric.source === "battlePercent") return member.battle?.percentageGained ?? null
+    if (metric.source === "weekly") {
+      const value = metric.weeklyKey ? member.weekly?.metrics?.[metric.weeklyKey] : null
+      if (typeof value === "number" && Number.isFinite(value)) return value
+      return null
+    }
+    if (metric.source === "networthPercent") {
+      const start = member.weekly?.startingNetworth
+      const change = member.weekly?.metrics?.networth
+      return typeof start === "number" && start > 0 && typeof change === "number" ? change / start * 100 : null
+    }
+    const wanted = new Set((metric.aliases ?? []).map(factionReferenceNormalize))
+    const found = (member.battle?.personalStats ?? []).find(stat => wanted.has(factionReferenceNormalize(stat.label)))
+    return found?.weeklyChange ?? null
+  }
+
+  const rankRows = (metric: FactionReferenceMetric) => {
+    const measured = allMembers.map(member => ({ ...member, value: metricValue(member, metric) }))
+    const known = measured.filter(row => row.value !== null)
+      .sort((a, b) => Number(b.value) - Number(a.value) || a.name.localeCompare(b.name))
+    const rankMap = new Map<string, number>()
+    let previousValue: number | null = null
+    let previousRank = 0
+    known.forEach((row, index) => {
+      const value = Number(row.value)
+      const rank = previousValue === value ? previousRank : index + 1
+      rankMap.set(row.userId, rank)
+      previousValue = value
+      previousRank = rank
+    })
+    const previousRanks = metric.source === "battleTotal"
+      ? battleRanks?.totalGained
+      : metric.source === "battlePercent" ? battleRanks?.percentageGained : null
+    const previousMap = new Map((previousRanks ?? []).map(row => [row.userId, row.previousRank]))
+    const filtered = measured.filter(row => !search.trim() ||
+      row.name.toLowerCase().includes(search.trim().toLowerCase()) || row.userId.includes(search.trim()))
+    return filtered.sort((a, b) => {
+      const rankA = rankMap.get(a.userId), rankB = rankMap.get(b.userId)
+      if (rankA === undefined && rankB === undefined) return a.name.localeCompare(b.name)
+      if (rankA === undefined) return 1
+      if (rankB === undefined) return -1
+      return rankA - rankB
+    }).map(row => ({
+      ...row,
+      rank: rankMap.get(row.userId) ?? null,
+      previousRank: previousMap.get(row.userId) ?? null,
+    }))
+  }
+
+  const currentRows = category === "RW" ? [] : factionReferenceCategories[category].map(metric => ({
+    metric,
+    rows: rankRows(metric),
+    known: allMembers.filter(member => metricValue(member, metric) !== null).length,
+  }))
+  const periodLabel = weekly ? formatUtc(weekly.week.startAt) + " — " + formatUtc(weekly.week.endAt) : "Sunday 00:00 UTC — following Sunday 00:00 UTC"
+  const coverage = battle?.summary?.completeBattleStatsMembers ?? 0
+  const coverageTotal = battle?.summary?.memberCount ?? weekly?.totalMembers ?? 0
+
+  if (showDetailed) return <div className="faction-reference-detailed"><button type="button" className="faction-reference-back" onClick={() => setShowDetailed(false)}>← Back to reference rankings</button><FactionWeeklyRankings {...{ playerName, onNavigate, apiBase, sessionToken }} /></div>
+
+  return (
+    <main className="module-page faction-module faction-reference-module">
+      <section className="module-heading faction-reference-heading">
+        <div className="portal-eyebrow"><span /> NAUGHTY SOULS · FACTION PERFORMANCE</div>
+        <h1>Faction <em>Weekly Rankings</em></h1>
+        <p>Sunday 00:00 UTC to Sunday 00:00 UTC. Rank changes are calculated from boundary snapshots; unavailable values remain unranked.</p>
+      </section>
+      <section className="faction-reference-toolbar">
+        <div className="faction-reference-period">
+          <small>REPORTING WINDOW · UTC</small>
+          <strong>{periodLabel}</strong>
+          <span>{weekly ? "Exact seven-day reporting interval" : "Waiting for weekly report data"}</span>
+        </div>
+        <div className="faction-reference-actions">
+          <button type="button" onClick={() => setShowDetailed(true)}>Detailed Analysis</button>
+          <button type="button" onClick={() => { setRefreshBusy(true); void load(true).finally(() => setRefreshBusy(false)) }} disabled={busy || refreshBusy}>{busy || refreshBusy ? "Refreshing…" : "Refresh ↻"}</button>
+        </div>
+      </section>
+      <section className="faction-reference-status">
+        <span>MEMBERS <strong>{weekly?.totalMembers ?? battle?.summary?.memberCount ?? "—"}</strong></span>
+        <span>BATTLE STATS COVERAGE <strong>{coverageTotal ? coverage + " / " + coverageTotal : "—"}</strong></span>
+        <span>RANKED WARS <strong>{rw?.summary?.warCount ?? rw?.wars?.length ?? "—"}</strong></span>
+        <span>UPDATED <strong>{battle ? formatUtc(battle.members.length ? weekly?.week.startAt : null) : "—"}</strong></span>
+      </section>
+      {error && <p className="faction-reference-error" role="alert">{error}</p>}
+      <nav className="faction-reference-tabs" aria-label="Faction weekly ranking categories">
+        {(["CORE", "COMBAT", "PHARMA", "TRAVEL/CRIME/OTHER", "RW"] as FactionReferenceCategory[]).map(item => (
+          <button type="button" key={item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>{item === "RW" ? "[RW]" : "[" + item + "]"}</button>
+        ))}
+      </nav>
+      {category === "RW" ? (
+        <section className="faction-reference-rw">
+          <div className="faction-reference-category-heading">
+            <div><small>HISTORICAL WAR PERFORMANCE</small><h2>RANKED WAR HIT MATRIX</h2><p>Member attack totals across the latest 20 available Ranked War reports.</p></div>
+            <span>{rw?.summary?.status === "partial" ? "PARTIAL HISTORY" : rw ? "HISTORY CACHED" : "AWAITING DATA"}</span>
+          </div>
+          {rwError && <p className="faction-reference-error" role="alert">{rwError}</p>}
+          {rw?.cache?.warning && <p className="faction-reference-warning">{rw.cache.warning}</p>}
+          {rw && rw.members.length ? (
+            <div className="faction-reference-table-wrap faction-reference-rw-wrap">
+              <table className="faction-reference-table faction-reference-rw-table">
+                <thead><tr>
+                  <th>MEMBER ID</th><th>NAME</th><th>HITS LAST 5</th><th>HITS LAST 10</th>
+                  {rw.wars.map(war => <th key={war.warId} title={war.label}>{war.warId}</th>)}
+                </tr></thead>
+                <tbody>{rw.members.filter(member => !search.trim() || member.name.toLowerCase().includes(search.trim().toLowerCase()) || member.userId.includes(search.trim())).map(member => (
+                  <tr key={member.userId}>
+                    <td>{member.userId}</td>
+                    <td><a href={"https://www.torn.com/profiles.php?XID=" + encodeURIComponent(member.userId)} target="_blank" rel="noreferrer">{member.name}</a></td>
+                    <td className="faction-reference-number">{member.hitsLast5} <small>({member.hitsLast5KnownWars}/5)</small></td>
+                    <td className="faction-reference-number">{member.hitsLast10} <small>({member.hitsLast10KnownWars}/10)</small></td>
+                    {rw.wars.map(war => <td key={war.warId} className="faction-reference-number">{member.hitsByWar[war.warId] === null ? "—" : member.hitsByWar[war.warId]}</td>)}
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : <div className="faction-reference-empty">{busy ? "Loading Ranked War history…" : "No Ranked War data has been collected yet."}</div>}
+        </section>
+      ) : (
+        <section className="faction-reference-leaderboards">
+          <div className="faction-reference-category-heading">
+            <div><small>WEEKLY MEMBER LEADERBOARDS</small><h2>{category}</h2><p>Ranked by current reporting-period change. Previous rank is shown when an archived comparison is available.</p></div>
+            <span>{currentRows.length} LEADERBOARDS</span>
+          </div>
+          {battleError && <p className="faction-reference-warning">TornStats is not ready: {battleError} Battle-stat and TornStats personal-stat rows remain unavailable until the TornStats credential and migration are configured.</p>}
+          <label className="faction-reference-search">SEARCH MEMBERS<input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search member name or Torn ID…" /></label>
+          {currentRows.map(({ metric, rows, known }, index) => (
+            <details className="faction-reference-board" key={metric.id} open={index === 0}>
+              <summary><span className="faction-reference-expand">[+]</span><strong>{metric.label}</strong><span className="faction-reference-board-coverage">{known}/{allMembers.length} KNOWN</span></summary>
+              <div className="faction-reference-table-wrap">
+                <table className="faction-reference-table">
+                  <thead><tr><th>RANK</th><th>PREV</th><th>NAME</th><th>{metric.label}</th></tr></thead>
+                  <tbody>{rows.map(row => (
+                    <tr key={row.userId} className={row.userId === "0" ? "faction-reference-self" : ""}>
+                      <td className="faction-reference-rank">{row.rank === null ? "999" : String(row.rank).padStart(3, "0")}</td>
+                      <td>{row.previousRank === null ? "—" : String(row.previousRank).padStart(3, "0")}</td>
+                      <td><a href={"https://www.torn.com/profiles.php?XID=" + encodeURIComponent(row.userId)} target="_blank" rel="noreferrer">{row.name}</a></td>
+                      <td className="faction-reference-number">{formatValue(row.value, metric.format)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+                {!known && <p className="faction-reference-board-note">No valid samples are available for this metric in the selected reporting window.</p>}
+              </div>
+            </details>
+          ))}
+        </section>
+      )}
+      <footer className="faction-reference-footer"><span>NAUGHTY FAMILY · FACTION CYBERDECK</span><span>{busy ? "COLLECTING" : "READ-ONLY REPORT"}</span></footer>
+    </main>
+  )
+}
+
 export function FactionWorkspacePlaceholder(props: FactionWorkspaceProps) {
   const [tab, setTab] = useState<"weekly" | "live" | "activity" | "stats" | "directory">("weekly")
   return (
@@ -347,7 +701,7 @@ export function FactionWorkspacePlaceholder(props: FactionWorkspaceProps) {
         activeKey={tab}
         onChange={key => setTab(key as typeof tab)}
       />
-      {tab === "weekly" ? <FactionWeeklyRankings {...props} /> : tab === "live" ? <FactionLiveStatus {...props} /> : tab === "activity" ? <FactionActivityFeed {...props} /> : tab === "stats" ? <FactionStatsOverview {...props} /> : <FactionCompanyDirectory {...props} />}
+      {tab === "weekly" ? <FactionReferenceRankings {...props} /> : tab === "live" ? <FactionLiveStatus {...props} /> : tab === "activity" ? <FactionActivityFeed {...props} /> : tab === "stats" ? <FactionStatsOverview {...props} /> : <FactionCompanyDirectory {...props} />}
     </div>
   )
 }
