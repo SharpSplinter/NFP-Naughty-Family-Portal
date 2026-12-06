@@ -157,7 +157,7 @@ export function PortalFeatureCatalog({ signals }: { signals?: PortalFeatureSigna
           <label><span>Show</span><select value={filter} onChange={event => setFilter(event.target.value)}>
             <option value="all">All features</option><option value="needs-attention">Needs attention</option><option value="planned">Planned work</option>
             <option value="available">Available</option><option value="tenant-limited">Tenant-limited</option><option value="member-private">Member-private</option>
-            <option value="not-configured">Not configured</option><option value="platform-only">Platform-only</option>
+            <option value="not-configured">Not configured</option><option value="awaiting-data">Awaiting first data</option><option value="platform-only">Platform-only</option>
           </select></label>
         </div>
       </div>
