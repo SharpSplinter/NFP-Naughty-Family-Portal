@@ -9335,13 +9335,15 @@ export default {
         "SELECT wars_json AS warsJson, member_count AS memberCount, war_count AS warCount, captured_at AS capturedAt, cache_status AS cacheStatus, last_error AS lastError FROM faction_ranked_war_cache WHERE faction_id = ?"
       ).bind(NAUGHTY_SOULS_FACTION_ID).first<Record<string, unknown>>()
       const cachedAt = cached?.capturedAt == null ? NaN : Date.parse(String(cached.capturedAt))
-      const cacheFresh = Number.isFinite(cachedAt) && now - cachedAt < 6 * 60 * 60 * 1000
+      const cacheAgeMs = Number.isFinite(cachedAt) ? now - cachedAt : Number.POSITIVE_INFINITY
+      const cacheFresh = cacheAgeMs < 6 * 60 * 60 * 1000
+      const cacheRetryDelay = cached?.cacheStatus === "partial" ? 30 * 60 * 1000 : 6 * 60 * 60 * 1000
       const cachedData = cached ? parseStoredJson(cached.warsJson) : null
-      if (cacheFresh && cached?.cacheStatus === "complete" && isRecord(cachedData) &&
-          Array.isArray(cachedData.wars) && Array.isArray(cachedData.members)) {
+      if (isRecord(cachedData) && Array.isArray(cachedData.wars) && Array.isArray(cachedData.members) &&
+          (cached?.cacheStatus === "complete" ? cacheFresh : cacheAgeMs < cacheRetryDelay)) {
         return jsonResponse({
           ...cachedData,
-          cache: { status: "fresh", capturedAt: cached.capturedAt, ageSeconds: Math.floor((now - cachedAt) / 1000) },
+          cache: { status: cacheFresh ? "fresh" : "stale", capturedAt: cached.capturedAt, ageSeconds: Math.floor(cacheAgeMs / 1000) },
         }, 200, origin, { "cache-control": "private, max-age=300" })
       }
 
