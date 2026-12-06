@@ -9525,12 +9525,15 @@ export default {
           const priorResult = calculateWeeklyBattleStats(String(member.userId), previous, start)
           const startRow = startMap.get(String(member.userId))
           const endRow = endMap.get(String(member.userId))
+          const previousPersonal = parsePersonal(previousMap.get(String(member.userId)))
           const startPersonal = parsePersonal(startRow)
           const endPersonal = parsePersonal(endRow)
+          const previousByLabel = new Map(previousPersonal.map(item => [item.label, item]))
           const startByLabel = new Map(startPersonal.map(item => [item.label, item]))
           const endByLabel = new Map(endPersonal.map(item => [item.label, item]))
-          const personalLabels = Array.from(new Set([...startByLabel.keys(), ...endByLabel.keys()])).sort()
+          const personalLabels = Array.from(new Set([...previousByLabel.keys(), ...startByLabel.keys(), ...endByLabel.keys()])).sort()
           const personalStats = personalLabels.map(label => {
+            const previousItem = previousByLabel.get(label)
             const startItem = startByLabel.get(label)
             const endItem = endByLabel.get(label)
             return {
@@ -9538,6 +9541,7 @@ export default {
               startingAmount: startItem?.amount ?? null,
               endingAmount: endItem?.amount ?? null,
               weeklyChange: startItem && endItem ? endItem.amount - startItem.amount : null,
+              previousWeeklyChange: previousItem && startItem ? startItem.amount - previousItem.amount : null,
               startingDifference: startItem?.difference ?? null,
               endingDifference: endItem?.difference ?? null,
             }
