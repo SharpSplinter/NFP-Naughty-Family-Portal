@@ -68,7 +68,7 @@ function relativeAgeSeconds(value: unknown): number | null {
   const normalized = value.trim().toLowerCase()
   if (!normalized) return null
   if (/^(just now|moments ago|less than a minute ago)$/.test(normalized)) return 0
-  const match = normalized.match(/(\\d+(?:\\.\\d+)?)\\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\\s*ago/)
+  const match = normalized.match(/(\d+(?:\.\d+)?)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\s*ago/)
   if (!match) return null
   const amount = Number(match[1])
   if (!Number.isFinite(amount) || amount < 0) return null
