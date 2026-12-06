@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 
-const [worker, authOptimizations, migration, adminPanel, app, accountSettings] = await Promise.all([
+const [worker, authOptimizations, migration, orgMigration, adminPanel, organizationAdminPanel, app, accountSettings] = await Promise.all([
   readFile(new URL("../src/worker/index.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/worker/d1-optimizations.ts", import.meta.url), "utf8"),
   readFile(new URL("../migrations/auth/0012_administrator_registry.sql", import.meta.url), "utf8"),
+  readFile(new URL("../migrations/auth/0043_organization_faction_registry.sql", import.meta.url), "utf8"),
   readFile(new URL("../src/components/floor/admin-panel.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/components/floor/organization-admin-panel.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/components/floor/floor-app.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/components/portal/workspaces.tsx", import.meta.url), "utf8"),
 ])
@@ -103,4 +105,60 @@ assert.match(accountSettings, /revive_setting_changed/)
 assert.match(worker, /\/api\/faction\/activity/)
 assert.match(worker, /waiting_for_previous_roster/)
 assert.match(worker, /faction_member_roster_snapshots/)
+
+assert.match(orgMigration, /CREATE TABLE IF NOT EXISTS organizations/)
+assert.match(orgMigration, /CREATE TABLE IF NOT EXISTS organization_factions/)
+assert.match(orgMigration, /CREATE TABLE IF NOT EXISTS organization_members/)
+assert.match(orgMigration, /CREATE TABLE IF NOT EXISTS organization_credentials/)
+assert.match(orgMigration, /ciphertext TEXT NOT NULL/)
+assert.match(orgMigration, /iv TEXT NOT NULL/)
+assert.match(orgMigration, /last_four TEXT NOT NULL/)
+assert.match(orgMigration, /'org-8317'/, "the original Naughty Souls tenant must be seeded without replacing its existing data")
+assert.match(orgMigration, /'8317'/)
+assert.match(orgMigration, /'351311', 'owner'/)
+
+assert.match(authOptimizations, /LEFT JOIN organization_factions of/)
+assert.match(authOptimizations, /LEFT JOIN organization_members om/)
+assert.match(authOptimizations, /organization_role AS organization_role/)
+assert.match(worker, /async function handleOrganizationRequest/)
+assert.match(worker, /async function verifyFactionLeaderApiKey/)
+assert.match(worker, /Only a faction Leader, Co-leader, or designated faction Admin/)
+assert.match(worker, /\/api\/organization\/bootstrap/)
+assert.match(worker, /\/api\/organization\/factions/)
+assert.match(worker, /\/api\/organization\/credentials/)
+assert.match(worker, /\/api\/organization\/members\/grant/)
+assert.match(worker, /\/api\/organization\/members\/revoke/)
+assert.match(worker, /async function saveOrganizationCredential/)
+assert.match(worker, /await encryptKey\(env, values\.apiKey\)/)
+assert.match(worker, /await decryptKey\(env, row\.ciphertext, row\.iv\)/)
+assert.match(worker, /loadOrganizationCredential\(env, run\.factionId, "tornstats"\)/)
+assert.match(worker, /loadOrganizationCredential\(env, run\.factionId, "torn"\)/)
+assert.match(worker, /for \(const factionId of factionIds\)/)
+assert.match(worker, /tenantFeatureGate: true/)
+assert.match(worker, /This portal module is still limited to the original Naughty Souls tenant/)
+const organizationCredentialGetStart = worker.indexOf('if (url.pathname === "/api/organization/credentials" && request.method === "GET")')
+const organizationCredentialGetEnd = worker.indexOf('if (url.pathname === "/api/organization/credentials" && request.method === "POST")', organizationCredentialGetStart)
+const organizationCredentialGet = worker.slice(organizationCredentialGetStart, organizationCredentialGetEnd)
+assert.ok(organizationCredentialGetStart >= 0 && organizationCredentialGetEnd > organizationCredentialGetStart)
+assert.doesNotMatch(organizationCredentialGet, /ciphertext|\\.iv\\b|apiKey/,
+  "organization credential reads must return status metadata only, never encrypted/plaintext keys")
+assert.match(organizationCredentialGet, /last_four AS lastFour/)
+assert.match(worker, /credential_validation_failed/)
+assert.match(worker, /organization\.faction_added/)
+assert.match(adminPanel, /Organizations & APIs/)
+assert.match(adminPanel, /<OrganizationAdminPanel/)
+assert.match(organizationAdminPanel, /"overview"/)
+assert.match(organizationAdminPanel, /"factions"/)
+assert.match(organizationAdminPanel, /"integrations"/)
+assert.match(organizationAdminPanel, /"members"/)
+assert.match(organizationAdminPanel, /"features"/)
+assert.match(organizationAdminPanel, /Validate & save/)
+assert.match(organizationAdminPanel, /Verify & link sister faction/)
+assert.match(organizationAdminPanel, /Initialize organization/)
+assert.match(app, /canManageOrganization/)
+assert.match(app, /organizationSetupRequired/)
+assert.match(app, /<OrganizationAdminPanel/)
+assert.match(app, /globalAdministration\s*\?\s*<AdminPanel/)
+assert.match(app, /\/api\/auth\/session/)
+
 console.log("PASS administrator lifecycle, account credentials, and faction workspace contracts")

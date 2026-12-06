@@ -62,4 +62,4 @@ The weekly summary reports fresh Battle Stats coverage separately from the exist
 
 ## Verification
 
-The backend test suite covers faction and user response parsing, comparison-setting omissions, stale timestamp fallback, field-level Torn fallback provenance, rate-limit-safe API errors, weekly gain/percentage calculations, and duplicate/stale spy suppression. A live TornStats check requires the Worker secret and is intentionally not attempted by source-only CI.
+The backend test suite covers faction and user response parsing, comparison-setting omissions, stale timestamp fallback, field-level Torn fallback provenance, rate-limit-safe API errors, weekly gain/percentage calculations, and duplicate/stale spy suppression. A live TornStats check requires a valid per-faction credential saved through the Administration Portal and is intentionally not attempted by source-only CI.

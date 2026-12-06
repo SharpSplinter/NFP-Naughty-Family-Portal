@@ -8,6 +8,7 @@ import { createDemoData } from "./demo-data"
 import { globalTypeRankLabel, isGlobalRankSnapshotCurrent } from "./ranking-utils"
 import { resolveStarIncomeProgress, type GlobalStarIncomeBuffer } from "../../lib/company/star-income-buffers"
 import { AdminPanel } from "./admin-panel"
+import { OrganizationAdminPanel } from "./organization-admin-panel"
 import { InsightsWorkspace } from "./insights-workspace"
 import { AlertsPanel, NotificationSettingsPanel } from "./alerts-panel"
 import { companyTypeIdFromProfile, estimateWeeklyProfit, financialCosts, formatMoney, formatNumber, getObject, isIsoReportingDay, pretty, reportedCompanyProfit, resolveDisplayedDailyProfit, stockPriceRows } from "./financial-utils"
@@ -142,6 +143,8 @@ export function FloorApp() {
   const [playerName, setPlayerName] = useState("")
   const [playerId, setPlayerId] = useState("")
   const [isAdmin, setIsAdmin] = useState(false)
+  const [canManageOrganization, setCanManageOrganization] = useState(false)
+  const [organizationSetupRequired, setOrganizationSetupRequired] = useState(false)
   const [selectedCompanyId, setSelectedCompanyId] = useState("")
   const [showCompanySelector, setShowCompanySelector] = useState(false)
   const [keySaved, setKeySaved] = useState(false)
@@ -249,13 +252,22 @@ export function FloorApp() {
       try {
         const response = await fetch(`${API_BASE}/api/auth/session`, { headers: { Authorization: `Bearer ${token}` } })
         if (!response.ok) throw new Error("Session expired")
-        const session = await response.json() as { player: { id: string; name: string }; isAdmin?: boolean; setupRequired?: boolean; key: { saved: boolean; lastFour?: string } }
+        const session = await response.json() as {
+          player: { id: string; name: string }
+          isAdmin?: boolean
+          canManageOrganization?: boolean
+          organizationSetupRequired?: boolean
+          setupRequired?: boolean
+          key: { saved: boolean; lastFour?: string }
+        }
         if (cancelled) return
         const setupRequired = await portalSetupIsRequired(API_BASE, token, session.setupRequired === true)
         if (cancelled) return
         setPlayerName(session.player.name)
         setPlayerId(session.player.id)
         setIsAdmin(session.isAdmin === true)
+        setCanManageOrganization(session.canManageOrganization === true)
+        setOrganizationSetupRequired(session.organizationSetupRequired === true)
         setKeySaved(session.key.saved)
         setIsDirector(false)
         setCompanyKeySaved(false)
@@ -268,6 +280,10 @@ export function FloorApp() {
         }
         setSetupToken("")
         setSessionToken(token)
+        if (!session.isAdmin && (session.canManageOrganization || session.organizationSetupRequired)) {
+          window.history.replaceState({}, "", "/admin")
+          setRoutePath("/admin")
+        }
 
         const listResponse = await fetch(API_BASE + "/api/me/companies", { headers: { Authorization: "Bearer " + token } })
         if (!listResponse.ok) return
@@ -842,6 +858,8 @@ export function FloorApp() {
     setPlayerName("Demo Director")
     setPlayerId("demo-player")
     setIsAdmin(false)
+    setCanManageOrganization(false)
+    setOrganizationSetupRequired(false)
     setKeySaved(false)
     setIsDirector(true)
     setCompanyKeySaved(true)
@@ -870,13 +888,24 @@ export function FloorApp() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ apiKey: apiKey.trim() }),
       })
-      const payload = await response.json() as { error?: string; token?: string; isAdmin?: boolean; setupRequired?: boolean; player?: { id: string; name: string }; key?: { saved: boolean; lastFour?: string } }
+      const payload = await response.json() as {
+        error?: string
+        token?: string
+        isAdmin?: boolean
+        canManageOrganization?: boolean
+        organizationSetupRequired?: boolean
+        setupRequired?: boolean
+        player?: { id: string; name: string }
+        key?: { saved: boolean; lastFour?: string }
+      }
       if (!response.ok) throw new Error(payload.error || "Sign-in failed. Check that your Torn Custom Access or Full Access key is valid and includes User profile and faction access.")
       if (!payload.token) throw new Error("The sign-in service did not return a session. Please try again.")
       localStorage.setItem("ncd_session", payload.token)
       setPlayerName(payload.player?.name || "Torn member")
       setPlayerId(payload.player?.id || "")
       setIsAdmin(payload.isAdmin === true)
+      setCanManageOrganization(payload.canManageOrganization === true)
+      setOrganizationSetupRequired(payload.organizationSetupRequired === true)
       setKeySaved(payload.key?.saved ?? true)
       setIsDirector(false)
       setCompanyKeySaved(false)
@@ -902,8 +931,11 @@ export function FloorApp() {
       }
       // A successful faction sign-in always lands on the portal. Company data
       // is not requested until the member explicitly opens /company.
-      window.history.replaceState({}, "", "/")
-      setRoutePath("/")
+      const nextRoute = !payload.isAdmin && (payload.canManageOrganization || payload.organizationSetupRequired)
+        ? "/admin"
+        : "/"
+      window.history.replaceState({}, "", nextRoute)
+      setRoutePath(nextRoute)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not sign in.")
     } finally { setLoading(false) }
@@ -923,6 +955,8 @@ export function FloorApp() {
     setPlayerName("")
     setPlayerId("")
     setIsAdmin(false)
+    setCanManageOrganization(false)
+    setOrganizationSetupRequired(false)
     setSelectedCompanyId("")
     setShowCompanySelector(false)
     setKeySaved(false)
@@ -1003,8 +1037,20 @@ export function FloorApp() {
         const token = setupToken
         setSetupToken("")
         setSessionToken(token)
-        window.history.replaceState({}, "", "/")
-        setRoutePath("/")
+        void fetch(API_BASE + "/api/auth/session", { headers: { Authorization: "Bearer " + token } })
+          .then(async response => response.ok ? await response.json() as { isAdmin?: boolean; canManageOrganization?: boolean; organizationSetupRequired?: boolean } : {})
+          .then(session => {
+            setIsAdmin(session.isAdmin === true)
+            setCanManageOrganization(session.canManageOrganization === true)
+            setOrganizationSetupRequired(session.organizationSetupRequired === true)
+            const nextRoute = !session.isAdmin && (session.canManageOrganization || session.organizationSetupRequired) ? "/admin" : "/"
+            window.history.replaceState({}, "", nextRoute)
+            setRoutePath(nextRoute)
+          })
+          .catch(() => {
+            window.history.replaceState({}, "", "/")
+            setRoutePath("/")
+          })
         void fetch(API_BASE + "/api/me/companies", { headers: { Authorization: "Bearer " + token } })
           .then(async response => response.ok ? await response.json() as { companies?: SavedCompany[] } : { companies: [] })
           .then(payload => {
@@ -1040,8 +1086,8 @@ export function FloorApp() {
         <div className="login-brand"><span className="brand-mark">NF</span><span><strong>NAUGHTY FAMILY</strong><small>FACTION PORTAL</small></span></div>
         <div className="login-eyebrow"><span className="eyebrow-line" /> FACTION MEMBER ACCESS</div>
         <h1 id="login-title">Naughty Family Portal</h1>
-        <p className="login-subtitle">A private faction-wide portal for verified members of <strong>Naughty Souls</strong>.</p>
-        <div className="member-notice"><span>◆</span><p><strong>Naughty Souls members only</strong><br />Sign in with one Torn API key created on your own account. A Custom Access key using our recommended builder is preferred; a Full Access key is also accepted. We verify your identity and Naughty Souls membership, then reuse this same key across the portal wherever its selections permit.</p></div>
+        <p className="login-subtitle">A private operations portal for verified members of participating Torn factions and alliances.</p>
+        <div className="member-notice"><span>◆</span><p><strong>Verified faction membership required</strong><br />Sign in with one Torn API key created on your own account. A Custom Access key using our recommended builder is preferred; a Full Access key is also accepted. We verify your identity and current faction membership. Factions can initialize their own workspace through Administration when a verified Leader, Co-leader, or designated Admin completes first-use setup.</p></div>
         <form className="login-form" onSubmit={signIn}>
           <label htmlFor="login-api-key">Input Custom or Full Access API Key</label>
           <input id="login-api-key" type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="Input Custom or Full Access API Key" required />
@@ -1053,29 +1099,36 @@ export function FloorApp() {
         </form>
         <button className="login-demo-button" type="button" onClick={startDemo} disabled={loading}>Explore the demo dashboard <span>→</span></button>
         <p className="login-hint demo-caption">No Torn key needed. The demo uses fictional data and never contacts Torn.</p>
-        <div className="policy-block"><strong>Data & API policy</strong><p>Use only a key you own and keep its access limited. The dashboard requests Torn data available to that key, which may include company and employee details, and stores retrieved company records to support your workspace. Saved keys are intended to be encrypted at rest; deleting a key does not delete previously saved company records. Data is for Naughty Souls faction operations only. Do not submit another player's key or use data you are not authorized to access.</p></div>
+        <div className="policy-block"><strong>Data & API policy</strong><p>Use only a key you own and keep its access limited. The dashboard requests Torn data available to that key, which may include company and employee details, and stores retrieved company records to support your workspace. Saved keys are intended to be encrypted at rest; deleting a key does not delete previously saved company records. Data is scoped to the participating faction or alliance and the sharing permissions configured by its members. Do not submit another player's key or use data you are not authorized to access.</p></div>
         <div className="login-footer"><span>NAUGHTY FAMILY PORTAL</span><span>TORN API · CLOUDFLARE</span></div>
       </section>
     </main>
   )
 
-  if (routePath === "/") return <PortalHome playerName={playerName} playerId={playerId} isAdmin={isAdmin} loginKeySaved={keySaved} companyKeySaved={companyKeySaved} companies={savedCompanies} onNavigate={navigateToPath} onSignOut={() => signOut()} />
+  if (routePath === "/") return <PortalHome playerName={playerName} playerId={playerId} isAdmin={isAdmin || canManageOrganization || organizationSetupRequired} loginKeySaved={keySaved} companyKeySaved={companyKeySaved} companies={savedCompanies} onNavigate={navigateToPath} onSignOut={() => signOut()} />
   if (routePath === "/faction") return <FactionWorkspacePlaceholder playerName={playerName} apiBase={API_BASE} sessionToken={sessionToken} onNavigate={navigateToPath} />
   if (routePath === "/halloween") return <HalloweenWorkspace playerName={playerName} apiBase={API_BASE} sessionToken={sessionToken} onNavigate={navigateToPath} />
   if (routePath === "/christmas-town") return <ChristmasTownWorkspace playerName={playerName} apiBase={API_BASE} sessionToken={sessionToken} onNavigate={navigateToPath} />
   if (routePath === "/training-calculator") return <TrainingCalculatorWorkspace playerName={playerName} apiBase={API_BASE} sessionToken={sessionToken} onNavigate={navigateToPath} />
   if (routePath === "/settings") return <AccountSettingsWorkspace playerName={playerName} playerId={playerId} isAdmin={isAdmin} loginKeySaved={keySaved} companyKeySaved={companyKeySaved} companies={savedCompanies} apiBase={API_BASE} sessionToken={sessionToken} onCompaniesChanged={(companies) => { setSavedCompanies(companies); setCompanyKeySaved(companies.some(company => company.has_api_key === true)) }} onLoginKeyChanged={setKeySaved} onNavigate={navigateToPath} onSignOut={() => signOut()} />
   if (routePath === "/admin") {
-    if (!isAdmin || demoMode) return <main className="module-page admin-portal-module"><section className="module-placeholder"><div className="portal-eyebrow"><span /> RESTRICTED WORKSPACE</div><h1>Administrator access required</h1><p>This workspace is available only to accounts with an active administrator role.</p><button type="button" className="portal-primary-button" onClick={() => navigateToPath("/")}>Return to portal →</button></section></main>
+    if (demoMode || (!isAdmin && !canManageOrganization && !organizationSetupRequired)) {
+      return <main className="module-page admin-portal-module"><section className="module-placeholder"><div className="portal-eyebrow"><span /> RESTRICTED WORKSPACE</div><h1>Administrator access required</h1><p>This workspace is available only to global administrators or verified faction/alliance administrators.</p><button type="button" className="portal-primary-button" onClick={() => navigateToPath("/")}>Return to portal →</button></section></main>
+    }
+    const globalAdministration = isAdmin
     return (
       <main className="module-page admin-portal-module">
-        <WorkspaceHeader brandSubtitle="ADMINISTRATION PORTAL" onNavigate={navigateToPath} />
+        <WorkspaceHeader brandSubtitle={globalAdministration ? "GLOBAL ADMINISTRATION PORTAL" : "FACTION & ALLIANCE ADMINISTRATION"} onNavigate={navigateToPath} />
         <section className="module-heading admin-portal-heading">
-          <div className="portal-eyebrow"><span /> RESTRICTED ADMIN AREA</div>
-          <h1>Administration <em>Portal</em></h1>
-          <p>Member access, administrator roles, system health, and platform controls.</p>
+          <div className="portal-eyebrow"><span /> {globalAdministration ? "GLOBAL PLATFORM CONTROLS" : "ORGANIZATION ADMINISTRATION"}</div>
+          <h1>{globalAdministration ? <>Administration <em>Portal</em></> : <>Faction <em>Administration</em></>}</h1>
+          <p>{globalAdministration
+            ? "Global platform member management, data governance, operations, backups, organization integrations, and system controls."
+            : "Initialize your faction workspace, add sister factions, and securely configure server-side API integrations."}</p>
         </section>
-        <AdminPanel apiBase={API_BASE} sessionToken={sessionToken} playerId={playerId} playerName={playerName} />
+        {globalAdministration
+          ? <AdminPanel apiBase={API_BASE} sessionToken={sessionToken} playerId={playerId} playerName={playerName} />
+          : <OrganizationAdminPanel apiBase={API_BASE} sessionToken={sessionToken} playerId={playerId} playerName={playerName} />}
         <footer className="module-footer"><span>NAUGHTY FAMILY · ADMINISTRATION</span><span>RESTRICTED ACCESS</span></footer>
       </main>
     )
@@ -1108,7 +1161,7 @@ export function FloorApp() {
         {demoMode && <div className="demo-banner"><strong>DEMO MODE</strong><span>All player, company, employee and income data below is fictional. Live Torn connections are disabled.</span><button type="button" onClick={exitDemo}>Exit demo ×</button></div>}
         <header className="module-topbar company-module-topbar">
           <div className="topbar-leading company-module-brand"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); navigateToPath("/") }}><span className="portal-brand-mark">NF</span><span><strong>NAUGHTY FAMILY</strong><small>COMPANY OPERATIONS</small></span></a><button type="button" className="company-module-return" onClick={() => navigateToPath("/")}>← Portal</button></div>
-          <div className="topbar-right">{isAdmin && !demoMode && <span className="admin-role-indicator">ADMINISTRATOR</span>}<span className="environment-pill"><i /> {demoMode ? "DEMO DATA" : "CLOUDFLARE WORKER"}</span><div className="user-company-switcher"><button className="user-company-trigger" type="button" aria-expanded={showCompanySelector} onClick={() => setShowCompanySelector((open) => !open)}><span className="avatar">{playerName.slice(0, 2).toUpperCase() || "NC"}</span><span className="user-company-label"><strong>{playerName || "Connected user"}</strong><small>Torn ID {playerId || "—"} · {result?.model.company.name || "No company loaded"} · {result?.model.company.typeName || "No company type"}</small></span><span className="switch-chevron">⌄</span></button>{showCompanySelector && <div className="company-switcher-menu"><div className="company-switcher-menu-heading"><strong>Choose a company</strong><button type="button" className="company-connect-plus" onClick={() => { setShowCompanySelector(false); setActiveView("connect") }} aria-label="Connect company" title="Connect company">＋</button></div>{savedCompanies.length ? savedCompanies.map((company) => <button key={company.company_id} type="button" className={selectedCompanyId === company.company_id ? "company-switcher-option selected" : "company-switcher-option"} onClick={() => void loadSavedCompany(company.company_id)}><span>{company.company_name || `Company #${company.company_id}`}</span><small>{company.company_type || "Company"} · #{company.company_id}</small></button>) : <p>No saved companies yet. Connect a company key to add one.</p>}</div>}</div></div>
+          <div className="topbar-right">{isAdmin && !demoMode && <span className="admin-role-indicator">GLOBAL ADMIN</span>}{!isAdmin && canManageOrganization && !demoMode && <span className="admin-role-indicator">ORG ADMIN</span>}<span className="environment-pill"><i /> {demoMode ? "DEMO DATA" : "CLOUDFLARE WORKER"}</span><div className="user-company-switcher"><button className="user-company-trigger" type="button" aria-expanded={showCompanySelector} onClick={() => setShowCompanySelector((open) => !open)}><span className="avatar">{playerName.slice(0, 2).toUpperCase() || "NC"}</span><span className="user-company-label"><strong>{playerName || "Connected user"}</strong><small>Torn ID {playerId || "—"} · {result?.model.company.name || "No company loaded"} · {result?.model.company.typeName || "No company type"}</small></span><span className="switch-chevron">⌄</span></button>{showCompanySelector && <div className="company-switcher-menu"><div className="company-switcher-menu-heading"><strong>Choose a company</strong><button type="button" className="company-connect-plus" onClick={() => { setShowCompanySelector(false); setActiveView("connect") }} aria-label="Connect company" title="Connect company">＋</button></div>{savedCompanies.length ? savedCompanies.map((company) => <button key={company.company_id} type="button" className={selectedCompanyId === company.company_id ? "company-switcher-option selected" : "company-switcher-option"} onClick={() => void loadSavedCompany(company.company_id)}><span>{company.company_name || `Company #${company.company_id}`}</span><small>{company.company_type || "Company"} · #{company.company_id}</small></button>) : <p>No saved companies yet. Connect a company key to add one.</p>}</div>}</div></div>
         </header>
 
         <div className="page-content">

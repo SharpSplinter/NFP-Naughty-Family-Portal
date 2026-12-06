@@ -160,8 +160,8 @@ export function PortalHome(props: WorkspaceProps) {
             <button type="button" className="portal-card portal-card-admin" onClick={() => props.onNavigate("/admin")}>
               <div className="portal-card-top"><span className="portal-card-icon">♛</span><span className="portal-card-arrow">↗</span></div>
               <span className="portal-card-label">RESTRICTED ACCESS</span>
-              <strong>Admin Panel</strong>
-              <p>Member access, administrator roles, system health, and platform controls.</p>
+              <strong>Administration</strong>
+              <p>Faction setup, sister factions, encrypted Torn/TornStats integrations, organization roles, and global platform controls where authorized.</p>
               <span className="portal-card-open">Open administration <b>→</b></span>
             </button>
           )}

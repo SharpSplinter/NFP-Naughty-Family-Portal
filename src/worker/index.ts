@@ -69,7 +69,20 @@ function workerServiceTornApiKey(env: WorkerEnv): string {
   // Do not silently fall back to a member-owned key or a legacy Worker secret.
   return env.TORN_API_KEY_SERVICE?.trim() || ""
 }
-type Session = { player_id: string; player_name: string; is_admin: number; faction_id?: string | null; faction_verified_at?: string | null; membership_check_attempted_at?: string | null; membership_check_status?: string | null }
+type Session = {
+  player_id: string
+  player_name: string
+  is_admin: number
+  faction_id?: string | null
+  faction_verified_at?: string | null
+  membership_check_attempted_at?: string | null
+  membership_check_status?: string | null
+  organization_id?: string | null
+  organization_name?: string | null
+  organization_type?: string | null
+  organization_role?: string | null
+  faction_name?: string | null
+}
 
 const jsonHeaders = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
 const DAY = 86400
@@ -170,9 +183,9 @@ function createTornApiClient(env: WorkerEnv, apiKey: string, workload: string, p
   })
 }
 
-function createTornStatsApiClient(env: WorkerEnv): TornStatsApiClient {
-  const apiKey = env.TORNSTATS_API_KEY?.trim()
-  if (!apiKey) throw new Error("Worker TORNSTATS_API_KEY is not configured.")
+function createTornStatsApiClient(env: WorkerEnv, configuredApiKey?: string): TornStatsApiClient {
+  const apiKey = configuredApiKey?.trim() || env.TORNSTATS_API_KEY?.trim() || ""
+  if (!apiKey) throw new Error("No server-side TornStats API key is configured for this faction.")
   return new TornStatsApiClient({
     apiKey,
     baseUrl: env.TORNSTATS_API_BASE_URL,
@@ -297,6 +310,40 @@ async function decryptKey(env: WorkerEnv, ciphertext: string, iv: string): Promi
   const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: decode(iv) }, await encryptionKey(env), decode(ciphertext))
   return new TextDecoder().decode(plaintext)
 }
+
+type OrganizationCredentialProvider = "torn" | "tornstats"
+
+async function loadOrganizationCredential(
+  env: WorkerEnv,
+  factionId: string,
+  provider: OrganizationCredentialProvider,
+): Promise<string | null> {
+  const row = await requireDb(env).prepare(
+    "SELECT c.ciphertext, c.iv FROM organization_credentials c JOIN organization_factions f ON f.organization_id = c.organization_id AND f.faction_id = c.faction_id WHERE c.faction_id = ? AND c.provider = ? AND f.status = 'active' AND c.validation_status = 'valid' LIMIT 1",
+  ).bind(factionId, provider).first<{ ciphertext: string; iv: string }>()
+  if (!row) return null
+  try { return await decryptKey(env, row.ciphertext, row.iv) } catch { return null }
+}
+
+async function saveOrganizationCredential(
+  env: WorkerEnv,
+  values: {
+    organizationId: string
+    factionId: string
+    provider: OrganizationCredentialProvider
+    apiKey: string
+    playerId: string
+  },
+): Promise<void> {
+  const encrypted = await encryptKey(env, values.apiKey)
+  const now = new Date().toISOString()
+  await requireDb(env).prepare(
+    "INSERT INTO organization_credentials (organization_id, faction_id, provider, ciphertext, iv, last_four, validation_status, last_validated_at, last_error, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'valid', ?, NULL, ?, ?, ?) ON CONFLICT(organization_id, faction_id, provider) DO UPDATE SET ciphertext = excluded.ciphertext, iv = excluded.iv, last_four = excluded.last_four, validation_status = 'valid', last_validated_at = excluded.last_validated_at, last_error = NULL, created_by = excluded.created_by, updated_at = excluded.updated_at",
+  ).bind(
+    values.organizationId, values.factionId, values.provider, encrypted.ciphertext, encrypted.iv,
+    values.apiKey.slice(-4), now, values.playerId, now, now,
+  ).run()
+}
 function requireDb(env: WorkerEnv): D1Database {
   if (!env.DB) throw new Error("Persistent storage is not configured.")
   return withDailySnapshotReadCache(env.DB, env.NCD_DAILY_CACHE_NAMESPACE, env.NCD_DAILY_READ_CACHE)
@@ -418,89 +465,67 @@ async function authenticateUncached(request: Request, env: WorkerEnv): Promise<S
   if (!session || sessionAccessIsDenied(session)) return null
   const normalizedSession = { ...session, is_admin: Number(session.is_admin ?? 0) }
 
-  // D1 rows on the migrated schema always include faction fields. Undefined
-  // is tolerated only by lightweight legacy test doubles.
+  // The encrypted member-owned key proves the signed-in player's current faction.
+  // Faction IDs are tenant data now, not a single hard-coded portal allowlist.
   if (session.faction_id !== undefined || session.faction_verified_at !== undefined) {
+    const factionId = typeof session.faction_id === "string" ? session.faction_id : ""
+    if (!/^[1-9]\d*$/.test(factionId)) return null
     const nowMs = Date.now()
     const ageMs = session.faction_verified_at ? nowMs - Date.parse(session.faction_verified_at) : Number.POSITIVE_INFINITY
     const fresh = Number.isFinite(ageMs) && ageMs >= 0 && ageMs <= 5 * 60 * 1000
-    if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID || !fresh) {
+    if (!fresh) {
       const apiKey = await savedKey(env, session.player_id)
       if (!apiKey) return null
-
-      // A confirmed departure whose cleanup failed must never use the outage
-      // grace. It can only recover through another successful check+cleanup.
       const attemptAgeMs = session.membership_check_attempted_at
         ? nowMs - Date.parse(session.membership_check_attempted_at)
         : Number.POSITIVE_INFINITY
       const attemptedRecently = Number.isFinite(attemptAgeMs) && attemptAgeMs >= 0 && attemptAgeMs <= 5 * 60 * 1000
-      const retryCleanup = session.membership_check_status === "cleanup_pending"
       if (attemptedRecently && session.membership_check_status === "unavailable") {
-        if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID || !Number.isFinite(ageMs) || ageMs < 0 || ageMs > 15 * 60 * 1000) return null
-      } else if (attemptedRecently && !retryCleanup) {
-        // 'checking' means another request or sweep owns the claim. Unknown
-        // legacy state also fails closed rather than assuming an outage.
+        if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > 15 * 60 * 1000) return null
+      } else if (attemptedRecently) {
+        // Another request or scheduled sweep owns the verification window.
         return null
       } else {
         const attemptedAt = new Date(nowMs).toISOString()
         const claimBefore = new Date(nowMs - 5 * 60 * 1000).toISOString()
-        const claim = await requireDb(env).prepare("UPDATE players SET membership_check_attempted_at = ?, membership_check_status = 'checking' WHERE player_id = ? AND (membership_check_status = 'cleanup_pending' OR membership_check_attempted_at IS NULL OR membership_check_attempted_at < ?)")
-          .bind(attemptedAt, session.player_id, claimBefore).run()
-        if (Number(claim.meta?.changes ?? 0) < 1) {
-          // Another request or the scheduled sweep claimed this check window.
-          // Only an already-recorded genuine outage may use bounded grace.
-          if (session.membership_check_status !== "unavailable" || session.faction_id !== NAUGHTY_SOULS_FACTION_ID || !Number.isFinite(ageMs) || ageMs < 0 || ageMs > 15 * 60 * 1000) return null
-        } else {
-          let currentFactionId: string
-          let verified = true
-          try {
-            currentFactionId = await verifyFactionMembershipWithKey(apiKey)
-          } catch {
-            if (retryCleanup) {
-              // A previously confirmed departure remains fail-closed even if
-              // Torn becomes unavailable while cleanup is being retried.
-              await requireDb(env).prepare("UPDATE players SET membership_check_status = 'cleanup_pending' WHERE player_id = ?")
-                .bind(session.player_id).run().catch(() => undefined)
-              return null
-            }
-            await requireDb(env).prepare("UPDATE players SET membership_check_status = 'unavailable' WHERE player_id = ? AND membership_check_attempted_at = ?")
-              .bind(session.player_id, attemptedAt).run().catch(() => undefined)
-            // A short outage grace is tied to the last successful verification,
-            // never to the attempted check timestamp. Do not refresh it here.
-            if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID || !Number.isFinite(ageMs) || ageMs < 0 || ageMs > 15 * 60 * 1000) return null
-            normalizedSession.membership_check_attempted_at = attemptedAt
-            normalizedSession.membership_check_status = "unavailable"
-            currentFactionId = NAUGHTY_SOULS_FACTION_ID
-            verified = false
-          }
-          if (currentFactionId !== NAUGHTY_SOULS_FACTION_ID) {
-            // Departure is authoritative. Failed cleanup remains explicitly
-            // pending, so the next request cannot mistake it for a Torn outage.
-            try { await removeDepartedFactionAccess(env, session.player_id) }
-            catch {
-              await requireDb(env).prepare("UPDATE players SET membership_check_status = 'cleanup_pending' WHERE player_id = ?")
-                .bind(session.player_id).run().catch(() => undefined)
-              return null
-            }
-            const verifiedAt = new Date().toISOString()
-            await requireDb(env).prepare("UPDATE players SET faction_id = ?, faction_verified_at = ?, membership_check_attempted_at = ?, membership_check_status = NULL, updated_at = ? WHERE player_id = ?")
-              .bind(currentFactionId || null, verifiedAt, verifiedAt, verifiedAt, session.player_id).run()
-            return null
-          }
-          if (verified) {
-            const verifiedAt = new Date().toISOString()
-            await requireDb(env).prepare("UPDATE players SET faction_id = ?, faction_verified_at = ?, membership_check_attempted_at = ?, membership_check_status = NULL, updated_at = ? WHERE player_id = ?")
-              .bind(currentFactionId, verifiedAt, attemptedAt, verifiedAt, session.player_id).run()
-            normalizedSession.faction_id = currentFactionId
-            normalizedSession.faction_verified_at = verifiedAt
-            normalizedSession.membership_check_attempted_at = attemptedAt
-            normalizedSession.membership_check_status = null
-          }
+        const claim = await requireDb(env).prepare(
+          "UPDATE players SET membership_check_attempted_at = ?, membership_check_status = 'checking' WHERE player_id = ? AND (membership_check_attempted_at IS NULL OR membership_check_attempted_at < ?)",
+        ).bind(attemptedAt, session.player_id, claimBefore).run()
+        if (Number(claim.meta?.changes ?? 0) < 1) return null
+        let currentFactionId = ""
+        try {
+          currentFactionId = await verifyFactionMembershipWithKey(apiKey)
+        } catch {
+          await requireDb(env).prepare(
+            "UPDATE players SET membership_check_status = 'unavailable' WHERE player_id = ? AND membership_check_attempted_at = ?",
+          ).bind(session.player_id, attemptedAt).run().catch(() => undefined)
+          if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > 15 * 60 * 1000) return null
+          normalizedSession.membership_check_attempted_at = attemptedAt
+          normalizedSession.membership_check_status = "unavailable"
+          return normalizedSession
         }
+        if (currentFactionId !== factionId) {
+          // A faction switch invalidates the old session. Clean up the legacy
+          // Naughty Souls-owned data only when leaving that original tenant.
+          if (factionId === NAUGHTY_SOULS_FACTION_ID) {
+            await removeDepartedFactionAccess(env, session.player_id).catch(() => undefined)
+          }
+          const verifiedAt = new Date().toISOString()
+          await requireDb(env).prepare(
+            "UPDATE players SET faction_id = ?, faction_verified_at = ?, membership_check_attempted_at = ?, membership_check_status = NULL, updated_at = ? WHERE player_id = ?",
+          ).bind(currentFactionId || null, verifiedAt, attemptedAt, verifiedAt, session.player_id).run()
+          return null
+        }
+        const verifiedAt = new Date().toISOString()
+        await requireDb(env).prepare(
+          "UPDATE players SET faction_id = ?, faction_verified_at = ?, membership_check_attempted_at = ?, membership_check_status = NULL, updated_at = ? WHERE player_id = ?",
+        ).bind(factionId, verifiedAt, attemptedAt, verifiedAt, session.player_id).run()
+        normalizedSession.faction_verified_at = verifiedAt
+        normalizedSession.membership_check_attempted_at = attemptedAt
+        normalizedSession.membership_check_status = null
       }
     }
   }
-
   return normalizedSession
 }
 async function validateTornKey(apiKey: string): Promise<{ id: string; name: string; factionId: string; factionName: string }> {
@@ -534,15 +559,76 @@ async function validateTornKey(apiKey: string): Promise<{ id: string; name: stri
     const faction = isRecord(factionPayload) && isRecord(factionPayload.faction) ? factionPayload.faction : null
     const factionId = faction?.id ?? (isRecord(factionPayload) ? factionPayload.faction_id : undefined)
     const factionName = faction?.name
-    if ((typeof factionId !== "number" && typeof factionId !== "string") || !/^\d+$/.test(String(factionId))) {
-      throw Object.assign(new Error("ACCESS DENIED: Your Torn account is not a member of Naughty Souls (faction ID 8317). You must belong to Naughty Souls to use this dashboard."), { status: 403 })
+    if ((typeof factionId !== "number" && typeof factionId !== "string") || !/^[1-9]\d*$/.test(String(factionId))) {
+      throw Object.assign(new Error("Your Torn account must currently belong to a faction to use this portal."), { status: 403 })
     }
-    if (String(factionId) !== "8317") {
-      throw Object.assign(new Error("ACCESS DENIED: You do not belong to Naughty Souls (faction ID 8317). This dashboard is exclusively for Naughty Souls faction members. Sign-in has been blocked."), { status: 403 })
+    return {
+      id: String(id),
+      name: name.trim().slice(0, 100),
+      factionId: String(factionId),
+      factionName: typeof factionName === "string" && factionName.trim()
+        ? factionName.trim().slice(0, 100)
+        : "Faction #" + String(factionId),
     }
-    return { id: String(id), name: name.trim().slice(0, 100), factionId: String(factionId), factionName: typeof factionName === "string" ? factionName.trim().slice(0, 100) : "Naughty Souls" }
   } finally { clearTimeout(timeout) }
 }
+async function verifyFactionLeaderApiKey(
+  env: WorkerEnv,
+  apiKey: string,
+  factionId: string,
+): Promise<{ playerId: string; playerName: string; factionName: string }> {
+  const player = await validateTornKey(apiKey)
+  if (player.factionId !== factionId) {
+    throw Object.assign(new Error("The submitted Torn key belongs to a different faction."), { status: 403 })
+  }
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000)
+  try {
+    const response = await trackedTornFetch(
+      "organization-faction-leadership-validation",
+      "https://api.torn.com/v2/faction/" + encodeURIComponent(factionId) + "/members",
+      { headers: { Authorization: "ApiKey " + apiKey, Accept: "application/json" }, signal: controller.signal },
+      privateLiveFetcher(env),
+      player.id,
+    )
+    const payload: unknown = await response.json().catch(() => null)
+    const apiError = isRecord(payload) && isRecord(payload.error) ? payload.error : null
+    if (!response.ok || apiError) {
+      throw Object.assign(new Error(
+        typeof apiError?.code === "number" && apiError.code === 3
+          ? "The Torn API key needs faction member access to verify faction leadership."
+          : "Could not verify faction leadership with the submitted Torn API key.",
+      ), { status: apiError ? 403 : response.status >= 500 ? 502 : 403 })
+    }
+    const root = isRecord(payload) && isRecord(payload.faction) ? payload.faction : isRecord(payload) ? payload : {}
+    const rawMembers = root.members
+    const members = Array.isArray(rawMembers)
+      ? rawMembers
+      : isRecord(rawMembers)
+        ? Object.entries(rawMembers).map(([id, value]) => isRecord(value) ? { id, ...value } : value)
+        : []
+    const member = members.find((value) =>
+      isRecord(value) && String(value.id ?? value.player_id ?? "") === player.id,
+    )
+    if (!isRecord(member)) {
+      throw Object.assign(new Error("The Torn key owner is not present in the target faction's member list."), { status: 403 })
+    }
+    const rawPosition = isRecord(member.position) ? member.position.name : member.position
+    const position = typeof rawPosition === "string" ? rawPosition.trim().toLowerCase() : ""
+    const normalizedPosition = position.replace(/[^a-z]/g, "")
+    const privilegedPosition = normalizedPosition.includes("leader") ||
+      normalizedPosition.includes("admin") ||
+      member.is_leader === true ||
+      member.is_admin === true
+    if (!privilegedPosition) {
+      throw Object.assign(new Error("Only a faction Leader, Co-leader, or designated faction Admin can initialize or add a faction."), { status: 403 })
+    }
+    return { playerId: player.id, playerName: player.name, factionName: player.factionName }
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
 async function saveKey(env: WorkerEnv, playerId: string, apiKey: string): Promise<void> {
   const encrypted = await encryptKey(env, apiKey)
   const now = new Date().toISOString()
@@ -1049,19 +1135,24 @@ function emptyTornStatsMember(userId: string, name: string | null = null): TornS
   }
 }
 
-async function enqueueFactionTornStatsCollection(env: WorkerEnv, scheduledTime: number): Promise<boolean> {
-  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE || !env.TORNSTATS_API_KEY?.trim()) return false
+async function enqueueFactionTornStatsCollection(
+  env: WorkerEnv,
+  scheduledTime: number,
+  factionId = NAUGHTY_SOULS_FACTION_ID,
+): Promise<boolean> {
+  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return false
+  const tornStatsKey = await loadOrganizationCredential(env, factionId, "tornstats").catch(() => null)
+  if (!tornStatsKey && !(factionId === NAUGHTY_SOULS_FACTION_ID && env.TORNSTATS_API_KEY?.trim())) return false
   const db = requireDb(env)
   const bucketStart = Math.floor(scheduledTime / FACTION_STATS_COLLECTION_INTERVAL_MS) * FACTION_STATS_COLLECTION_INTERVAL_MS
   const scheduledAt = new Date(bucketStart).toISOString()
-  const collectionKey = NAUGHTY_SOULS_FACTION_ID + ":tornstats:" + bucketStart
+  const collectionKey = factionId + ":tornstats:" + bucketStart
   const activeRows = await db.prepare(
     "SELECT user_id AS userId FROM faction_membership_intervals WHERE faction_id = ? AND left_observed_at IS NULL ORDER BY user_id",
-  ).bind(NAUGHTY_SOULS_FACTION_ID).all<{ userId: string }>()
+  ).bind(factionId).all<{ userId: string }>()
   const targetUserIds = Array.from(new Set((activeRows.results ?? [])
     .map((row) => String(row.userId))
     .filter((id) => /^[1-9]\d*$/.test(id))))
-  if (!targetUserIds.length) return false
 
   let run = await db.prepare(
     "SELECT run_id AS runId, collection_key AS collectionKey, faction_id AS factionId, status, scheduled_at AS scheduledAt, target_user_ids_json AS targetUserIdsJson, next_index AS nextIndex, members_json AS membersJson, last_enqueued_at AS lastEnqueuedAt FROM faction_tornstats_snapshots WHERE collection_key = ?",
@@ -1071,7 +1162,7 @@ async function enqueueFactionTornStatsCollection(env: WorkerEnv, scheduledTime: 
     const runId = crypto.randomUUID()
     await db.prepare(
       "INSERT OR IGNORE INTO faction_tornstats_snapshots (run_id, collection_key, faction_id, status, scheduled_at, target_user_ids_json, next_index, members_json, created_at, updated_at) VALUES (?, ?, ?, 'queued', ?, ?, 0, '[]', ?, ?)",
-    ).bind(runId, collectionKey, NAUGHTY_SOULS_FACTION_ID, scheduledAt, asJson(targetUserIds), now, now).run()
+    ).bind(runId, collectionKey, factionId, scheduledAt, asJson(targetUserIds), now, now).run()
     run = await db.prepare(
       "SELECT run_id AS runId, collection_key AS collectionKey, faction_id AS factionId, status, scheduled_at AS scheduledAt, target_user_ids_json AS targetUserIdsJson, next_index AS nextIndex, members_json AS membersJson, last_enqueued_at AS lastEnqueuedAt FROM faction_tornstats_snapshots WHERE collection_key = ?",
     ).bind(collectionKey).first<FactionTornStatsRunRow>()
@@ -1114,9 +1205,12 @@ async function runFactionTornStatsCollection(env: WorkerEnv, runId: string): Pro
     "SELECT run_id AS runId, collection_key AS collectionKey, faction_id AS factionId, status, scheduled_at AS scheduledAt, target_user_ids_json AS targetUserIdsJson, next_index AS nextIndex, members_json AS membersJson, last_enqueued_at AS lastEnqueuedAt FROM faction_tornstats_snapshots WHERE run_id = ?",
   ).bind(runId).first<FactionTornStatsRunRow>()
   if (!run || run.status === "completed" || run.status === "failed") return
-  if (!env.TORNSTATS_API_KEY?.trim()) throw new Error("Worker TORNSTATS_API_KEY is not configured.")
-  const tornStatsClient = createTornStatsApiClient(env)
-  const serviceApiKey = workerServiceTornApiKey(env)
+  const tornStatsKey = await loadOrganizationCredential(env, run.factionId, "tornstats")
+    ?? (run.factionId === NAUGHTY_SOULS_FACTION_ID ? env.TORNSTATS_API_KEY?.trim() : "")
+  if (!tornStatsKey) throw new Error("No server-side TornStats API key is configured for this faction.")
+  const tornStatsClient = createTornStatsApiClient(env, tornStatsKey)
+  const serviceApiKey = await loadOrganizationCredential(env, run.factionId, "torn")
+    ?? (run.factionId === NAUGHTY_SOULS_FACTION_ID ? workerServiceTornApiKey(env) : "")
   const tornClient = serviceApiKey ? createTornApiClient(env, serviceApiKey, "tornstats-personalstats-fallback") : null
   const startedAt = new Date().toISOString()
   await db.prepare(
@@ -1168,6 +1262,20 @@ async function runFactionTornStatsCollection(env: WorkerEnv, runId: string): Pro
       return { ...member, name: member.name ?? rosterNames.get(userId) ?? null }
     })
     const now = new Date().toISOString()
+    // Seed the faction's public membership intervals from TornStats roster
+    // names so a newly configured faction can immediately use weekly CORE ranks.
+    const membershipWrites = members.map((member) => db.prepare(
+      "INSERT INTO faction_membership_intervals (interval_id, faction_id, user_id, member_name, position, level, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+    ).bind(
+      crypto.randomUUID(), run.factionId, member.userId, member.name ?? "Unknown member",
+      member.position, member.level, scheduledAt, now,
+    ))
+    for (const member of members) {
+      await db.prepare(
+        "UPDATE faction_membership_intervals SET member_name = ?, position = ?, level = ?, last_seen_at = ? WHERE faction_id = ? AND user_id = ? AND left_observed_at IS NULL",
+      ).bind(member.name ?? "Unknown member", member.position, member.level, now, run.factionId, member.userId).run()
+    }
+    if (db.batch && membershipWrites.length) await db.batch(membershipWrites)
     await db.prepare(
       "UPDATE faction_tornstats_snapshots SET target_user_ids_json = ?, members_json = ?, member_count = ?, updated_at = ? WHERE run_id = ? AND status = 'running'",
     ).bind(asJson(targetUserIds), asJson(members), members.length, now, runId).run()
@@ -1309,8 +1417,7 @@ async function runFactionStatsCollection(env: WorkerEnv, runId: string): Promise
 }
 
 async function enqueueFactionPerformanceCollections(env: WorkerEnv, scheduledTime: number): Promise<number> {
-  // Dedicated Cloudflare Worker secret. Never substitute a member login key.
-  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE || !workerServiceTornApiKey(env)) return 0
+  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return 0
   let enqueued = 0
   const schedulerBucket = Math.floor(scheduledTime / FIVE_MINUTE_SCHEDULER_TICK_MS)
   if (schedulerBucket % FACTION_ROSTER_COLLECTION_TICK_INTERVAL === 0) {
@@ -1320,7 +1427,14 @@ async function enqueueFactionPerformanceCollections(env: WorkerEnv, scheduledTim
     if (await enqueueOneFactionPerformanceRun(env, scheduledTime, "personalstats", FACTION_STATS_COLLECTION_INTERVAL_MS)) enqueued += 1
     if (await enqueueOneFactionPerformanceRun(env, scheduledTime, "gym_energy", FACTION_STATS_COLLECTION_INTERVAL_MS)) enqueued += 1
     if (await enqueueFactionStatsCollection(env, scheduledTime)) enqueued += 1
-    if (await enqueueFactionTornStatsCollection(env, scheduledTime)) enqueued += 1
+    const configuredFactions = await requireDb(env).prepare(
+      "SELECT f.faction_id AS factionId FROM organization_factions f JOIN organization_credentials c ON c.faction_id = f.faction_id AND c.organization_id = f.organization_id AND c.provider = 'tornstats' AND c.validation_status = 'valid' JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' WHERE f.status = 'active' GROUP BY f.faction_id ORDER BY f.faction_id",
+    ).all<{ factionId: string }>()
+    const factionIds = new Set((configuredFactions.results ?? []).map((row) => String(row.factionId)))
+    if (env.TORNSTATS_API_KEY?.trim()) factionIds.add(NAUGHTY_SOULS_FACTION_ID)
+    for (const factionId of factionIds) {
+      if (await enqueueFactionTornStatsCollection(env, scheduledTime, factionId)) enqueued += 1
+    }
   }
   return enqueued
 }
@@ -6334,6 +6448,409 @@ async function handleUserInsightsRequest(request: Request, env: WorkerEnv, origi
   return jsonResponse({ error: "Insights route not found." }, 404, origin)
 }
 
+function organizationRoleIsAdmin(value: unknown): value is "owner" | "admin" {
+  return value === "owner" || value === "admin"
+}
+
+async function loadOrganizationScope(
+  env: WorkerEnv,
+  factionId: string,
+): Promise<{
+  organizationId: string
+  organizationName: string
+  organizationType: string
+  factionId: string
+  factionName: string
+} | null> {
+  return requireDb(env).prepare(
+    "SELECT o.organization_id AS organizationId, o.organization_name AS organizationName, o.organization_type AS organizationType, f.faction_id AS factionId, f.faction_name AS factionName FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id WHERE f.faction_id = ? AND f.status = 'active' AND o.status = 'active' LIMIT 1",
+  ).bind(factionId).first<{
+    organizationId: string
+    organizationName: string
+    organizationType: string
+    factionId: string
+    factionName: string
+  }>()
+}
+
+async function handleOrganizationRequest(
+  request: Request,
+  env: WorkerEnv,
+  origin: string,
+  verifiedSession?: Session | null,
+): Promise<Response | null> {
+  const url = new URL(request.url)
+  if (!url.pathname.startsWith("/api/organization/")) return null
+  const session = verifiedSession === undefined ? await authenticate(request, env) : verifiedSession
+  if (!session) return jsonResponse({ error: "An active dashboard session is required." }, 401, origin)
+  const factionId = String(session.faction_id ?? "")
+  if (!/^[1-9]\d*$/.test(factionId)) return jsonResponse({ error: "Your Torn faction membership could not be verified." }, 403, origin)
+  const db = requireDb(env)
+  const scope = await loadOrganizationScope(env, factionId)
+  const actorIsGlobalAdmin = Number(session.is_admin) === 1
+  const role = session.organization_role === "owner" || session.organization_role === "admin"
+    ? session.organization_role
+    : null
+  const actorCanManage = actorIsGlobalAdmin || role !== null
+
+  const contextPayload = async () => {
+    if (!scope) {
+      const player = await db.prepare(
+        "SELECT player_name AS playerName FROM players WHERE player_id = ?",
+      ).bind(session.player_id).first<{ playerName: string }>()
+      return {
+        setupRequired: true,
+        currentFaction: {
+          factionId,
+          factionName: session.faction_name || ("Faction #" + factionId),
+          signedInPlayerId: session.player_id,
+          signedInPlayerName: player?.playerName || session.player_name,
+        },
+        organization: null,
+        role: null,
+        canManage: false,
+        factions: [],
+        administrators: [],
+      }
+    }
+    const [factions, administrators, counts] = await Promise.all([
+      db.prepare(
+        "SELECT f.faction_id AS factionId, f.faction_name AS factionName, f.relationship, f.status, f.added_at AS addedAt, p.player_name AS addedByName, (SELECT COUNT(*) FROM faction_membership_intervals mi WHERE mi.faction_id = f.faction_id AND mi.left_observed_at IS NULL) AS rosterMembers, (SELECT COUNT(*) FROM faction_tornstats_snapshots ts WHERE ts.faction_id = f.faction_id AND ts.status = 'completed') AS tornStatsSnapshots FROM organization_factions f LEFT JOIN players p ON p.player_id = f.added_by WHERE f.organization_id = ? AND f.status != 'removed' ORDER BY CASE WHEN f.relationship = 'primary' THEN 0 ELSE 1 END, f.faction_name COLLATE NOCASE",
+      ).bind(scope.organizationId).all<Record<string, unknown>>(),
+      db.prepare(
+        "SELECT m.player_id AS playerId, p.player_name AS playerName, m.organization_role AS role, m.granted_at AS grantedAt, grantor.player_name AS grantedByName FROM organization_members m JOIN players p ON p.player_id = m.player_id LEFT JOIN players grantor ON grantor.player_id = m.granted_by WHERE m.organization_id = ? AND m.revoked_at IS NULL ORDER BY CASE WHEN m.organization_role = 'owner' THEN 0 ELSE 1 END, p.player_name COLLATE NOCASE",
+      ).bind(scope.organizationId).all<Record<string, unknown>>(),
+      db.prepare(
+        "SELECT (SELECT COUNT(*) FROM faction_tornstats_snapshots WHERE faction_id = ? AND status = 'completed') AS tornStatsSnapshots, (SELECT MAX(captured_at) FROM faction_tornstats_snapshots WHERE faction_id = ? AND status = 'completed') AS lastTornStatsAt, (SELECT COUNT(*) FROM halloween_collection_jobs) AS halloweenJobs, (SELECT COUNT(*) FROM christmas_town_collection_jobs) AS christmasTownJobs, (SELECT COUNT(*) FROM gym_training_collection_jobs) AS gymTrainingJobs",
+      ).bind(factionId, factionId).first<Record<string, unknown>>(),
+    ])
+    return {
+      setupRequired: false,
+      currentFaction: { factionId: scope.factionId, factionName: scope.factionName },
+      organization: {
+        organizationId: scope.organizationId,
+        organizationName: scope.organizationName,
+        organizationType: scope.organizationType,
+      },
+      role: role || (actorIsGlobalAdmin ? "global_admin" : null),
+      canManage: actorCanManage,
+      factions: factions.results ?? [],
+      administrators: administrators.results ?? [],
+      featureHealth: {
+        factionWeekly: {
+          available: factionId === NAUGHTY_SOULS_FACTION_ID,
+          note: factionId === NAUGHTY_SOULS_FACTION_ID
+            ? "Legacy public counters and archived weekly reports are active for Naughty Souls. TornStats snapshots are also stored by faction."
+            : "TornStats CORE snapshots are faction-scoped. Legacy public counters and finalized weekly report history are still limited to Naughty Souls.",
+        },
+        factionCompanyRankings: {
+          available: factionId === NAUGHTY_SOULS_FACTION_ID,
+          note: factionId === NAUGHTY_SOULS_FACTION_ID
+            ? "Daily company directory and global type rankings are active for Naughty Souls."
+            : "Legacy faction company directory and global type rankings are still limited to Naughty Souls.",
+        },
+        companyWorkspace: { available: true, note: "Company connections remain member-owned and are isolated by Torn player ID." },
+        trainingCalculator: { available: true, note: "The Training Calculator is available in the member portal; its inputs and personal calculations are not faction-shared." },
+        halloween: {
+          available: Number(counts?.halloweenJobs ?? 0) > 0,
+          records: Number(counts?.halloweenJobs ?? 0),
+          note: "Personal member event archives; counts shown are platform-wide and are not shared between factions.",
+        },
+        christmasTown: {
+          available: Number(counts?.christmasTownJobs ?? 0) > 0,
+          records: Number(counts?.christmasTownJobs ?? 0),
+          note: "Personal member event archives; counts shown are platform-wide and are not shared between factions.",
+        },
+        gymTraining: {
+          available: Number(counts?.gymTrainingJobs ?? 0) > 0,
+          records: Number(counts?.gymTrainingJobs ?? 0),
+          note: "Personal training history; member records remain private and are not aggregated by faction.",
+        },
+        tornStats: {
+          configured: Boolean(await loadOrganizationCredential(env, factionId, "tornstats").catch(() => null)
+            || (factionId === NAUGHTY_SOULS_FACTION_ID && env.TORNSTATS_API_KEY?.trim())),
+          snapshots: Number(counts?.tornStatsSnapshots ?? 0),
+          lastCapturedAt: counts?.lastTornStatsAt ?? null,
+        },
+      },
+    }
+  }
+
+  if (url.pathname === "/api/organization/context" && request.method === "GET") {
+    return jsonResponse(await contextPayload(), 200, origin, { "cache-control": "private, no-store" })
+  }
+
+  if (url.pathname === "/api/organization/bootstrap" && request.method === "POST") {
+    if (scope) return jsonResponse({ error: "This faction already belongs to an organization." }, 409, origin)
+    const body: unknown = await request.json().catch(() => null)
+    const organizationName = isRecord(body) && typeof body.organizationName === "string"
+      ? body.organizationName.trim().slice(0, 80)
+      : ""
+    const organizationType = isRecord(body) && body.organizationType === "alliance" ? "alliance" : "faction"
+    if (!organizationName) return jsonResponse({ error: "Enter a name for your faction or alliance workspace." }, 400, origin)
+    const apiKey = await savedKey(env, session.player_id).catch(() => null)
+    if (!apiKey) return jsonResponse({ error: "Sign in with your own Torn API key before initializing an organization." }, 409, origin)
+    try {
+      const leader = await verifyFactionLeaderApiKey(env, apiKey, factionId)
+      const existing = await db.prepare(
+        "SELECT organization_id AS organizationId FROM organization_factions WHERE faction_id = ?",
+      ).bind(factionId).first<{ organizationId: string }>()
+      if (existing) return jsonResponse({ error: "This faction was linked to an organization while setup was in progress. Refresh the page." }, 409, origin)
+      const organizationId = "org-" + crypto.randomUUID()
+      const now = new Date().toISOString()
+      const statements = [
+        db.prepare(
+          "INSERT INTO organizations (organization_id, organization_name, organization_type, owner_player_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)",
+        ).bind(organizationId, organizationName, organizationType, session.player_id, now, now),
+        db.prepare(
+          "INSERT INTO organization_factions (faction_id, organization_id, faction_name, relationship, status, added_by, added_at, updated_at) VALUES (?, ?, ?, 'primary', 'active', ?, ?, ?)",
+        ).bind(factionId, organizationId, leader.factionName, session.player_id, now, now),
+        db.prepare(
+          "INSERT INTO organization_members (organization_id, player_id, organization_role, granted_by, granted_at) VALUES (?, ?, 'owner', ?, ?)",
+        ).bind(organizationId, session.player_id, session.player_id, now),
+        db.prepare(
+          "UPDATE players SET player_name = ?, faction_id = ?, faction_verified_at = ?, updated_at = ? WHERE player_id = ?",
+        ).bind(leader.playerName, factionId, now, now, session.player_id),
+      ]
+      if (db.batch) await db.batch(statements)
+      else for (const statement of statements) await statement.run()
+      await writeAdminAudit(env, session, "organization.initialized", "organization", organizationId, "succeeded",
+        "Initialized an organization after Torn confirmed the current faction Leader/Admin.", {
+          organizationName, organizationType, factionId, actorPlayerId: session.player_id,
+        })
+      return jsonResponse({ created: true, ...await (async () => {
+        const currentScope = await loadOrganizationScope(env, factionId)
+        return currentScope ? {
+          organization: { organizationId, organizationName, organizationType },
+          currentFaction: { factionId, factionName: currentScope.factionName },
+          role: "owner",
+          canManage: true,
+          factions: [{ factionId, factionName: currentScope.factionName, relationship: "primary", status: "active" }],
+          administrators: [{ playerId: session.player_id, playerName: leader.playerName, role: "owner" }],
+          featureHealth: {},
+        } : { setupRequired: true }
+      })() }, 201, origin, { "cache-control": "no-store" })
+    } catch (error) {
+      await writeAdminAudit(env, session, "organization.initialization_failed", "faction", factionId, "failed",
+        "Organization initialization failed during faction leadership validation.", {})
+      return jsonResponse({ error: error instanceof Error ? error.message : "Could not initialize this organization." }, 403, origin)
+    }
+  }
+
+  if (!scope) return jsonResponse({ error: "Initialize your faction workspace first. Only a verified faction Leader, Co-leader, or designated faction Admin can do this." }, 409, origin)
+  if (!actorCanManage) {
+    await writeAdminAudit(env, session, "organization.authorization_denied", "route", url.pathname, "denied",
+      "A faction member without an organization admin role attempted to change organization settings.")
+    return jsonResponse({ error: "Faction or alliance administrator privileges are required." }, 403, origin)
+  }
+
+  if (url.pathname === "/api/organization/factions" && request.method === "POST") {
+    const body: unknown = await request.json().catch(() => null)
+    const targetFactionId = isRecord(body) && (typeof body.factionId === "string" || typeof body.factionId === "number")
+      ? String(body.factionId).trim()
+      : ""
+    const apiKey = isRecord(body) && typeof body.tornApiKey === "string" ? body.tornApiKey.trim() : ""
+    if (!/^[1-9]\d*$/.test(targetFactionId)) return jsonResponse({ error: "Enter a valid sister-faction ID." }, 400, origin)
+    if (!apiKey) return jsonResponse({ error: "A Torn API key belonging to a Leader, Co-leader, or faction Admin of the sister faction is required." }, 400, origin)
+    if (targetFactionId === factionId) return jsonResponse({ error: "This is already your current faction." }, 409, origin)
+    try {
+      const leader = await verifyFactionLeaderApiKey(env, apiKey, targetFactionId)
+      const existing = await db.prepare(
+        "SELECT organization_id AS organizationId FROM organization_factions WHERE faction_id = ?",
+      ).bind(targetFactionId).first<{ organizationId: string }>()
+      if (existing) return jsonResponse({ error: existing.organizationId === scope.organizationId
+        ? "This faction is already linked to your organization."
+        : "This faction already belongs to another organization. An organization cannot claim a faction already registered elsewhere." }, 409, origin)
+      const now = new Date().toISOString()
+      const statements = [
+        db.prepare(
+          "INSERT INTO players (player_id, player_name, created_at, updated_at, faction_id, faction_verified_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, updated_at = excluded.updated_at, faction_id = excluded.faction_id, faction_verified_at = excluded.faction_verified_at",
+        ).bind(leader.playerId, leader.playerName, now, now, targetFactionId, now),
+        db.prepare(
+          "INSERT INTO organization_factions (faction_id, organization_id, faction_name, relationship, status, added_by, added_at, updated_at) VALUES (?, ?, ?, 'sister', 'active', ?, ?, ?)",
+        ).bind(targetFactionId, scope.organizationId, leader.factionName, session.player_id, now, now),
+        db.prepare(
+          "UPDATE organizations SET organization_type = 'alliance', updated_at = ? WHERE organization_id = ?",
+        ).bind(now, scope.organizationId),
+        db.prepare(
+          "INSERT INTO organization_members (organization_id, player_id, organization_role, granted_by, granted_at) VALUES (?, ?, 'admin', ?, ?) ON CONFLICT(organization_id, player_id) DO UPDATE SET organization_role = CASE WHEN organization_members.revoked_at IS NOT NULL THEN 'admin' ELSE organization_members.organization_role END, granted_by = CASE WHEN organization_members.revoked_at IS NOT NULL THEN excluded.granted_by ELSE organization_members.granted_by END, granted_at = CASE WHEN organization_members.revoked_at IS NOT NULL THEN excluded.granted_at ELSE organization_members.granted_at END, revoked_by = NULL, revoked_at = NULL",
+        ).bind(scope.organizationId, leader.playerId, session.player_id, now),
+      ]
+      if (db.batch) await db.batch(statements)
+      else for (const statement of statements) await statement.run()
+      await saveOrganizationCredential(env, {
+        organizationId: scope.organizationId,
+        factionId: targetFactionId,
+        provider: "torn",
+        apiKey,
+        playerId: session.player_id,
+      })
+      await writeAdminAudit(env, session, "organization.faction_added", "faction", targetFactionId, "succeeded",
+        "Linked a sister faction after its Torn API key owner passed leadership validation.", {
+          organizationId: scope.organizationId, factionName: leader.factionName, leaderPlayerId: leader.playerId,
+        })
+      return jsonResponse({ added: true, factionId: targetFactionId, factionName: leader.factionName, leaderPlayerId: leader.playerId }, 201, origin)
+    } catch (error) {
+      await writeAdminAudit(env, session, "organization.faction_add_failed", "faction", targetFactionId, "failed",
+        "Sister-faction linking failed during Torn leadership validation or credential storage.", {})
+      return jsonResponse({ error: error instanceof Error ? error.message : "Could not add that sister faction." }, 403, origin)
+    }
+  }
+
+  if (url.pathname === "/api/organization/factions" && request.method === "DELETE") {
+    const targetFactionId = url.searchParams.get("factionId")?.trim() ?? ""
+    if (!/^[1-9]\d*$/.test(targetFactionId)) return jsonResponse({ error: "Select a valid faction to remove." }, 400, origin)
+    if (targetFactionId === String((await db.prepare(
+      "SELECT faction_id FROM organization_factions WHERE organization_id = ? AND relationship = 'primary' AND status = 'active' LIMIT 1",
+    ).bind(scope.organizationId).first<{ faction_id: string }>())?.faction_id ?? "")) {
+      return jsonResponse({ error: "The primary faction cannot be removed. Transfer organization ownership and choose a new primary faction first." }, 409, origin)
+    }
+    const changed = await db.prepare(
+      "UPDATE organization_factions SET status = 'removed', updated_at = ? WHERE organization_id = ? AND faction_id = ? AND relationship = 'sister' AND status = 'active'",
+    ).bind(new Date().toISOString(), scope.organizationId, targetFactionId).run()
+    if (Number(changed.meta?.changes ?? 0) < 1) return jsonResponse({ error: "That active sister faction was not found in this organization." }, 404, origin)
+    await db.prepare(
+      "UPDATE organization_credentials SET validation_status = 'disabled', updated_at = ? WHERE organization_id = ? AND faction_id = ?",
+    ).bind(new Date().toISOString(), scope.organizationId, targetFactionId).run()
+    await writeAdminAudit(env, session, "organization.faction_removed", "faction", targetFactionId, "succeeded",
+      "Removed a sister faction from the active organization roster.", { organizationId: scope.organizationId })
+    return jsonResponse({ removed: true, factionId: targetFactionId }, 200, origin)
+  }
+
+  if (url.pathname === "/api/organization/credentials" && request.method === "GET") {
+    const requestedFactionId = url.searchParams.get("factionId")?.trim() || factionId
+    const targetFaction = await db.prepare(
+      "SELECT faction_id FROM organization_factions WHERE organization_id = ? AND faction_id = ? AND status = 'active'",
+    ).bind(scope.organizationId, requestedFactionId).first<{ faction_id: string }>()
+    if (!targetFaction) return jsonResponse({ error: "That faction is not active in your organization." }, 404, origin)
+    const rows = await db.prepare(
+      "SELECT provider, last_four AS lastFour, validation_status AS validationStatus, last_validated_at AS lastValidatedAt, last_error AS lastError, created_by AS createdBy, updated_at AS updatedAt FROM organization_credentials WHERE organization_id = ? AND faction_id = ? ORDER BY provider",
+    ).bind(scope.organizationId, requestedFactionId).all<Record<string, unknown>>()
+    return jsonResponse({ factionId: requestedFactionId, credentials: rows.results ?? [] }, 200, origin, { "cache-control": "private, no-store" })
+  }
+
+  if (url.pathname === "/api/organization/credentials" && request.method === "POST") {
+    const body: unknown = await request.json().catch(() => null)
+    const targetFactionId = isRecord(body) && typeof body.factionId === "string" ? body.factionId.trim() : ""
+    const provider = isRecord(body) && (body.provider === "torn" || body.provider === "tornstats")
+      ? body.provider as OrganizationCredentialProvider
+      : null
+    const apiKey = isRecord(body) && typeof body.apiKey === "string" ? body.apiKey.trim() : ""
+    if (!/^[1-9]\d*$/.test(targetFactionId) || !provider || !apiKey || apiKey.length > 256 || /\s/.test(apiKey)) {
+      return jsonResponse({ error: "Choose a faction, a supported provider, and enter its API key." }, 400, origin)
+    }
+    const targetFaction = await db.prepare(
+      "SELECT faction_id, faction_name FROM organization_factions WHERE organization_id = ? AND faction_id = ? AND status = 'active'",
+    ).bind(scope.organizationId, targetFactionId).first<{ faction_id: string; faction_name: string }>()
+    if (!targetFaction) return jsonResponse({ error: "That faction is not active in your organization." }, 404, origin)
+    try {
+      let validationSummary: Record<string, unknown> = {}
+      if (provider === "torn") {
+        const leader = await verifyFactionLeaderApiKey(env, apiKey, targetFactionId)
+        validationSummary = { ownerPlayerId: leader.playerId, ownerPlayerName: leader.playerName }
+        await db.prepare(
+          "INSERT INTO organization_members (organization_id, player_id, organization_role, granted_by, granted_at) VALUES (?, ?, 'admin', ?, ?) ON CONFLICT(organization_id, player_id) DO UPDATE SET revoked_by = NULL, revoked_at = NULL, organization_role = CASE WHEN organization_members.organization_role = 'owner' THEN 'owner' ELSE 'admin' END",
+        ).bind(scope.organizationId, leader.playerId, session.player_id, new Date().toISOString()).run()
+      } else {
+        const client = createTornStatsApiClient(env, apiKey)
+        const payload = await client.getFactionSpies(targetFactionId)
+        const faction = isRecord(payload.faction) ? payload.faction : null
+        if (payload.status === false || !faction || !isRecord(faction.members)) {
+          throw new Error("TornStats did not return a faction member map for that faction. Check the API key and faction access.")
+        }
+        parseTornStatsFactionSpyResponse(payload)
+        validationSummary = { factionMemberCount: Object.keys(faction.members).length }
+      }
+      await saveOrganizationCredential(env, {
+        organizationId: scope.organizationId,
+        factionId: targetFactionId,
+        provider,
+        apiKey,
+        playerId: session.player_id,
+      })
+      await writeAdminAudit(env, session, "organization.credential_saved", "faction", targetFactionId, "succeeded",
+        "Validated and saved a server-side faction integration credential.", {
+          provider, lastFour: apiKey.slice(-4), ...validationSummary,
+        })
+      return jsonResponse({
+        saved: true,
+        factionId: targetFactionId,
+        provider,
+        lastFour: apiKey.slice(-4),
+        validationStatus: "valid",
+        validatedAt: new Date().toISOString(),
+      }, 200, origin, { "cache-control": "no-store" })
+    } catch (error) {
+      await writeAdminAudit(env, session, "organization.credential_validation_failed", "faction", targetFactionId, "failed",
+        "Server-side faction credential validation failed.", { provider })
+      return jsonResponse({ error: error instanceof Error ? error.message : "The integration credential could not be validated." }, 400, origin)
+    }
+  }
+
+  if (url.pathname === "/api/organization/credentials" && request.method === "DELETE") {
+    const targetFactionId = url.searchParams.get("factionId")?.trim() || factionId
+    const provider = url.searchParams.get("provider") as OrganizationCredentialProvider | null
+    if (!/^[1-9]\d*$/.test(targetFactionId) || (provider !== "torn" && provider !== "tornstats")) {
+      return jsonResponse({ error: "Choose a valid faction and integration provider." }, 400, origin)
+    }
+    const changed = await db.prepare(
+      "UPDATE organization_credentials SET validation_status = 'disabled', updated_at = ?, last_error = NULL WHERE organization_id = ? AND faction_id = ? AND provider = ?",
+    ).bind(new Date().toISOString(), scope.organizationId, targetFactionId, provider).run()
+    if (Number(changed.meta?.changes ?? 0) < 1) return jsonResponse({ error: "No saved credential was found for that faction and provider." }, 404, origin)
+    await writeAdminAudit(env, session, "organization.credential_disabled", "faction", targetFactionId, "succeeded",
+      "Disabled a server-side faction integration credential.", { provider })
+    return jsonResponse({ disabled: true, factionId: targetFactionId, provider }, 200, origin)
+  }
+
+  if (url.pathname === "/api/organization/members" && request.method === "GET") {
+    const rows = await db.prepare(
+      "SELECT m.player_id AS playerId, p.player_name AS playerName, p.faction_id AS factionId, m.organization_role AS role, m.granted_at AS grantedAt, grantor.player_name AS grantedByName FROM organization_members m JOIN players p ON p.player_id = m.player_id LEFT JOIN players grantor ON grantor.player_id = m.granted_by WHERE m.organization_id = ? AND m.revoked_at IS NULL ORDER BY CASE WHEN m.organization_role = 'owner' THEN 0 ELSE 1 END, p.player_name COLLATE NOCASE",
+    ).bind(scope.organizationId).all<Record<string, unknown>>()
+    return jsonResponse({ members: rows.results ?? [] }, 200, origin)
+  }
+
+  if (url.pathname === "/api/organization/members/grant" && request.method === "POST") {
+    const body: unknown = await request.json().catch(() => null)
+    const targetPlayerId = isRecord(body) && typeof body.playerId === "string" ? body.playerId.trim() : ""
+    if (!/^[1-9]\d*$/.test(targetPlayerId)) return jsonResponse({ error: "Enter a valid Torn player ID." }, 400, origin)
+    const target = await db.prepare(
+      "SELECT p.player_id AS playerId, p.player_name AS playerName, p.faction_id AS factionId, p.faction_verified_at AS verifiedAt FROM players p WHERE p.player_id = ?",
+    ).bind(targetPlayerId).first<{ playerId: string; playerName: string; factionId: string | null; verifiedAt: string | null }>()
+    if (!target || !target.factionId) return jsonResponse({ error: "That player must sign in to the portal before being granted organization administration." }, 404, origin)
+    const targetFaction = await db.prepare(
+      "SELECT faction_id FROM organization_factions WHERE organization_id = ? AND faction_id = ? AND status = 'active'",
+    ).bind(scope.organizationId, target.factionId).first<{ faction_id: string }>()
+    const verifiedAge = target.verifiedAt ? Date.now() - Date.parse(target.verifiedAt) : Number.POSITIVE_INFINITY
+    if (!targetFaction || !Number.isFinite(verifiedAge) || verifiedAge < 0 || verifiedAge > 15 * 60 * 1000) {
+      return jsonResponse({ error: "That player must have a recently verified membership in one of this organization's factions." }, 409, origin)
+    }
+    const now = new Date().toISOString()
+    await db.prepare(
+      "INSERT INTO organization_members (organization_id, player_id, organization_role, granted_by, granted_at) VALUES (?, ?, 'admin', ?, ?) ON CONFLICT(organization_id, player_id) DO UPDATE SET organization_role = CASE WHEN organization_members.organization_role = 'owner' THEN 'owner' ELSE 'admin' END, granted_by = excluded.granted_by, granted_at = excluded.granted_at, revoked_by = NULL, revoked_at = NULL",
+    ).bind(scope.organizationId, targetPlayerId, session.player_id, now).run()
+    await writeAdminAudit(env, session, "organization.admin_granted", "member", targetPlayerId, "succeeded",
+      "Granted organization administration to a recently verified member.", { organizationId: scope.organizationId })
+    return jsonResponse({ granted: true, playerId: targetPlayerId, playerName: target.playerName, role: "admin" }, 200, origin)
+  }
+
+  if (url.pathname === "/api/organization/members/revoke" && request.method === "POST") {
+    if (role !== "owner" && !actorIsGlobalAdmin) return jsonResponse({ error: "Only the organization owner can revoke an organization administrator." }, 403, origin)
+    const body: unknown = await request.json().catch(() => null)
+    const targetPlayerId = isRecord(body) && typeof body.playerId === "string" ? body.playerId.trim() : ""
+    if (!/^[1-9]\d*$/.test(targetPlayerId)) return jsonResponse({ error: "Enter a valid Torn player ID." }, 400, origin)
+    if (targetPlayerId === session.player_id) return jsonResponse({ error: "You cannot revoke your own organization role here." }, 409, origin)
+    const changed = await db.prepare(
+      "UPDATE organization_members SET revoked_by = ?, revoked_at = ? WHERE organization_id = ? AND player_id = ? AND organization_role = 'admin' AND revoked_at IS NULL",
+    ).bind(session.player_id, new Date().toISOString(), scope.organizationId, targetPlayerId).run()
+    if (Number(changed.meta?.changes ?? 0) < 1) return jsonResponse({ error: "That active organization administrator was not found." }, 404, origin)
+    await writeAdminAudit(env, session, "organization.admin_revoked", "member", targetPlayerId, "succeeded",
+      "Revoked an organization administrator role.", { organizationId: scope.organizationId })
+    return jsonResponse({ revoked: true, playerId: targetPlayerId }, 200, origin)
+  }
+
+  return jsonResponse({ error: "Organization administration route not found." }, 404, origin)
+}
+
 async function handleAdminRequest(
   request: Request,
   env: WorkerEnv,
@@ -7192,6 +7709,37 @@ export default {
       }
     }
 
+    // Organization setup and faction-scoped administration are separate from
+    // global SharpSplinter administration and reuse the already-verified session.
+    const organizationResponse = await handleOrganizationRequest(request, env, origin, consentSessionForRequest)
+    if (organizationResponse) return organizationResponse
+
+    // Faction modules still have legacy Naughty Souls data surfaces. Do not let
+    // a newly onboarded tenant read those shared legacy endpoints until each
+    // module has been migrated to its organization/faction scope.
+    const tenantSession = consentSessionForRequest === undefined
+      ? await authenticate(request, env)
+      : consentSessionForRequest
+    if (
+      tenantSession &&
+      tenantSession.faction_id &&
+      tenantSession.faction_id !== NAUGHTY_SOULS_FACTION_ID &&
+      Number(tenantSession.is_admin) !== 1
+    ) {
+      const personalPath = url.pathname.startsWith("/api/auth/") ||
+        url.pathname.startsWith("/api/me/") ||
+        url.pathname.startsWith("/api/company/") ||
+        url.pathname.startsWith("/api/automation/") ||
+        url.pathname.startsWith("/api/insights/") ||
+        url.pathname.startsWith("/api/organization/")
+      if (!personalPath) {
+        return jsonResponse({
+          error: "This organization is configured, but this portal module is still limited to the original Naughty Souls tenant. Your organization's keys, factions, roles, and supported CORE rankings are available in the Administration Portal.",
+          tenantFeatureGate: true,
+        }, 403, origin)
+      }
+    }
+
     // The portal consent gate already performed full session/authz validation.
     // Reuse that session for admin routes instead of repeating the same D1 reads.
     const adminResponse = await handleAdminRequest(request, env, origin, ctx, consentSessionForRequest)
@@ -7212,12 +7760,10 @@ export default {
         const apiKey = isRecord(body) && typeof body.apiKey === "string" ? body.apiKey.trim() : ""
         if (!apiKey) return jsonResponse({ error: "A Torn API key is required." }, 400, origin)
 
-        // The login key proves the player's identity and Naughty Souls membership.
-        // Company permissions are deliberately not part of faction portal sign-in.
+        // The login key proves the player's Torn identity and current faction.
+        // Organization membership and leadership are checked separately; an
+        // unregistered faction receives a limited first-use setup session.
         const player = await validateTornKey(apiKey)
-        if (player.factionId !== NAUGHTY_SOULS_FACTION_ID) {
-          return jsonResponse({ error: "ACCESS DENIED: Naughty Souls faction membership is required." }, 403, origin)
-        }
         const db = requireDb(env)
         const memberStatus = await db.prepare("SELECT disabled_at FROM dashboard_member_status WHERE player_id = ?").bind(player.id).first<{ disabled_at: string | null }>()
         if (memberStatus?.disabled_at) return jsonResponse({ error: "Dashboard access for this account has been disabled. Contact the dashboard administrator." }, 403, origin)
@@ -7243,16 +7789,25 @@ export default {
         const token = randomToken()
         const expiresAt = Math.floor(Date.now() / 1000) + 30 * DAY
         await db.prepare("INSERT INTO sessions (token_hash, player_id, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(await sha256(token), player.id, expiresAt, now).run()
-        const [meta, portalConsent] = await Promise.all([
+        const [meta, portalConsent, organization] = await Promise.all([
           db.prepare("SELECT last_four, updated_at FROM api_keys WHERE player_id = ?").bind(player.id).first<{ last_four: string; updated_at: string }>(),
           db.prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_access_type AS apiKeyAccessType, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
             .bind(player.id).first<PortalConsentRecord>(),
+          db.prepare("SELECT f.organization_id AS organizationId, m.organization_role AS organizationRole, o.organization_name AS organizationName, o.organization_type AS organizationType FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' LEFT JOIN organization_members m ON m.organization_id = f.organization_id AND m.player_id = ? AND m.revoked_at IS NULL WHERE f.faction_id = ? AND f.status = 'active' LIMIT 1")
+            .bind(player.id, player.factionId).first<{ organizationId: string; organizationRole: string | null; organizationName: string; organizationType: string }>(),
         ])
         return jsonResponse({
           token,
           expiresAt,
           player,
           isAdmin: Boolean(adminRole),
+          canManageOrganization: Boolean(organizationRoleIsAdmin(organization?.organizationRole) || adminRole),
+          organizationSetupRequired: !organization,
+          organization: organization ? {
+            organizationId: organization.organizationId,
+            organizationName: organization.organizationName,
+            organizationType: organization.organizationType,
+          } : null,
           setupRequired: !(await portalConsentIsCurrent(env, player.id, portalConsent)),
           key: { saved: true, lastFour: meta?.last_four, updatedAt: meta?.updated_at },
         }, 200, origin)
@@ -7269,6 +7824,16 @@ export default {
       return jsonResponse({
         player: { id: session.player_id, name: session.player_name },
         isAdmin: session.is_admin === 1,
+        canManageOrganization: session.is_admin === 1 || session.organization_role === "owner" || session.organization_role === "admin",
+        organizationSetupRequired: !session.organization_id,
+        organization: session.organization_id ? {
+          organizationId: session.organization_id,
+          organizationName: session.organization_name ?? null,
+          organizationType: session.organization_type ?? null,
+          factionId: session.faction_id ?? null,
+          factionName: session.faction_name ?? null,
+          role: session.organization_role ?? null,
+        } : null,
         setupRequired: !(await portalConsentIsCurrent(env, session.player_id, portalConsent)),
         key: key ? { saved: true, lastFour: key.last_four, updatedAt: key.updated_at } : { saved: false },
       }, 200, origin)
