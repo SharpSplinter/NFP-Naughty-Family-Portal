@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { OrganizationAdminPanel } from "./organization-admin-panel"
+import { PortalFeatureCatalog, type PortalFeatureSignals } from "./portal-feature-catalog"
 
 type AdminTab = "overview" | "portal-features" | "organizations" | "members" | "private-live" | "data-governance" | "administrators" | "operations" | "history" | "settings" | "weekly-boundaries" | "audit"
 type AdminSettings = { maintenanceMode: boolean; manualRefreshEnabled: boolean; historyImportEnabled: boolean }
@@ -176,6 +177,7 @@ export function AdminPanel({ apiBase, sessionToken, playerId, playerName }: Prop
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [overview, setOverview] = useState<Record<string, unknown> | null>(null)
+  const [portalFeatureSignals, setPortalFeatureSignals] = useState<PortalFeatureSignals>()
   const [members, setMembers] = useState<AdminMember[]>([])
   const [administrators, setAdministrators] = useState<Administrator[]>([])
   const [administratorPlayerId, setAdministratorPlayerId] = useState("")
@@ -265,6 +267,19 @@ export function AdminPanel({ apiBase, sessionToken, playerId, playerName }: Prop
       setError(caught instanceof Error ? caught.message : "Could not load administration data.")
     } finally { setLoading(false) }
   }, [apiBase, sessionToken])
+
+  const loadPortalFeatureSignals = useCallback(async () => {
+    try {
+      const payload = await adminFetch<{ featureHealth?: PortalFeatureSignals }>(apiBase, sessionToken, "/api/organization/context")
+      setPortalFeatureSignals(payload.featureHealth)
+    } catch {
+      setPortalFeatureSignals(undefined)
+    }
+  }, [apiBase, sessionToken])
+
+  useEffect(() => {
+    if (tab === "portal-features") void loadPortalFeatureSignals()
+  }, [tab, loadPortalFeatureSignals])
 
   const loadMemberDetail = useCallback(async (id: string) => {
     setSelectedMemberId(id)
@@ -598,7 +613,7 @@ const loadPrivateLiveDiagnostics = useCallback(async () => {
 
     {tab === "portal-features" && <div className="admin-section-stack">
       <div className="admin-section-heading"><div><h2>Portal feature inventory</h2><p>Review every current module, data boundary, tenant limitation, platform control, and tracked roadmap item. Runtime readiness is shown for your active faction.</p></div></div>
-      <OrganizationAdminPanel apiBase={apiBase} sessionToken={sessionToken} playerId={playerId} playerName={playerName} embedded initialTab="features" />
+      <PortalFeatureCatalog signals={portalFeatureSignals} />
     </div>}
 
     {tab === "organizations" && <div className="admin-section-stack">
