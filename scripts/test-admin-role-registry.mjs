@@ -142,6 +142,13 @@ assert.match(worker, /loadOrganizationCredential\(env, run\.factionId, "torn"\)/
 assert.match(worker, /for \(const factionId of factionIds\)/)
 assert.match(worker, /tenantFeatureGate: true/)
 assert.match(worker, /this portal module is still limited to the original Naughty Souls tenant/i)
+const organizationHandlerStart = worker.indexOf("async function handleOrganizationRequest")
+const organizationHandlerEnd = worker.indexOf("async function handleAdminRequest", organizationHandlerStart)
+const organizationHandler = worker.slice(organizationHandlerStart, organizationHandlerEnd)
+assert.ok(organizationHandlerStart >= 0 && organizationHandlerEnd > organizationHandlerStart)
+assert.doesNotMatch(organizationHandler, /COUNT\\(\\*\\) FROM (halloween_collection_jobs|christmas_town_collection_jobs|gym_training_collection_jobs)/,
+  "organization context must not scan platform-wide personal-history tables for cross-tenant aggregates")
+assert.match(organizationHandler, /Gym training history is member-private/)
 const organizationCredentialGetStart = worker.indexOf('if (url.pathname === "/api/organization/credentials" && request.method === "GET")')
 const organizationCredentialGetEnd = worker.indexOf('if (url.pathname === "/api/organization/credentials" && request.method === "POST")', organizationCredentialGetStart)
 const organizationCredentialGet = worker.slice(organizationCredentialGetStart, organizationCredentialGetEnd)
