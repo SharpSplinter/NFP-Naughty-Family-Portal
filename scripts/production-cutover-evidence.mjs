@@ -1,4 +1,4 @@
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import process from "node:process";
 
 const ACCOUNT_ID = "6c03b978ed9a59adc3f61c715bdad45c";
@@ -114,10 +114,12 @@ async function main() {
 
   const ledger = ledgerPayload?.[0]?.results ?? [];
   const appliedNames = ledger.map((row) => String(row.name));
-  assert(appliedNames.includes("0040_global_star_income_buffers.sql"), "Production D1 ledger does not show migration 0040.");
-  assert(!appliedNames.includes("0041_global_company_rank_count.sql"), "Migration 0041 is already applied; re-evaluate the deployment plan.");
-  assert(appliedNames.length === 45, `Expected 45 applied migrations through 0040; received ${appliedNames.length}.`);
-  assert(readFileSync("migrations/auth/0041_global_company_rank_count.sql", "utf8").trim().length > 0, "Pending migration 0041 is missing or empty from the release tree.");
+  const releaseMigrationNames = readdirSync("migrations/auth").filter((name) => name.endsWith(".sql")).sort();
+  assert(appliedNames.includes("0041_global_company_rank_count.sql"), "Production D1 ledger does not show the already-applied 0041 global company rank baseline.");
+  const unknownAppliedMigrations = appliedNames.filter((name) => !releaseMigrationNames.includes(name));
+  assert(unknownAppliedMigrations.length === 0, `Production D1 ledger contains migration(s) missing from the release tree: ${unknownAppliedMigrations.join(", ")}.`);
+  const pendingMigrations = releaseMigrationNames.filter((name) => !appliedNames.includes(name));
+  const latestAppliedMigration = appliedNames.at(-1) ?? null;
 
   const usageRecords = usagePayload ?? [];
   const insightRowsRead = usageRecords.reduce((sum, row) => sum + Number(row.rows_read ?? 0), 0);
@@ -181,8 +183,8 @@ async function main() {
     database: {
       id: DATABASE_ID,
       applied_migration_count: appliedNames.length,
-      latest_applied_migration: "0040_global_star_income_buffers.sql",
-      pending_migration: "0041_global_company_rank_count.sql",
+      latest_applied_migration: latestAppliedMigration,
+      pending_migrations: pendingMigrations,
       time_travel_bookmark: bookmarkValue,
     },
     usage: {
@@ -226,7 +228,7 @@ async function main() {
     "",
     `- Captured at: ${report.generated_at}`,
     `- D1 Time Travel bookmark: \`${bookmarkValue}\``,
-    `- D1 migration ledger: ${appliedNames.length} applied through 0040; 0041 is pending`,
+    `- D1 migration ledger: ${appliedNames.length} applied through ${latestAppliedMigration ?? "no migrations"}; ${pendingMigrations.length} release migration(s) pending${pendingMigrations.length ? `: ${pendingMigrations.join(", ")}` : ""}`,
     `- Account-wide D1 rows read: ${rowsRead.toLocaleString("en-US")} / 4,000,000 cutover stop; 100,000-row reserve preserved`,
     `- Account-wide D1 rows written: ${rowsWritten.toLocaleString("en-US")} / 100,000 daily limit; below the 95,000 urgent threshold`,
     "- Production Worker Queue binding and both consumer configurations match wrangler.toml.",
