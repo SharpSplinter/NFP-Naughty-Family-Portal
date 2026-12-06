@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { OrganizationAdminPanel } from "./organization-admin-panel"
 
-type AdminTab = "overview" | "organizations" | "members" | "private-live" | "data-governance" | "administrators" | "operations" | "history" | "settings" | "weekly-boundaries" | "audit"
+type AdminTab = "overview" | "portal-features" | "organizations" | "members" | "private-live" | "data-governance" | "administrators" | "operations" | "history" | "settings" | "weekly-boundaries" | "audit"
 type AdminSettings = { maintenanceMode: boolean; manualRefreshEnabled: boolean; historyImportEnabled: boolean }
 type AdminWeeklyRunDiagnostic = {
   runId: string
@@ -557,18 +557,27 @@ const loadPrivateLiveDiagnostics = useCallback(async () => {
   const metrics = (overview?.metrics || {}) as Record<string, unknown>
   const historyStats = (historySummary?.stats || {}) as Record<string, unknown>
   const filteredAutomationRuns = useMemo(() => automationStatusFilter === "all" ? automationRuns : automationRuns.filter((run) => run.status === automationStatusFilter), [automationRuns, automationStatusFilter])
-  const tabItems: Array<{ key: AdminTab; label: string; icon: string }> = [
-    { key: "overview", label: "Overview", icon: "◫" },
-    { key: "organizations", label: "Organizations & APIs", icon: "♜" },
-    { key: "members", label: "Members", icon: "♙" },
-    { key: "private-live", label: "Private Live", icon: "◉" },
-    { key: "data-governance", label: "Data & Consent", icon: "◈" },
-    { key: "administrators", label: "Global Administrators", icon: "♛" },
-    { key: "operations", label: "Operations", icon: "↻" },
-    { key: "history", label: "History & Backups", icon: "▤" },
-    { key: "settings", label: "Global Settings", icon: "⚙" },
-    { key: "weekly-boundaries", label: "Weekly Boundaries", icon: "◷" },
-    { key: "audit", label: "Audit Log", icon: "≡" },
+  const tabGroups: Array<{ label: string; items: Array<{ key: AdminTab; label: string; icon: string }> }> = [
+    { label: "Workspace", items: [
+      { key: "overview", label: "Overview", icon: "◫" },
+      { key: "portal-features", label: "Portal Features", icon: "▦" },
+    ] },
+    { label: "Organization", items: [
+      { key: "organizations", label: "Organizations & APIs", icon: "♜" },
+      { key: "members", label: "Members", icon: "♙" },
+      { key: "data-governance", label: "Data & Consent", icon: "◈" },
+    ] },
+    { label: "Operations", items: [
+      { key: "private-live", label: "Private Live", icon: "◉" },
+      { key: "operations", label: "Operations", icon: "↻" },
+      { key: "weekly-boundaries", label: "Weekly Boundaries", icon: "◷" },
+    ] },
+    { label: "Platform controls", items: [
+      { key: "administrators", label: "Global Administrators", icon: "♛" },
+      { key: "history", label: "History & Backups", icon: "▤" },
+      { key: "settings", label: "Global Settings", icon: "⚙" },
+      { key: "audit", label: "Audit Log", icon: "≡" },
+    ] },
   ]
 
   return <div className="admin-console">
@@ -580,7 +589,17 @@ const loadPrivateLiveDiagnostics = useCallback(async () => {
     {actionsArmed && <p className="admin-armed-note"><strong>Administrative actions enabled for this panel session.</strong> High-impact actions still require confirmation.</p>}
     {error && <div className="error-banner" role="alert">{error}</div>}
     {notice && <div className="admin-notice" role="status">{notice}</div>}
-    <nav className="admin-tabs" aria-label="Administration sections">{tabItems.map((item) => <button key={item.key} type="button" aria-current={tab === item.key ? "page" : undefined} className={tab === item.key ? "admin-tab active" : "admin-tab"} onClick={() => setTab(item.key)}><span aria-hidden="true">{item.icon}</span>{item.label}</button>)}</nav>
+    <nav className="admin-tab-groups" aria-label="Administration sections">
+      {tabGroups.map(group => <section className="admin-tab-group" key={group.label}>
+        <h2>{group.label}</h2>
+        <div>{group.items.map(item => <button key={item.key} type="button" aria-current={tab === item.key ? "page" : undefined} className={tab === item.key ? "admin-tab active" : "admin-tab"} onClick={() => setTab(item.key)}><span aria-hidden="true">{item.icon}</span>{item.label}</button>)}</div>
+      </section>)}
+    </nav>
+
+    {tab === "portal-features" && <div className="admin-section-stack">
+      <div className="admin-section-heading"><div><h2>Portal feature inventory</h2><p>Review every current module, data boundary, tenant limitation, platform control, and tracked roadmap item. Runtime readiness is shown for your active faction.</p></div></div>
+      <OrganizationAdminPanel apiBase={apiBase} sessionToken={sessionToken} playerId={playerId} playerName={playerName} embedded initialTab="features" />
+    </div>}
 
     {tab === "organizations" && <div className="admin-section-stack">
       <div className="admin-section-heading"><div><h2>Organization & faction integrations</h2><p>Configure faction or alliance ownership, link sister factions, and maintain encrypted server-side Torn and TornStats credentials. Organization roles do not grant global platform administration.</p></div></div>
