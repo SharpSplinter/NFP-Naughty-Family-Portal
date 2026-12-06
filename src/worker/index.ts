@@ -6658,7 +6658,11 @@ async function handleOrganizationRequest(
       ]
       const registrationResults = db.batch
         ? await db.batch(registrationStatements)
-        : await Promise.all(registrationStatements.map((statement) => statement.run()))
+        : await (async () => {
+          const results = []
+          for (const statement of registrationStatements) results.push(await statement.run())
+          return results
+        })()
       const factionRegistrationResult = registrationResults[registrationStatements.length - 1] as { meta?: { changes?: number } } | undefined
       if (Number(factionRegistrationResult?.meta?.changes ?? 0) < 1) {
         await db.prepare("DELETE FROM organizations WHERE organization_id = ?").bind(organizationId).run()
