@@ -14,6 +14,9 @@ const sourceFiles = [
   "src/lib/company/star-income-buffers.ts",
   "src/lib/company/types.ts",
   "src/lib/torn/client.ts",
+  "src/lib/tornstats/client.ts",
+  "src/lib/faction-performance/battle-stats.ts",
+  "src/lib/faction-performance/ranked-wars.ts",
   "src/lib/torn/personalstats.ts",
   "src/lib/faction-performance/collector.ts",
   "src/lib/faction-performance/activity.ts",
@@ -65,6 +68,7 @@ try {
   const { TornApiClient, TornApiClientError } = require(join(temp, "lib/torn/client.js"))
   const { parseTornStatsUserResponse, TornStatsApiClient } = require(join(temp, "lib/tornstats/client.js"))
   const { calculateWeeklyBattleStats, rankBattleStatsMembers } = require(join(temp, "lib/faction-performance/battle-stats.js"))
+  const { parseRankedWarHistory, parseRankedWarReport, buildRankedWarMatrix } = require(join(temp, "lib/faction-performance/ranked-wars.js"))
   const { isGymTrainingLog } = require(join(temp, "lib/gym-training/logs.js"))
   const { classifyFactionInactivity } = require(join(temp, "lib/faction-performance/activity.js"))
   const {
@@ -327,6 +331,65 @@ try {
     assert.deepEqual(ranked.map(member => [member.name, member.currentRank]), [
       ["Alpha", 1], ["Bravo", 1], ["Charlie", 3], ["Delta", null],
     ])
+  })
+
+
+  await test("ranked-war history parser normalizes latest wars and limits the matrix to twenty", () => {
+    const wars = parseRankedWarHistory({
+      rankedwars: [
+        { id: 101, start: 1796000000, end: 1796100000 },
+        { id: 102, start: 1796200000, end: 1796300000 },
+        { id: 103, start: 1796400000, end: 1796500000 },
+      ],
+    }, 2)
+    assert.deepEqual(wars.map(war => war.warId), ["103", "102"])
+    assert.equal(wars[0].endedAt, 1796500000)
+  })
+
+  await test("ranked-war report parser extracts only Naughty Souls member hit counts", () => {
+    const war = { warId: "9001", startedAt: 1796000000, endedAt: 1796100000 }
+    const parsed = parseRankedWarReport({
+      rankedwarreport: {
+        factions: {
+          "8317": {
+            name: "Naughty Souls",
+            members: {
+              "111": { name: "Alpha", level: 100, attacks: 17, score: 900 },
+              "222": { name: "Bravo", level: 90, attacks: 0, score: 0 },
+            },
+          },
+          "9999": {
+            name: "Opposition",
+            members: { "333": { name: "Opponent", level: 100, attacks: 25, score: 1000 } },
+          },
+        },
+      },
+    }, "8317", war)
+    assert.equal(parsed.opponentFactionName, "Opposition")
+    assert.deepEqual(parsed.members.map(member => [member.userId, member.name, member.hits]), [
+      ["111", "Alpha", 17], ["222", "Bravo", 0],
+    ])
+  })
+
+  await test("ranked-war matrix builds hit-last-5/10 totals and preserves unknown per-war cells", () => {
+    const reports = Array.from({ length: 12 }, (_, index) => ({
+      war: { warId: String(1200 - index), startedAt: 1796000000 - index, endedAt: 1796100000 - index },
+      opponentFactionName: "Rival " + index,
+      members: [{
+        userId: "111", name: "Alpha", level: 100, hits: index + 1, score: 10,
+      }],
+    }))
+    reports[1].members.push({ userId: "222", name: "Bravo", level: 90, hits: 0, score: 0 })
+    const matrix = buildRankedWarMatrix(reports)
+    const alpha = matrix.members.find(member => member.userId === "111")
+    const bravo = matrix.members.find(member => member.userId === "222")
+    assert.equal(matrix.wars.length, 12)
+    assert.equal(alpha.hitsLast5, 15)
+    assert.equal(alpha.hitsLast10, 55)
+    assert.equal(bravo.hitsLast5, 0)
+    assert.equal(bravo.hitsLast5KnownWars, 1)
+    assert.equal(bravo.hitsByWar["1199"], 0)
+    assert.equal(bravo.hitsByWar["1200"], null)
   })
 
   await test("Worker D1 accounting meters first/all/run/batch statement metadata", async () => {
