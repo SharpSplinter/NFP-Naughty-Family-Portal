@@ -135,7 +135,7 @@ assert.match(worker, /loadOrganizationCredential\(env, run\.factionId, "tornstat
 assert.match(worker, /loadOrganizationCredential\(env, run\.factionId, "torn"\)/)
 assert.match(worker, /for \(const factionId of factionIds\)/)
 assert.match(worker, /tenantFeatureGate: true/)
-assert.match(worker, /This portal module is still limited to the original Naughty Souls tenant/)
+assert.match(worker, /this portal module is still limited to the original Naughty Souls tenant/i)
 const organizationCredentialGetStart = worker.indexOf('if (url.pathname === "/api/organization/credentials" && request.method === "GET")')
 const organizationCredentialGetEnd = worker.indexOf('if (url.pathname === "/api/organization/credentials" && request.method === "POST")', organizationCredentialGetStart)
 const organizationCredentialGet = worker.slice(organizationCredentialGetStart, organizationCredentialGetEnd)
