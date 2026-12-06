@@ -344,6 +344,7 @@ type FactionReferenceWeeklyMember = {
   name: string
   position?: string | null
   metrics?: Record<string, number | null>
+  previousRanks?: Record<string, number | null>
   startingNetworth?: number | null
   endingNetworth?: number | null
   networth?: number | null
