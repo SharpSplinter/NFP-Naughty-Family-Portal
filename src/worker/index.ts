@@ -4100,6 +4100,7 @@ async function syncFactionDirectorDirectory(
   complete: boolean
   processedPlayerIds: string[]
   failedPlayerIds: string[]
+  retryablePlayerIds: string[]
   failureCategories: Record<string, number>
 }> {
   const client = createTornApiClient(env, apiKey, "faction-directory-refresh")
@@ -4144,6 +4145,7 @@ async function syncFactionDirectorDirectory(
   let pending = 0
   let failedMemberCount = 0
   const failedPlayerIds: string[] = []
+  const retryablePlayerIds: string[] = []
   const failureCategories: Record<string, number> = {}
 
   for (const { item, id } of members) {
@@ -4194,6 +4196,9 @@ async function syncFactionDirectorDirectory(
       failedPlayerIds.push(id)
       const category = factionDirectoryFailureCategory(error)
       failureCategories[category] = (failureCategories[category] ?? 0) + 1
+      if (["rate_limited", "upstream_error", "timeout", "worker_subrequest_limit", "request_failed"].includes(category)) {
+        retryablePlayerIds.push(id)
+      }
       if (deferFailureRetry) {
         // Keep this attempt timestamp so the next roster batch advances; failed
         // IDs are collected and retried explicitly once the first pass completes.
@@ -4225,7 +4230,7 @@ async function syncFactionDirectorDirectory(
   const rows = await db.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache WHERE faction_id = '8317' AND is_director = 1 ORDER BY company_type ASC, weekly_income DESC").all()
   return {
     processed, pending: pendingCount, directors: rows.results ?? [], memberCount, invalidMemberCount,
-    failedMemberCount, complete, processedPlayerIds, failedPlayerIds, failureCategories,
+    failedMemberCount, complete, processedPlayerIds, failedPlayerIds, retryablePlayerIds, failureCategories,
   }
 }
 
@@ -4284,6 +4289,7 @@ type ScheduledWeeklyFactionDirectoryPayload = {
   memberCount: number
   invalidMemberCount: number
   failedPlayerIds: string[]
+  retryablePlayerIds: string[]
   retryRemainingIds: string[]
   retryFailedPlayerIds: string[]
   failureCategories: Record<string, number>
@@ -4311,8 +4317,7 @@ async function finishScheduledWeeklyFactionDirectoryRefresh(
 ): Promise<void> {
   const db = requireDb(env)
   const now = new Date().toISOString()
-  const failedIds = payload.phase === "retry" ? payload.retryFailedPlayerIds : payload.failedPlayerIds
-  const failedCount = failedIds.length
+  const failedCount = payload.failedPlayerIds.length
   const categorySummary = Object.entries(payload.failureCategories)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([category, count]) => `${category}=${count}`)
@@ -4383,6 +4388,7 @@ async function startScheduledWeeklyFactionDirectoryRefresh(
     memberCount: batch.memberCount,
     invalidMemberCount: batch.invalidMemberCount,
     failedPlayerIds: batch.failedPlayerIds,
+    retryablePlayerIds: batch.retryablePlayerIds,
     retryRemainingIds: [],
     retryFailedPlayerIds: [],
     failureCategories: batch.failureCategories,
@@ -4449,6 +4455,7 @@ async function continueScheduledWeeklyFactionDirectoryRefresh(env: WorkerEnv, jo
     payload.memberCount = batch.memberCount
     payload.invalidMemberCount = batch.invalidMemberCount
     payload.failedPlayerIds = mergePlayerIds(payload.failedPlayerIds, batch.failedPlayerIds)
+    payload.retryablePlayerIds = mergePlayerIds(payload.retryablePlayerIds, batch.retryablePlayerIds)
     payload.failureCategories = mergeFailureCategories(payload.failureCategories, batch.failureCategories)
 
     if (batch.pending > 0) {
@@ -4466,11 +4473,15 @@ async function continueScheduledWeeklyFactionDirectoryRefresh(env: WorkerEnv, jo
       await finishScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
       return
     }
-    if (payload.failedPlayerIds.length > 0) {
+    if (payload.retryablePlayerIds.length > 0) {
       payload.phase = "retry"
-      payload.retryRemainingIds = payload.failedPlayerIds.slice()
+      payload.retryRemainingIds = payload.retryablePlayerIds.slice()
       payload.retryFailedPlayerIds = []
       await enqueueScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
+      return
+    }
+    if (payload.failedPlayerIds.length > 0) {
+      await finishScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
       return
     }
     await finishScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
@@ -4494,8 +4505,9 @@ async function continueScheduledWeeklyFactionDirectoryRefresh(env: WorkerEnv, jo
     await finishScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
     return
   }
-  payload.failedPlayerIds = []
-  payload.pending = 0
+  const permanentFailures = payload.failedPlayerIds.filter((id) => !payload.retryablePlayerIds.includes(id))
+  payload.failedPlayerIds = mergePlayerIds(permanentFailures, payload.retryFailedPlayerIds)
+  payload.pending = payload.failedPlayerIds.length
   await finishScheduledWeeklyFactionDirectoryRefresh(env, jobId, payload)
 }
 
