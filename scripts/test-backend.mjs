@@ -253,7 +253,8 @@ try {
     assert.deepEqual(parsed.battleStats, { strength: 1000, defense: 2000, speed: 3000, dexterity: 4000, total: 10000 })
     assert.equal(parsed.spyType, "faction-share")
     assert.equal(parsed.spyDifference, "18 hours ago")
-    assert.equal(parsed.spyTimestampSeconds, 1796500000)
+    assert.equal(parsed.spyTimestampSeconds, null)
+    assert.equal(parsed.spyAgeSeconds, 18 * 60 * 60)
     assert.equal(parsed.personalStatsTimestampSeconds, 1796499000)
     assert.deepEqual(parsed.personalStats, [
       { label: "Attacks Won", amount: 3210, difference: -9 },
