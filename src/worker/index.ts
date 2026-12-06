@@ -3650,6 +3650,11 @@ async function handleGlobalRankingQueueBatch(batch: { messages: QueueMessage[]; 
       const runId = typeof body.runId === "string" ? body.runId : ""
       const halloweenJobId = typeof body.jobId === "string" ? body.jobId : ""
       const liveSnapshotJobId = typeof body.jobId === "string" ? body.jobId : ""
+      if (body.kind === FACTION_DIRECTOR_WEEKLY_QUEUE_KIND && halloweenJobId) {
+        await markScheduledWeeklyFactionDirectoryRefreshFailed(env, halloweenJobId, "scheduled weekly faction-directory refresh exhausted its background queue retries.")
+        message.ack()
+        continue
+      }
       if (body.kind === FACTION_DIRECTOR_ADMIN_QUEUE_KIND && halloweenJobId) {
         await markAdminFactionDirectoryRefreshFailed(env, halloweenJobId, "Faction directory refresh exhausted its background queue retries.")
         message.ack()
@@ -3692,6 +3697,17 @@ async function handleGlobalRankingQueueBatch(batch: { messages: QueueMessage[]; 
     const runId = typeof body.runId === "string" ? body.runId : ""
     const halloweenJobId = typeof body.jobId === "string" ? body.jobId : ""
     const liveSnapshotJobId = typeof body.jobId === "string" ? body.jobId : ""
+    if (body.kind === FACTION_DIRECTOR_WEEKLY_QUEUE_KIND && halloweenJobId) {
+      try {
+        await continueScheduledWeeklyFactionDirectoryRefresh(env, halloweenJobId)
+        message.ack()
+      } catch {
+        // Let Cloudflare Queue retries and the DLQ record terminal failures.
+        const attempts = Math.max(1, Number(message.attempts ?? 1))
+        message.retry({ delaySeconds: Math.min(120, attempts * 30) })
+      }
+      continue
+    }
     if (body.kind === FACTION_DIRECTOR_ADMIN_QUEUE_KIND && halloweenJobId) {
       try {
         await continueAdminFactionDirectoryRefresh(env, halloweenJobId)
