@@ -28,24 +28,23 @@ const displayLabels: Record<PersonalStatsHistoricalName, string> = {
   victaken: "Vicodin Taken",
 }
 
+// The existing four-hour Torn public-stats collector already records the
+// 18 drugs/items/refill/networth metrics. These are the additional leaderboard
+// fields we need to verify against TornStats' default set or fetch from Torn.
 const requiredAliasGroups = [
-  ["xanaxtaken", "xantaken"],
-  ["lsdtaken"],
-  ["overdoses", "overdosed"],
-  ["alcoholused"],
-  ["boostersused"],
-  ["energydrinksused", "energydrinkused", "ecans"],
-  ["refills", "energyrefills"],
-  ["statenhancersused", "statenhancers"],
-  ["networth"],
+  ["activityhours", "activitytime", "hoursofactivity"],
+  ["activedaysstreak", "consecutivedaysactive", "activedays"],
   ["attackswon"],
   ["defendswon", "defenseswon", "defenceswon"],
+  ["respectgained", "respectearned", "attackrespect"],
+  ["rankedwarhits", "rankedwarattacks", "rankedhits"],
+  ["mugs", "mugged", "attacksmug"],
   ["traveltime", "travelhours", "hourswhiletraveling"],
   ["bloodbags", "bloodbagsused"],
   ["crimes", "criminaloffences"],
   ["organisedcrimes", "organizedcrimes", "ocs"],
   ["busts"],
-  ["raceswon"],
+  ["raceswon", "racewins"],
 ] as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -99,9 +98,14 @@ function flattenNumericStats(
     if (typeof child === "number" && Number.isFinite(child) && child >= 0) {
       const fullPath = [...path, key].join(".").toLowerCase()
       const specialPathLabels: Record<string, string> = {
+        "activity.hours": "Activity Hours",
+        "activity.days": "Active Days",
+        "activitystreak.days": "Active Days Streak",
         "attacks.won": "Attacks Won",
         "attacks.defends": "Defends Won",
         "attacks.mugged": "Mugs",
+        "attacks.respect": "Respect Gained",
+        "attacks.ranked_war_hits": "Ranked War Hits",
         "travel.time": "Travel Time",
         "bloodbags.used": "Blood Bags",
         "crimes.total": "Crimes",
