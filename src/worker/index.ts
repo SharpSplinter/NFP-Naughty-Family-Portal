@@ -4043,44 +4043,93 @@ async function persistCompleteFactionRankingSnapshot(db: D1Database): Promise<bo
   return true
 }
 
-async function syncFactionDirectorDirectory(env: WorkerEnv, apiKey: string, limit = 20, forceRefresh = false, forceRefreshAll = false): Promise<{ processed: number; pending: number; directors: Record<string, unknown>[]; memberCount: number; invalidMemberCount: number; failedMemberCount: number; complete: boolean }> {
+function factionDirectoryFailureCategory(error: unknown): string {
+  if (error instanceof TornApiClientError) {
+    if (error.status === 429 || [5, 8, 14].includes(error.code ?? -1)) return "rate_limited"
+    if (error.status === 401 || error.code === 2) return "invalid_key"
+    if (error.status === 403 || [3, 7, 16, 18].includes(error.code ?? -1)) return "permission_denied"
+    if (error.status >= 500 || [9, 15, 17].includes(error.code ?? -1)) return "upstream_error"
+  }
+  const message = error instanceof Error ? error.message : ""
+  if (/too many subrequests/i.test(message)) return "worker_subrequest_limit"
+  if (/timeout|timed out/i.test(message)) return "timeout"
+  return "request_failed"
+}
+
+async function syncFactionDirectorDirectory(
+  env: WorkerEnv,
+  apiKey: string,
+  limit = 20,
+  forceRefresh = false,
+  forceRefreshAll = false,
+  deferCompletion = false,
+  deferFailureRetry = false,
+  targetPlayerIds?: string[],
+): Promise<{
+  processed: number
+  pending: number
+  directors: Record<string, unknown>[]
+  memberCount: number
+  invalidMemberCount: number
+  failedMemberCount: number
+  complete: boolean
+  processedPlayerIds: string[]
+  failedPlayerIds: string[]
+  failureCategories: Record<string, number>
+}> {
   const client = createTornApiClient(env, apiKey, "faction-directory-refresh")
   const memberPayload = await client.getFactionMembers()
-  if (!(Array.isArray(memberPayload.members) || isRecord(memberPayload.members))) throw new Error("Torn did not return a valid faction member roster.")
+  if (!(Array.isArray(memberPayload.members) || isRecord(memberPayload.members))) {
+    throw new Error("Torn did not return a valid faction member roster.")
+  }
   const rawMembers = Array.isArray(memberPayload.members) ? memberPayload.members : Object.values(memberPayload.members as Record<string, unknown>)
   const db = requireDb(env)
-  const cachedRows = await db.prepare("SELECT player_id, checked_at FROM faction_member_cache WHERE faction_id = '8317'").all<{ player_id: string; checked_at: string | null }>()
+  const cachedRows = await db.prepare("SELECT player_id, checked_at FROM faction_member_cache WHERE faction_id = '8317'")
+    .all<{ player_id: string; checked_at: string | null }>()
   const checkedAtByPlayer = new Map<string, string | null>()
   for (const row of cachedRows.results ?? []) checkedAtByPlayer.set(row.player_id, row.checked_at)
+
+  const requestedIds = targetPlayerIds ? new Set(targetPlayerIds) : null
   let invalidMemberCount = 0
-  const members = rawMembers.flatMap((item) => {
+  const allMembers = rawMembers.flatMap((item) => {
     if (!isRecord(item)) { invalidMemberCount += 1; return [] }
     const id = positiveId(item.id ?? item.user_id)
     if (!id) { invalidMemberCount += 1; return [] }
     return [{ item, id }]
   })
+  const rosterIds = new Set(allMembers.map((member) => member.id))
+  const members = requestedIds
+    ? allMembers.filter((member) => requestedIds.has(member.id))
+    : allMembers
+  // A member who left the faction between the first pass and targeted retry is
+  // no longer eligible for a director lookup, so mark that retry target terminal.
+  const processedPlayerIds: string[] = requestedIds
+    ? Array.from(requestedIds).filter((id) => !rosterIds.has(id))
+    : []
   const checkedAtForPlayer = (id: string): number => {
     const checkedAt = checkedAtByPlayer.get(id)
     const timestamp = checkedAt ? Date.parse(checkedAt) : 0
     return Number.isFinite(timestamp) ? timestamp : 0
   }
-  // Always continue with never-checked/oldest-checked members first. Forced manual
-  // refreshes use a short de-duplication window so repeated 35-member batches
-  // advance through the roster instead of restarting at its first page.
   members.sort((left, right) => checkedAtForPlayer(left.id) - checkedAtForPlayer(right.id))
+
   const now = Date.now()
   const freshnessWindowMs = forceRefresh ? 15 * 60 * 1000 : 12 * 60 * 60 * 1000
   let processed = 0
   let pending = 0
   let failedMemberCount = 0
+  const failedPlayerIds: string[] = []
+  const failureCategories: Record<string, number> = {}
+
   for (const { item, id } of members) {
     const name = typeof item.name === "string" ? item.name : `Player #${id}`
     const checked = checkedAtForPlayer(id)
     if (!forceRefreshAll && checked && now - checked < freshnessWindowMs) continue
     if (processed >= limit) { pending += 1; continue }
     processed += 1
+    processedPlayerIds.push(id)
     const checkedAt = new Date().toISOString()
-    checkedAtByPlayer.set(String(id), checkedAt)
+    checkedAtByPlayer.set(id, checkedAt)
     try {
       const jobPayload = await client.getUserJobFor(id)
       const job = isRecord(jobPayload.job) ? jobPayload.job : {}
@@ -4091,13 +4140,14 @@ async function syncFactionDirectorDirectory(env: WorkerEnv, apiKey: string, limi
           .bind(id, name, checkedAt, asJson(jobPayload), checkedAt).run()
         continue
       }
+
       const companyId = positiveId(job.id ?? job.company_id)!
       let profile: unknown = null
       try {
         profile = await client.getCompanyProfileById(companyId)
       } catch (error) {
         if (forceRefresh) throw error
-        // Keep job-derived company identity if profile access is temporarily unavailable during routine sync.
+        // Routine refreshes may retain job-derived identity when profile access is unavailable.
       }
       const root = companyProfileRoot(profile)
       if (forceRefresh && (typeof root.rating !== "number" || !Number.isFinite(root.rating))) {
@@ -4114,27 +4164,44 @@ async function syncFactionDirectorDirectory(env: WorkerEnv, apiKey: string, limi
       const weeklyIncome = typeof income.weekly === "number" ? income.weekly : null
       await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, company_id, company_name, company_type, company_type_id, company_rating, daily_income, weekly_income, job_json, profile_json, updated_at) VALUES (?, ?, '8317', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, checked_at = excluded.checked_at, is_director = 1, company_id = excluded.company_id, company_name = excluded.company_name, company_type = excluded.company_type, company_type_id = excluded.company_type_id, company_rating = excluded.company_rating, daily_income = excluded.daily_income, weekly_income = excluded.weekly_income, job_json = excluded.job_json, profile_json = COALESCE(excluded.profile_json, faction_member_cache.profile_json), updated_at = excluded.updated_at")
         .bind(id, name, checkedAt, companyId, companyName, companyType, companyTypeId, rating, dailyIncome, weeklyIncome, asJson(jobPayload), profile === null ? null : asJson(profile), checkedAt).run()
-    } catch {
+    } catch (error) {
       failedMemberCount += 1
-      // Preserve the prior director cache and its checked_at timestamp. A failed
-      // Torn request must remain eligible for a retry on the next scheduled run.
-      await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, updated_at) VALUES (?, ?, '8317', NULL, 0, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, updated_at = excluded.updated_at")
-        .bind(id, name, checkedAt).run()
+      failedPlayerIds.push(id)
+      const category = factionDirectoryFailureCategory(error)
+      failureCategories[category] = (failureCategories[category] ?? 0) + 1
+      if (deferFailureRetry) {
+        // Keep this attempt timestamp so the next roster batch advances; failed
+        // IDs are collected and retried explicitly once the first pass completes.
+        await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, updated_at) VALUES (?, ?, '8317', ?, 0, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, checked_at = excluded.checked_at, updated_at = excluded.updated_at")
+          .bind(id, name, checkedAt, checkedAt).run()
+      } else {
+        // Keep a failed member eligible for a later refresh without erasing an
+        // existing director record (including its previously confirmed company).
+        await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, updated_at) VALUES (?, ?, '8317', NULL, 0, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, updated_at = excluded.updated_at")
+          .bind(id, name, checkedAt).run()
+      }
     }
   }
+
   const pendingCount = Math.max(pending + failedMemberCount, 0)
   const memberCount = rawMembers.length - invalidMemberCount
-  const complete = memberCount > 0 && pendingCount === 0 && invalidMemberCount === 0
+  const complete = !deferCompletion && memberCount > 0 && pendingCount === 0 && invalidMemberCount === 0
   const completedAt = new Date().toISOString()
   if (memberCount > 0 && invalidMemberCount === 0) {
-    const currentIds = rawMembers.flatMap((item) => isRecord(item) ? [positiveId(item.id ?? item.user_id)] : []).filter((id): id is string => id !== null)
-    await db.prepare("UPDATE faction_member_cache SET is_director = 0, company_id = NULL, company_name = NULL, company_type = NULL, company_type_id = NULL, company_rating = NULL, daily_income = NULL, weekly_income = NULL, profile_json = NULL WHERE faction_id = '8317' AND player_id NOT IN (SELECT value FROM json_each(?))").bind(asJson(currentIds)).run()
+    const currentIds = rawMembers.flatMap((item) => isRecord(item) ? [positiveId(item.id ?? item.user_id)] : [])
+      .filter((id): id is string => id !== null)
+    await db.prepare("UPDATE faction_member_cache SET is_director = 0, company_id = NULL, company_name = NULL, company_type = NULL, company_type_id = NULL, company_rating = NULL, daily_income = NULL, weekly_income = NULL, profile_json = NULL WHERE faction_id = '8317' AND player_id NOT IN (SELECT value FROM json_each(?))")
+      .bind(asJson(currentIds)).run()
   }
-  await db.prepare("CREATE TABLE IF NOT EXISTS faction_directory_sync_state (faction_id TEXT PRIMARY KEY, checked_at TEXT NOT NULL, member_count INTEGER NOT NULL, processed_count INTEGER NOT NULL, pending_count INTEGER NOT NULL, invalid_member_count INTEGER NOT NULL DEFAULT 0, complete INTEGER NOT NULL CHECK (complete IN (0, 1)))").run()
-  await db.prepare("INSERT INTO faction_directory_sync_state (faction_id, checked_at, member_count, processed_count, pending_count, invalid_member_count, complete) VALUES ('8317', ?, ?, ?, ?, ?, ?) ON CONFLICT(faction_id) DO UPDATE SET checked_at = excluded.checked_at, member_count = excluded.member_count, processed_count = excluded.processed_count, pending_count = excluded.pending_count, invalid_member_count = excluded.invalid_member_count, complete = excluded.complete").bind(completedAt, memberCount, processed, pendingCount, invalidMemberCount, complete ? 1 : 0).run()
-  await persistCompleteFactionRankingSnapshot(db).catch(() => false)
+  await db.prepare("CREATE TABLE IF NOT EXISTS faction_directory_sync_state (faction_id TEXT PRIMARY KEY, checked_at TEXT NOT NULL, member_count INTEGER NOT NULL CHECK (member_count >= 0), processed_count INTEGER NOT NULL CHECK (processed_count >= 0), pending_count INTEGER NOT NULL CHECK (pending_count >= 0), invalid_member_count INTEGER NOT NULL DEFAULT 0 CHECK (invalid_member_count >= 0), complete INTEGER NOT NULL CHECK (complete IN (0, 1)))").run()
+  await db.prepare("INSERT INTO faction_directory_sync_state (faction_id, checked_at, member_count, processed_count, pending_count, invalid_member_count, complete) VALUES ('8317', ?, ?, ?, ?, ?, ?) ON CONFLICT(faction_id) DO UPDATE SET checked_at = excluded.checked_at, member_count = excluded.member_count, processed_count = excluded.processed_count, pending_count = excluded.pending_count, invalid_member_count = excluded.invalid_member_count, complete = excluded.complete")
+    .bind(completedAt, memberCount, processed, pendingCount, invalidMemberCount, complete ? 1 : 0).run()
+  if (!deferCompletion) await persistCompleteFactionRankingSnapshot(db).catch(() => false)
   const rows = await db.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache WHERE faction_id = '8317' AND is_director = 1 ORDER BY company_type ASC, weekly_income DESC").all()
-  return { processed, pending: pendingCount, directors: rows.results ?? [], memberCount, invalidMemberCount, failedMemberCount, complete }
+  return {
+    processed, pending: pendingCount, directors: rows.results ?? [], memberCount, invalidMemberCount,
+    failedMemberCount, complete, processedPlayerIds, failedPlayerIds, failureCategories,
+  }
 }
 
 async function captureWeeklyFactionStarCounts(env: WorkerEnv, capturedAt = new Date().toISOString()): Promise<void> {
