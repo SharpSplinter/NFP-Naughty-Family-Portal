@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS faction_battle_stats_collection_runs (
   updated_at TEXT NOT NULL
 );
 
+ALTER TABLE faction_battle_stats_collection_runs
+  ADD COLUMN faction_personal_stats_json TEXT;
+ALTER TABLE faction_battle_stats_collection_runs
+  ADD COLUMN faction_personal_stats_fetched_at TEXT;
+
 CREATE INDEX IF NOT EXISTS faction_battle_stats_runs_status_idx
   ON faction_battle_stats_collection_runs(status, boundary_at DESC);
 
