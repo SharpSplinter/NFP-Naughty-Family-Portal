@@ -1111,7 +1111,7 @@ async function markFactionBattleStatsRunFailed(env: WorkerEnv, runId: string, su
 async function runFactionBattleStatsCollectionImpl(env: WorkerEnv, runId: string): Promise<void> {
   const db = requireDb(env)
   const run = await db.prepare(
-    "SELECT run_id AS runId, faction_id AS factionId, boundary_at AS boundaryAt, target_user_ids_json AS targetUserIdsJson, next_index AS nextIndex, available_count AS availableCount, partial_count AS partialCount, unavailable_count AS unavailableCount, status, last_enqueued_at AS lastEnqueuedAt FROM faction_battle_stats_collection_runs WHERE run_id = ?"
+    "SELECT run_id AS runId, faction_id AS factionId, boundary_at AS boundaryAt, target_user_ids_json AS targetUserIdsJson, next_index AS nextIndex, available_count AS availableCount, partial_count AS partialCount, unavailable_count AS unavailableCount, status, last_enqueued_at AS lastEnqueuedAt, faction_personal_stats_json AS factionPersonalStatsJson, faction_personal_stats_fetched_at AS factionPersonalStatsFetchedAt FROM faction_battle_stats_collection_runs WHERE run_id = ?"
   ).bind(runId).first<FactionBattleStatsRunRow>()
   if (!run || ["completed", "partial", "failed"].includes(run.status)) return
   const apiKey = env.TORNSTATS_API_KEY?.trim()
@@ -1139,6 +1139,50 @@ async function runFactionBattleStatsCollectionImpl(env: WorkerEnv, runId: string
   ).bind(now, now, runId).run()
 
   const client = new TornStatsApiClient({ apiKey, baseUrl: env.TORNSTATS_API_BASE_URL })
+  let factionPersonalStats = new Map<string, TornStatsFactionMemberPersonalData>()
+  if (run.factionPersonalStatsJson) {
+    try {
+      const parsed: unknown = JSON.parse(run.factionPersonalStatsJson)
+      if (isRecord(parsed)) {
+        for (const [userId, value] of Object.entries(parsed)) {
+          if (!/^[1-9]\d*$/.test(userId) || !isRecord(value)) continue
+          const personalStats = Array.isArray(value.personalStats)
+            ? value.personalStats.filter((stat): stat is TornStatsPersonalStat =>
+              isRecord(stat) && typeof stat.label === "string" && typeof stat.amount === "number" &&
+              Number.isFinite(stat.amount) && (stat.difference === null || typeof stat.difference === "number"),
+            )
+            : []
+          factionPersonalStats.set(userId, {
+            userId,
+            memberName: typeof value.memberName === "string" ? value.memberName : null,
+            personalStats,
+            personalStatsTimestampSeconds: typeof value.personalStatsTimestampSeconds === "number"
+              ? value.personalStatsTimestampSeconds : null,
+          })
+        }
+      }
+    } catch {
+      throw new Error("Stored TornStats faction personal-stat snapshot is malformed.")
+    }
+  }
+
+  // One faction-spy request supplies a fixed default personal-stat set for the
+  // whole roster. Its member-specific timestamp is inside each personalstats
+  // object. Persist this response once per four-hour snapshot run so Queue
+  // pagination never refetches the same faction payload.
+  if (!run.factionPersonalStatsJson) {
+    const factionPayload = await client.getFactionSpy(run.factionId)
+    factionPersonalStats = parseTornStatsFactionSpyResponse(factionPayload, run.factionId)
+    const fetchedAt = new Date().toISOString()
+    await db.prepare(
+      "UPDATE faction_battle_stats_collection_runs SET faction_personal_stats_json = ?, faction_personal_stats_fetched_at = ?, updated_at = ? WHERE run_id = ?"
+    ).bind(asJson(Object.fromEntries(factionPersonalStats)), fetchedAt, fetchedAt, runId).run()
+  }
+
+  const serviceApiKey = workerServiceTornApiKey(env)
+  const tornClient = serviceApiKey
+    ? createTornApiClient(env, serviceApiKey, "faction-tornstats-personalstats-fallback")
+    : null
   const startIndex = Math.max(0, Number(run.nextIndex) || 0)
   const endIndex = Math.min(targetUserIds.length, startIndex + TORNSTATS_MEMBERS_PER_QUEUE_MESSAGE)
   const pageRows: Array<{
@@ -1151,22 +1195,91 @@ async function runFactionBattleStatsCollectionImpl(env: WorkerEnv, runId: string
 
   for (let index = startIndex; index < endIndex; index += 1) {
     const userId = targetUserIds[index]
+    const factionMember = factionPersonalStats.get(userId) ?? null
     let data: TornStatsUserData | null = null
     let status: "available" | "stale" | "freshness_unknown" | "personal_only" | "unavailable" | "error" = "unavailable"
     let errorStatus: number | null = null
     try {
       data = await client.getUserData(userId)
-      if (data?.battleStats) {
-        status = data.spyAgeSeconds === null
-          ? "freshness_unknown"
-          : data.spyAgeSeconds > TORNSTATS_MAX_SPY_AGE_SECONDS ? "stale" : "available"
-      } else status = data?.personalStats.length ? "personal_only" : "unavailable"
     } catch (error) {
       if (error instanceof TornStatsApiError && (error.retryable || error.status === 401)) throw error
       errorStatus = error instanceof TornStatsApiError ? error.status : null
       status = "error"
     }
-    pageRows.push({ userId, data, status, errorStatus, collectedAt: new Date().toISOString() })
+
+    const nowSeconds = Math.floor(Date.now() / 1000)
+    const factionTimestamp = factionMember?.personalStatsTimestampSeconds ?? null
+    const compareTimestamp = data?.personalStatsTimestampSeconds ?? null
+    let personalStats = mergeTornStatsPersonalStats([
+      {
+        personalStats: factionMember?.personalStats ?? [],
+        timestampSeconds: factionTimestamp,
+      },
+      {
+        personalStats: data?.personalStats ?? [],
+        timestampSeconds: compareTimestamp,
+      },
+    ])
+    let personalStatsTimestamps = [factionTimestamp, compareTimestamp]
+
+    // TornStats spy/user only includes the comparison fields enabled by the
+    // API-key owner's profile settings. If those results are stale, or the
+    // combined fresh sources still omit a required leaderboard stat, fetch
+    // public Torn personal stats for this member only.
+    if (shouldFallbackToTornPersonalStats(personalStats, personalStatsTimestamps, nowSeconds) && tornClient) {
+      try {
+        const publicStatsPayload = await tornClient.getUserPersonalStatsFor(userId, { kind: "all" })
+        const fallback = parseTornV2PublicPersonalStats(publicStatsPayload)
+        personalStats = mergeTornStatsPersonalStats([
+          { personalStats, timestampSeconds: null },
+          { personalStats: fallback.personalStats, timestampSeconds: fallback.timestampSeconds },
+        ])
+        personalStatsTimestamps = [...personalStatsTimestamps, fallback.timestampSeconds]
+      } catch (error) {
+        if (error instanceof TornApiClientError && (error.status === 429 || error.status >= 500)) throw error
+        errorStatus = error instanceof TornApiClientError ? error.status : errorStatus
+      }
+    }
+
+    const latestPersonalStatsTimestamp = personalStatsTimestamps
+      .filter((value): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0)
+      .reduce<number | null>((latest, value) => latest === null || value > latest ? value : latest, null)
+    const fallbackMissingGroups = missingRequiredPersonalStatGroups(personalStats, nowSeconds)
+    const personalStatsNeedFallback = shouldFallbackToTornPersonalStats(personalStats, personalStatsTimestamps, nowSeconds)
+    const anyPersonalStats = personalStats.length > 0
+
+    if (data?.battleStats) {
+      status = data.spyAgeSeconds === null
+        ? "freshness_unknown"
+        : data.spyAgeSeconds > TORNSTATS_MAX_SPY_AGE_SECONDS ? "stale" : "available"
+    } else if (anyPersonalStats) {
+      status = "personal_only"
+    } else if (status !== "error") {
+      status = "unavailable"
+    }
+
+    const enrichedData: TornStatsUserData | null = data || anyPersonalStats
+      ? {
+        userId,
+        memberName: data?.memberName ?? factionMember?.memberName ?? null,
+        battleStats: data?.battleStats ?? null,
+        spyType: data?.spyType ?? null,
+        spyDifference: data?.spyDifference ?? null,
+        spyTimestampSeconds: data?.spyTimestampSeconds ?? null,
+        spyAgeSeconds: data?.spyAgeSeconds ?? null,
+        personalStats,
+        personalStatsTimestampSeconds: latestPersonalStatsTimestamp,
+      }
+      : null
+    if (personalStatsNeedFallback && !tornClient && errorStatus === null) errorStatus = 503
+
+    pageRows.push({
+      userId,
+      data: enrichedData,
+      status,
+      errorStatus,
+      collectedAt: new Date().toISOString(),
+    })
     if (index + 1 < endIndex) await new Promise(resolve => setTimeout(resolve, TORNSTATS_REQUEST_INTERVAL_MS))
   }
 
@@ -1189,7 +1302,7 @@ async function runFactionBattleStatsCollectionImpl(env: WorkerEnv, runId: string
     collectedAt, status, errorStatus,
   ))
   statements.push(db.prepare(
-    "UPDATE faction_battle_stats_collection_runs SET next_index = ?, available_count = available_count + ?, partial_count = partial_count + ?, unavailable_count = unavailable_count + ?, status = ?, completed_at = CASE WHEN ? IN ('completed', 'partial') THEN ? ELSE completed_at END, last_error = CASE WHEN ? = 'partial' THEN 'Some faction members have no usable TornStats spy data or returned only personal stats.' ELSE last_error END, updated_at = ? WHERE run_id = ? AND status IN ('queued', 'running')"
+    "UPDATE faction_battle_stats_collection_runs SET next_index = ?, available_count = available_count + ?, partial_count = partial_count + ?, unavailable_count = unavailable_count + ?, status = ?, completed_at = CASE WHEN ? IN ('completed', 'partial') THEN ? ELSE completed_at END, last_error = CASE WHEN ? = 'partial' THEN 'Some faction members have stale or unavailable spy/personal-stat data.' ELSE last_error END, updated_at = ? WHERE run_id = ? AND status IN ('queued', 'running')"
   ).bind(nextIndex, availableCount, partialCount, unavailableCount, nextStatus, nextStatus, updatedAt, nextStatus, updatedAt, runId))
   if (db.batch) await db.batch(statements)
   else for (const statement of statements) await statement.run()
