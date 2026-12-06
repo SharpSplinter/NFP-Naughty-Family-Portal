@@ -78,3 +78,41 @@ export function calculateWeeklyBattleStats(
     status: "complete",
   }
 }
+
+export type RankedBattleStatsMember = WeeklyBattleStatsResult & {
+  name: string
+  position: string | null
+  currentRank: number | null
+  previousRank: number | null
+}
+
+export function rankBattleStatsMembers(
+  members: Array<WeeklyBattleStatsResult & { name: string; position: string | null }>,
+  metric: "totalGained" | "percentageGained",
+): RankedBattleStatsMember[] {
+  const valueFor = (member: WeeklyBattleStatsResult): number | null => metric === "totalGained"
+    ? member.gained?.total ?? null
+    : member.percentageGained
+  const sorted = members.filter(member => valueFor(member) !== null)
+    .sort((a, b) => Number(valueFor(b)) - Number(valueFor(a)) || a.name.localeCompare(b.name))
+  const ranks = new Map<string, number>()
+  let previousValue: number | null = null
+  let previousRank = 0
+  sorted.forEach((member, index) => {
+    const value = Number(valueFor(member))
+    const rank = previousValue === value ? previousRank : index + 1
+    ranks.set(member.userId, rank)
+    previousValue = value
+    previousRank = rank
+  })
+  return members.map(member => ({
+    ...member,
+    currentRank: ranks.get(member.userId) ?? null,
+    previousRank: null,
+  })).sort((a, b) => {
+    if (a.currentRank === null && b.currentRank === null) return a.name.localeCompare(b.name)
+    if (a.currentRank === null) return 1
+    if (b.currentRank === null) return -1
+    return a.currentRank - b.currentRank || a.name.localeCompare(b.name)
+  })
+}
