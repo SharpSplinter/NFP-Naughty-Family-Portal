@@ -1,5 +1,3 @@
-import type { BattleStatsValues } from "./battle-stats-types"
-
 export type TornStatsBattleValues = {
   strength: number
   defense: number
