@@ -16,12 +16,15 @@ with tempfile.TemporaryDirectory() as temp:
     migrations = root / "migrations"
     migrations.mkdir()
     sql = root / "restored.sql"
+    repository_migrations = Path(__file__).resolve().parents[1] / "migrations" / "auth"
 
-    # Model production after migrations 0038, 0039, and 0040 have been applied:
-    # 17 historical ledger entries + migrations 0013-0040 = 45 entries.
+    # Model the current production backup: 17 legacy entries plus migrations
+    # 0013-0041 are applied (46 entries); 0042 and 0043 are pending.
     statements = [
         "PRAGMA defer_foreign_keys=TRUE;",
         "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);",
+        "CREATE TABLE players (player_id TEXT PRIMARY KEY, player_name TEXT NOT NULL);",
+        "INSERT INTO players (player_id, player_name) VALUES ('351311', 'Naughty Souls Owner');",
         "CREATE TABLE companies (id INTEGER PRIMARY KEY, company_name TEXT NOT NULL);",
         "INSERT INTO companies (id, company_name) VALUES (1, 'Company A'), (2, 'Company B');",
         "CREATE TABLE archive_children (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES archive_parents(id));",
@@ -37,29 +40,38 @@ with tempfile.TemporaryDirectory() as temp:
         statements.append("INSERT INTO d1_migrations (name) VALUES ('base_migration_%02d.sql');" % index)
     sql.write_text("\n".join(statements) + "\n", encoding="utf-8")
 
-    for number in range(13, 42):
-        if number == 13:
-            body = "ALTER TABLE companies ADD COLUMN notes TEXT;"
-        elif number == 14:
-            body = "CREATE TABLE migration_child (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, FOREIGN KEY(company_id) REFERENCES companies(id));"
-        elif number == 38:
-            body = "CREATE TABLE global_company_rank_snapshot_meta_fixture (id INTEGER PRIMARY KEY);"
-        elif number == 39:
-            body = "DROP TABLE IF EXISTS discord_alert_poll_history; DROP TABLE IF EXISTS discord_alert_poll_health;"
-        elif number == 40:
-            body = (
-                "CREATE TABLE global_star_income_buffers (reporting_day TEXT NOT NULL, company_type_id INTEGER NOT NULL, "
-                "star_rating REAL NOT NULL, min_weekly_income REAL NOT NULL, max_weekly_income REAL NOT NULL, "
-                "company_count INTEGER NOT NULL, PRIMARY KEY(reporting_day, company_type_id, star_rating));"
-                "\nCREATE TABLE global_star_income_buffer_snapshots (reporting_day TEXT PRIMARY KEY);"
-            )
-        elif number == 41:
-            body = "ALTER TABLE global_company_rank_snapshots ADD COLUMN company_type_count INTEGER NOT NULL DEFAULT 0 CHECK (company_type_count >= 0);"
+    for number in range(13, 44):
+        if number in (42, 43):
+            filename = {
+                42: "0042_tornstats_battlestats.sql",
+                43: "0043_organization_faction_registry.sql",
+            }[number]
+            source = repository_migrations / filename
+            assert source.is_file(), f"Expected checked-in migration {filename}."
+            (migrations / filename).write_bytes(source.read_bytes())
         else:
-            body = f"CREATE TABLE migration_test_{number} (id INTEGER PRIMARY KEY);"
-        filename = f"{number:04d}_fixture.sql"
-        (migrations / filename).write_text(body + "\n", encoding="utf-8")
-        if number < 41:
+            if number == 13:
+                body = "ALTER TABLE companies ADD COLUMN notes TEXT;"
+            elif number == 14:
+                body = "CREATE TABLE migration_child (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, FOREIGN KEY(company_id) REFERENCES companies(id));"
+            elif number == 38:
+                body = "CREATE TABLE global_company_rank_snapshot_meta_fixture (id INTEGER PRIMARY KEY);"
+            elif number == 39:
+                body = "DROP TABLE IF EXISTS discord_alert_poll_history; DROP TABLE IF EXISTS discord_alert_poll_health;"
+            elif number == 40:
+                body = (
+                    "CREATE TABLE global_star_income_buffers (reporting_day TEXT NOT NULL, company_type_id INTEGER NOT NULL, "
+                    "star_rating REAL NOT NULL, min_weekly_income REAL NOT NULL, max_weekly_income REAL NOT NULL, "
+                    "company_count INTEGER NOT NULL, PRIMARY KEY(reporting_day, company_type_id, star_rating));"
+                    "\nCREATE TABLE global_star_income_buffer_snapshots (reporting_day TEXT PRIMARY KEY);"
+                )
+            elif number == 41:
+                body = "ALTER TABLE global_company_rank_snapshots ADD COLUMN company_type_count INTEGER NOT NULL DEFAULT 0 CHECK (company_type_count >= 0);"
+            else:
+                body = f"CREATE TABLE migration_test_{number} (id INTEGER PRIMARY KEY);"
+            filename = f"{number:04d}_fixture.sql"
+            (migrations / filename).write_text(body + "\n", encoding="utf-8")
+        if number < 42:
             with sql.open("a", encoding="utf-8") as stream:
                 stream.write("INSERT INTO d1_migrations (name) VALUES ('" + filename + "');\n")
 
@@ -68,14 +80,14 @@ with tempfile.TemporaryDirectory() as temp:
 
     result = module.replay_backup(sql, migrations, sql_hash)
     assert result["result"] == "success"
-    assert result["starting_migration_count"] == 45
-    assert result["final_migration_count"] == 46
-    assert result["replayed_migrations"] == ["0041_fixture.sql"]
+    assert result["starting_migration_count"] == 46
+    assert result["final_migration_count"] == 48
+    assert result["replayed_migrations"] == ["0042_tornstats_battlestats.sql", "0043_organization_faction_registry.sql"]
     assert result["preserved_existing_tables"] == result["starting_application_table_count"]
     assert result["row_count_decreases"] == 0
     assert result["foreign_key_violations"] == 0
 
-    # Every previously applied migration through 0040 must be present.
+    # Every previously applied migration through 0041 must be present.
     missing_prior_sql = original_sql.replace(
         "INSERT INTO d1_migrations (name) VALUES ('0039_fixture.sql');\n", ""
     )
@@ -87,9 +99,9 @@ with tempfile.TemporaryDirectory() as temp:
     except RuntimeError as error:
         assert "missing previously applied migrations" in str(error)
 
-    # Migration 0041 must be pending exactly once.
+    # Migration 0042 must be pending exactly once.
     sql.write_text(
-        original_sql + "INSERT INTO d1_migrations (name) VALUES ('0041_fixture.sql');\n",
+        original_sql + "INSERT INTO d1_migrations (name) VALUES ('0042_tornstats_battlestats.sql');\n",
         encoding="utf-8",
     )
     already_applied_hash = hashlib.sha256(sql.read_bytes()).hexdigest()
@@ -97,11 +109,11 @@ with tempfile.TemporaryDirectory() as temp:
         module.replay_backup(sql, migrations, already_applied_hash)
         raise AssertionError("Expected an already-applied migration to be rejected.")
     except RuntimeError as error:
-        assert "Expected only migration 0041 to be pending" in str(error)
+        assert "Expected only migrations 0042 and 0043 to be pending" in str(error)
 
     # The additive migration may not reduce rows in a retained table.
     sql.write_text(original_sql, encoding="utf-8")
-    target = migrations / "0041_fixture.sql"
+    target = migrations / "0042_tornstats_battlestats.sql"
     original_target = target.read_text(encoding="utf-8")
     target.write_text(
         "DELETE FROM companies;\n"
@@ -136,6 +148,6 @@ with tempfile.TemporaryDirectory() as temp:
         assert "SHA-256 did not match" in str(error)
 
 print(
-    "PASS local production-backup migration replay harness: 45-entry current ledger through 0040, "
-    "only 0041 pending, additive schema preservation, integrity, foreign keys, and checksum guard."
+    "PASS local production-backup migration replay harness: 46-entry current ledger through 0041, "
+    "actual 0042/0043 migrations replayed, additive schema preservation, integrity, foreign keys, and checksum guard."
 )
