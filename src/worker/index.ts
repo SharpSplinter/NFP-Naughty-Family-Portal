@@ -9407,11 +9407,10 @@ export default {
             }
           })
           return {
-            userId: String(member.userId),
+            ...result,
             name: member.name ?? "Unknown member",
             position: member.position,
             level: member.level,
-            ...result,
             personalStats,
             personalStatsStartCount: startPersonal.length,
             personalStatsEndCount: endPersonal.length,
