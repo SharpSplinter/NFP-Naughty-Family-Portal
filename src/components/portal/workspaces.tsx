@@ -354,7 +354,7 @@ type FactionReferenceBattleMember = {
   position?: string | null
   gained?: { total: number } | null
   percentageGained: number | null
-  personalStats?: Array<{ label: string; amount: number; difference: number | null; weeklyChange: number | null }>
+  personalStats?: Array<{ label: string; amount: number; difference: number | null; weeklyChange: number | null; previousWeeklyChange: number | null }>
   source?: { startingCollectionStatus?: string; endingCollectionStatus?: string }
 }
 type FactionReferenceRankedWar = {
@@ -550,6 +550,27 @@ function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToke
       ? battleRanks?.totalGained
       : metric.source === "battlePercent" ? battleRanks?.percentageGained : null
     const previousMap = new Map((previousRanks ?? []).map(row => [row.userId, row.previousRank]))
+    if (metric.source === "personal") {
+      const previousValues = allMembers.map(member => {
+        const wanted = new Set((metric.aliases ?? []).map(factionReferenceNormalize))
+        const found = (member.battle?.personalStats ?? []).find(stat => wanted.has(factionReferenceNormalize(stat.label)))
+        return { userId: member.userId, value: found?.previousWeeklyChange ?? null, name: member.name }
+      }).filter(row => row.value !== null)
+        .sort((a, b) => Number(b.value) - Number(a.value) || a.name.localeCompare(b.name))
+      let previousValue: number | null = null
+      let previousRank = 0
+      previousValues.forEach((row, index) => {
+        const value = Number(row.value)
+        const rank = previousValue === value ? previousRank : index + 1
+        previousMap.set(row.userId, rank)
+        previousValue = value
+        previousRank = rank
+      })
+    } else if (metric.source === "weekly" && metric.weeklyKey) {
+      for (const member of allMembers) previousMap.set(member.userId, member.weekly?.previousRanks?.[metric.weeklyKey] ?? null)
+    } else if (metric.source === "networthPercent") {
+      for (const member of allMembers) previousMap.set(member.userId, member.weekly?.previousRanks?.networthPercent ?? null)
+    }
     const filtered = measured.filter(row => !search.trim() ||
       row.name.toLowerCase().includes(search.trim().toLowerCase()) || row.userId.includes(search.trim()))
     return filtered.sort((a, b) => {
