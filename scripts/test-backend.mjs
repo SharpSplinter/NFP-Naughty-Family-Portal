@@ -263,12 +263,13 @@ try {
     assert.equal(parsed.spyTimestampSeconds, null)
     assert.equal(parsed.spyAgeSeconds, 18 * 60 * 60)
     assert.equal(parsed.personalStatsTimestampSeconds, 1796499000)
-    assert.deepEqual(parsed.personalStats, [
+    assert.deepEqual(parsed.personalStats.map(({ label, amount, difference }) => ({ label, amount, difference })), [
       { label: "Attacks Won", amount: 3210, difference: -9 },
       { label: "Stat Enhancers Used", amount: 3, difference: null },
       { label: "Travel Time", amount: 123456, difference: 7 },
       { label: "Xanax Taken", amount: 812, difference: 14 },
     ])
+    assert.ok(parsed.personalStats.every(stat => stat.source === "compare" && stat.timestampSeconds === 1796499000))
   })
 
   await test("TornStats parser preserves personal stats when the spy section is unavailable", () => {
@@ -282,7 +283,9 @@ try {
       },
     }, "123456")
     assert.equal(parsed.battleStats, null)
-    assert.deepEqual(parsed.personalStats, [{ label: "Xanax Taken", amount: 100, difference: 2 }])
+    assert.deepEqual(parsed.personalStats.map(({ label, amount, difference }) => ({ label, amount, difference })), [
+      { label: "Xanax Taken", amount: 100, difference: 2 },
+    ])
   })
 
   await test("TornStats user lookup uses the documented v2 spy endpoint and preserves its returned data", async () => {
