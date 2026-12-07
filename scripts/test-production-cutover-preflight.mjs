@@ -16,7 +16,8 @@ assert.doesNotMatch(restoreWorkflow, /environment:\s+name: production-automation
   "The offline restore rehearsal must use repository secrets without an environment approval gate.");
 assert.doesNotMatch(backupWorkflow, /environment:\s+name: production-automation/,
   "The encrypted backup preparation job must not require production deployment approval.");
-assert.match(backupWorkflow, /secrets\.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON/);
+assert.match(backupWorkflow, /secrets\.GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN/);
+assert.doesNotMatch(backupWorkflow, /secrets\.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON/, "Production backup uploads must authenticate as the personal Gmail Drive owner.");
 assert.match(backupWorkflow, /vars\.PRODUCTION_D1_BACKUP_DRIVE_FOLDER_ID/);
 assert.match(backupWorkflow, /uploadType=resumable/);
 assert.match(backupWorkflow, /resumable media upload/);
