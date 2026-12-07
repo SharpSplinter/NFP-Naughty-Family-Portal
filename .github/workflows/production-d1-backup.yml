@@ -160,17 +160,16 @@ jobs:
               raise SystemExit("Encrypted archive changed before Drive upload.")
           boundary = "nfp-" + uuid.uuid4().hex
           metadata = {"name": f"production-d1-backup-{run_id}.sql.gpg", "mimeType": "application/octet-stream", "parents": [folder]}
-          body = (f"--{boundary}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n".encode()
+          body = (f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode()
                   + json.dumps(metadata, separators=(",", ":")).encode()
-                  + f"\\r\\n--{boundary}\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n".encode()
-                  + data + f"\\r\\n--{boundary}--\\r\\n".encode())
+                  + f"\r\n--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n".encode()
+                  + data + f"\r\n--{boundary}--\r\n".encode())
           req = urllib.request.Request("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,webViewLink,parents", data=body, method="POST", headers={"Authorization": "Bearer " + token, "Content-Type": f"multipart/related; boundary={boundary}"})
           try:
               with urllib.request.urlopen(req, timeout=180) as response:
                   created = json.load(response)
           except urllib.error.HTTPError as exc:
-              detail = exc.read(2048).decode("utf-8", "replace")
-              raise SystemExit(f"Google Drive upload failed (HTTP {exc.code}); confirm the service account has Editor access to the backup folder. {detail}")
+              raise SystemExit(f"Google Drive upload failed (HTTP {exc.code}); confirm the service account has Editor access to the backup folder and that the Drive API is enabled.")
           file_id = created.get("id")
           if not file_id:
               raise SystemExit("Google Drive upload response omitted the file ID.")
@@ -187,10 +186,10 @@ jobs:
               raise SystemExit("Google Drive read-back verification failed: downloaded archive bytes do not match the uploaded archive.")
           link = verified.get("webViewLink") or f"https://drive.google.com/file/d/{file_id}/view"
           with open(output, "a", encoding="utf-8") as out:
-              out.write(f"drive_file_id={file_id}\\n")
-              out.write(f"drive_web_view_link={link}\\n")
-              out.write(f"archive_sha256={downloaded_sha}\\n")
-              out.write(f"archive_bytes={len(downloaded)}\\n")
+              out.write(f"drive_file_id={file_id}\n")
+              out.write(f"drive_web_view_link={link}\n")
+              out.write(f"archive_sha256={downloaded_sha}\n")
+              out.write(f"archive_bytes={len(downloaded)}\n")
           print("Encrypted backup uploaded to the configured private Drive folder; metadata and downloaded bytes verified.")
           PY
 
