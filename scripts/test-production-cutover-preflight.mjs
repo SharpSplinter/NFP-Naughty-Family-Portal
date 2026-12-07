@@ -18,7 +18,10 @@ assert.doesNotMatch(backupWorkflow, /environment:\s+name: production-automation/
   "The encrypted backup preparation job must not require production deployment approval.");
 assert.match(backupWorkflow, /secrets\.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON/);
 assert.match(backupWorkflow, /vars\.PRODUCTION_D1_BACKUP_DRIVE_FOLDER_ID/);
-assert.match(backupWorkflow, /uploadType=multipart/);
+assert.match(backupWorkflow, /uploadType=resumable/);
+assert.match(backupWorkflow, /resumable media upload/);
+assert.match(backupWorkflow, /google_status/);
+assert.match(backupWorkflow, /reasons/);
 assert.match(backupWorkflow, /read-back verification failed/);
 assert.match(restoreWorkflow, /google-drive/);
 assert.match(restoreWorkflow, /secrets\.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON/);
