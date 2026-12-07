@@ -2,6 +2,12 @@ name: Live browser and authenticated API validation
 
 on:
   workflow_dispatch:
+    inputs:
+      validate_admin_surface:
+        description: Validate the organization first-use Admin screen with an isolated mocked member session (run after Pages publication)
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
     paths:
@@ -46,82 +52,119 @@ jobs:
         run: |
           npm install --no-save playwright
           npx playwright install --with-deps chromium
-      - name: Validate live Pages sites in Chromium
+      - name: Validate live portal and current sign-in experience in Chromium
+        env:
+          VALIDATE_ADMIN_SURFACE: ${{ inputs.validate_admin_surface }}
         shell: bash
         run: |
           node --input-type=module <<'NODE'
           import { chromium } from 'playwright';
-          const urls = ['https://naughtyfamily.pages.dev/'];
+          const url = 'https://naughtyfamily.pages.dev/';
           const browser = await chromium.launch({ headless: true });
           let failed = false;
           try {
-            for (const url of urls) {
-              const page = await browser.newPage();
-              const pageErrors = [];
-              const consoleErrors = [];
-              const failedRequests = [];
-              const badResponses = [];
-              page.on('pageerror', () => pageErrors.push('uncaught page error'));
-              page.on('console', (message) => {
-                if (message.type() === 'error') consoleErrors.push(message.text().slice(0, 240));
-              });
-              page.on('requestfailed', (request) => {
-                if (['document', 'script', 'stylesheet', 'xhr', 'fetch'].includes(request.resourceType())) {
-                  failedRequests.push(`${request.resourceType()} ${new URL(request.url()).pathname}: ${request.failure()?.errorText ?? 'request failed'}`.slice(0, 240));
-                }
-              });
-              page.on('response', (response) => {
-                const request = response.request();
-                if (response.status() >= 400 && ['document', 'script', 'stylesheet', 'xhr', 'fetch'].includes(request.resourceType())) {
-                  badResponses.push(`${response.status()} ${request.resourceType()} ${new URL(response.url()).pathname}`.slice(0, 240));
-                }
-              });
-              const response = await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 }).catch(() => null);
-              const status = response?.status() ?? 0;
-              const title = await page.title().catch(() => '');
-              const rootExists = await page.locator('#root, [data-reactroot], main').count().catch(() => 0);
-              console.log(`BROWSER ${new URL(url).host} -> HTTP ${status}; title=${JSON.stringify(title)}; appRoot=${rootExists > 0}; pageErrors=${pageErrors.length}; consoleErrors=${consoleErrors.length}; failedRequests=${failedRequests.length}; badResponses=${badResponses.length}`);
-              for (const detail of [...consoleErrors, ...failedRequests, ...badResponses]) console.error(`BROWSER DETAIL ${new URL(url).host}: ${detail}`);
-              if (!response?.ok() || !title || rootExists < 1 || pageErrors.length || consoleErrors.length || failedRequests.length || badResponses.length) failed = true;
-              await page.close();
-            }
-
-            // Isolate the live frontend from account data and test the owner-only control with a mocked session.
-            const adminPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
-            await adminPage.addInitScript(() => localStorage.setItem('ncd_session', 'admin-elevation-ui-smoke'));
-            await adminPage.route('https://naughtyfamily-api.kboone801.workers.dev/**', async (route) => {
-              const pathname = new URL(route.request().url()).pathname;
-              if (pathname === '/api/auth/session') {
-                return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ player: { id: '351311', name: 'Admin UI Smoke Test' }, isAdmin: false, adminElevatedUntil: null, key: { saved: true }, company: { isDirector: false, key: { saved: false }, needsSecondaryKey: true } }) });
-              }
-              if (pathname === '/api/me/companies') {
-                return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ companies: [] }) });
-              }
-              if (pathname === '/api/auth/admin/elevate') {
-                return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'Administrator sign-in failed.' }) });
-              }
-              return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Isolated UI smoke test' }) });
+            const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+            const pageErrors = [];
+            const consoleErrors = [];
+            const failedRequests = [];
+            const badResponses = [];
+            page.on('pageerror', () => pageErrors.push('uncaught page error'));
+            page.on('console', (message) => {
+              if (message.type() === 'error') consoleErrors.push(message.text().slice(0, 240));
             });
-            const adminResponse = await adminPage.goto('https://naughtyfamily.pages.dev/', { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => null);
-            const unlockButton = adminPage.getByRole('button', { name: 'Unlock administration' });
-            await unlockButton.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
-            const unlockVisible = await unlockButton.isVisible().catch(() => false);
-            const unlockBox = await unlockButton.boundingBox().catch(() => null);
-            const unlockWithinViewport = !!unlockBox && unlockBox.x >= 0 && unlockBox.y >= 0 && unlockBox.x + unlockBox.width <= 390 && unlockBox.y + unlockBox.height <= 844;
-            let diagnosticFallbackVisible = false;
-            if (adminResponse?.ok() && unlockVisible && unlockWithinViewport) {
-              await unlockButton.click();
-              await adminPage.locator('#admin-username').fill('diagnostic-smoke-user');
-              await adminPage.locator('#admin-password').fill('Smoke!Password8');
-              await adminPage.getByRole('button', { name: 'Verify and unlock' }).click();
-              const alert = adminPage.getByRole('alert');
-              await alert.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
-              const alertText = await alert.textContent().catch(() => '');
-              diagnosticFallbackVisible = alertText.includes('The API did not return an owner-only diagnostic.');
+            page.on('requestfailed', (request) => {
+              if (['document', 'script', 'stylesheet', 'xhr', 'fetch'].includes(request.resourceType())) {
+                failedRequests.push(`${request.resourceType()} ${new URL(request.url()).pathname}: ${request.failure()?.errorText ?? 'request failed'}`.slice(0, 240));
+              }
+            });
+            page.on('response', (response) => {
+              const request = response.request();
+              if (response.status() >= 400 && ['document', 'script', 'stylesheet', 'xhr', 'fetch'].includes(request.resourceType())) {
+                badResponses.push(`${response.status()} ${request.resourceType()} ${new URL(response.url()).pathname}`.slice(0, 240));
+              }
+            });
+            const response = await page.goto(url, { waitUntil: 'networkidle', timeout: 45000 }).catch(() => null);
+            const status = response?.status() ?? 0;
+            const title = await page.title().catch(() => '');
+            const rootExists = await page.locator('#root, [data-reactroot], main').count().catch(() => 0);
+            const loginHeading = page.getByRole('heading', { name: 'Naughty Family Portal' });
+            const loginInput = page.locator('#login-api-key');
+            const signInButton = page.getByRole('button', { name: /Sign in securely/ });
+            const demoButton = page.getByRole('button', { name: /Explore the demo dashboard/ });
+            const loginVisible = await loginHeading.isVisible().catch(() => false);
+            const keyInputVisible = await loginInput.isVisible().catch(() => false);
+            const signInVisible = await signInButton.isVisible().catch(() => false);
+            const demoVisible = await demoButton.isVisible().catch(() => false);
+            console.log(`BROWSER ${new URL(url).host} -> HTTP ${status}; title=${JSON.stringify(title)}; appRoot=${rootExists > 0}; pageErrors=${pageErrors.length}; consoleErrors=${consoleErrors.length}; failedRequests=${failedRequests.length}; badResponses=${badResponses.length}`);
+            console.log(`PORTAL sign-in smoke -> heading=${loginVisible}; keyInput=${keyInputVisible}; signIn=${signInVisible}; demo=${demoVisible}; viewport=390x844`);
+            for (const detail of [...consoleErrors, ...failedRequests, ...badResponses]) console.error(`BROWSER DETAIL ${new URL(url).host}: ${detail}`);
+            if (!response?.ok() || !title || rootExists < 1 || !loginVisible || !keyInputVisible || !signInVisible || !demoVisible || pageErrors.length || consoleErrors.length || failedRequests.length || badResponses.length) failed = true;
+            await page.close();
+
+            if (process.env.VALIDATE_ADMIN_SURFACE === 'true') {
+              // This isolated mock validates first-use organization administration without using real member data or credentials.
+              const adminPage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+              await adminPage.addInitScript(() => localStorage.setItem('ncd_session', 'isolated-organization-admin-ui-smoke'));
+              await adminPage.route('https://naughtyfamily-api.kboone801.workers.dev/**', async (route) => {
+                const pathname = new URL(route.request().url()).pathname;
+                if (pathname === '/api/auth/session') {
+                  return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                      player: { id: '351311', name: 'Admin UI Smoke Test' },
+                      isAdmin: false,
+                      canManageOrganization: true,
+                      organizationSetupRequired: false,
+                      setupRequired: false,
+                      key: { saved: true },
+                    }),
+                  });
+                }
+                if (pathname === '/api/me/portal-consent') {
+                  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ required: false }) });
+                }
+                if (pathname === '/api/me/companies') {
+                  return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ companies: [] }) });
+                }
+                if (pathname === '/api/organization/context') {
+                  return route.fulfill({
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({
+                      setupRequired: true,
+                      currentFaction: {
+                        factionId: '8317',
+                        factionName: 'Naughty Souls',
+                        signedInPlayerId: '351311',
+                        signedInPlayerName: 'Admin UI Smoke Test',
+                      },
+                      organization: null,
+                      role: null,
+                      canManage: false,
+                      factions: [],
+                      administrators: [],
+                      featureHealth: {},
+                    }),
+                  });
+                }
+                return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Isolated Admin UI smoke test' }) });
+              });
+              const adminResponse = await adminPage.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => null);
+              const adminHeading = adminPage.getByRole('heading', { name: 'Faction Administration' });
+              const setupHeading = adminPage.getByRole('heading', { name: 'Initialize your faction workspace' });
+              const initializeButton = adminPage.getByRole('button', { name: 'Initialize organization' });
+              await setupHeading.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+              const adminVisible = adminResponse?.ok() && await adminHeading.isVisible().catch(() => false);
+              const setupVisible = await setupHeading.isVisible().catch(() => false);
+              const initializeVisible = await initializeButton.isVisible().catch(() => false);
+              const loginFormHidden = !(await adminPage.locator('#login-api-key').isVisible().catch(() => false));
+              console.log(`ADMIN UI first-use smoke -> HTTP ${adminResponse?.status() ?? 'network error'}; factionAdminHeading=${adminVisible}; setupHeading=${setupVisible}; initializeButton=${initializeVisible}; loginFormHidden=${loginFormHidden}; viewport=390x844`);
+              if (!adminVisible || !setupVisible || !initializeVisible || !loginFormHidden) failed = true;
+              await adminPage.close();
+            } else {
+              console.log('ADMIN UI first-use smoke skipped: set validate_admin_surface=true after the matching Pages commit is published.');
             }
-            console.log(`ADMIN UI owner-session smoke -> HTTP ${adminResponse?.status() ?? 'network error'}; unlockAdministrationVisible=${unlockVisible}; withinViewport=${unlockWithinViewport}; missingDiagnosticFallbackVisible=${diagnosticFallbackVisible}; viewport=390x844`);
-            if (!adminResponse?.ok() || !unlockVisible || !unlockWithinViewport || !diagnosticFallbackVisible) failed = true;
-            await adminPage.close();
           } finally { await browser.close(); }
           if (failed) process.exit(1);
           NODE
