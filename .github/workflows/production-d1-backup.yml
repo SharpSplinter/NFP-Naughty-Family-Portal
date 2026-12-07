@@ -19,7 +19,7 @@ jobs:
   export-and-encrypt:
     if: github.ref == 'refs/heads/main' && inputs.confirm_database == 'naughty-company-dashboard'
     environment:
-      name: production-backup
+      name: production-automation
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
