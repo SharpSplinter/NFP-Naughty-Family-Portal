@@ -18,8 +18,6 @@ concurrency:
 jobs:
   export-and-encrypt:
     if: github.ref == 'refs/heads/main' && inputs.confirm_database == 'naughty-company-dashboard'
-    environment:
-      name: production-automation
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -129,6 +127,73 @@ jobs:
           test -s "$RUNNER_TEMP/production-d1-backup.sql.gpg"
           echo "Backup encrypted; plaintext SQL and signed URL removed from runner storage."
 
+      - name: Authenticate to Google Drive
+        id: google-auth
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/drive
+
+      - name: Upload encrypted archive to private Google Drive and verify exact bytes
+        id: drive-upload
+        env:
+          DRIVE_ACCESS_TOKEN: ${{ steps.google-auth.outputs.access_token }}
+          DRIVE_FOLDER_ID: ${{ vars.PRODUCTION_D1_BACKUP_DRIVE_FOLDER_ID }}
+          ARCHIVE_PATH: ${{ runner.temp }}/production-d1-backup.sql.gpg
+          RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          test -n "$DRIVE_ACCESS_TOKEN"
+          test -n "$DRIVE_FOLDER_ID"
+          test -s "$ARCHIVE_PATH"
+          archive_sha="$(sha256sum "$ARCHIVE_PATH" | awk '{print $1}')"
+          archive_bytes="$(stat -c '%s' "$ARCHIVE_PATH")"
+          python3 - "$DRIVE_ACCESS_TOKEN" "$DRIVE_FOLDER_ID" "$ARCHIVE_PATH" "$RUN_ID" "$archive_sha" "$archive_bytes" "$GITHUB_OUTPUT" <<'PY'
+          import hashlib, json, pathlib, sys, urllib.error, urllib.request, uuid
+          token, folder, archive, run_id, expected_sha, expected_size, output = sys.argv[1:]
+          path = pathlib.Path(archive)
+          data = path.read_bytes()
+          if len(data) != int(expected_size) or hashlib.sha256(data).hexdigest() != expected_sha:
+              raise SystemExit("Encrypted archive changed before Drive upload.")
+          boundary = "nfp-" + uuid.uuid4().hex
+          metadata = {"name": f"production-d1-backup-{run_id}.sql.gpg", "mimeType": "application/octet-stream", "parents": [folder]}
+          body = (f"--{boundary}\\r\\nContent-Type: application/json; charset=UTF-8\\r\\n\\r\\n".encode()
+                  + json.dumps(metadata, separators=(",", ":")).encode()
+                  + f"\\r\\n--{boundary}\\r\\nContent-Type: application/octet-stream\\r\\n\\r\\n".encode()
+                  + data + f"\\r\\n--{boundary}--\\r\\n".encode())
+          req = urllib.request.Request("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,webViewLink,parents", data=body, method="POST", headers={"Authorization": "Bearer " + token, "Content-Type": f"multipart/related; boundary={boundary}"})
+          try:
+              with urllib.request.urlopen(req, timeout=180) as response:
+                  created = json.load(response)
+          except urllib.error.HTTPError as exc:
+              detail = exc.read(2048).decode("utf-8", "replace")
+              raise SystemExit(f"Google Drive upload failed (HTTP {exc.code}); confirm the service account has Editor access to the backup folder. {detail}")
+          file_id = created.get("id")
+          if not file_id:
+              raise SystemExit("Google Drive upload response omitted the file ID.")
+          verify_req = urllib.request.Request(f"https://www.googleapis.com/drive/v3/files/{file_id}?fields=id,name,mimeType,size,webViewLink,parents", headers={"Authorization": "Bearer " + token})
+          with urllib.request.urlopen(verify_req, timeout=60) as response:
+              verified = json.load(response)
+          if verified.get("id") != file_id or folder not in verified.get("parents", []) or int(verified.get("size", -1)) != len(data) or verified.get("mimeType") != "application/octet-stream":
+              raise SystemExit("Google Drive metadata verification failed.")
+          download_req = urllib.request.Request(f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media", headers={"Authorization": "Bearer " + token})
+          with urllib.request.urlopen(download_req, timeout=180) as response:
+              downloaded = response.read()
+          downloaded_sha = hashlib.sha256(downloaded).hexdigest()
+          if len(downloaded) != len(data) or downloaded_sha != expected_sha:
+              raise SystemExit("Google Drive read-back verification failed: downloaded archive bytes do not match the uploaded archive.")
+          link = verified.get("webViewLink") or f"https://drive.google.com/file/d/{file_id}/view"
+          with open(output, "a", encoding="utf-8") as out:
+              out.write(f"drive_file_id={file_id}\\n")
+              out.write(f"drive_web_view_link={link}\\n")
+              out.write(f"archive_sha256={downloaded_sha}\\n")
+              out.write(f"archive_bytes={len(downloaded)}\\n")
+          print("Encrypted backup uploaded to the configured private Drive folder; metadata and downloaded bytes verified.")
+          PY
+
       - name: Upload encrypted backup and verification metadata
         uses: actions/upload-artifact@v4
         with:
@@ -145,14 +210,22 @@ jobs:
         env:
           SQL_SHA256: ${{ steps.verify.outputs.sql_sha256 }}
           SQL_BYTES: ${{ steps.verify.outputs.sql_bytes }}
+          DRIVE_FILE_ID: ${{ steps.drive-upload.outputs.drive_file_id }}
+          DRIVE_WEB_VIEW_LINK: ${{ steps.drive-upload.outputs.drive_web_view_link }}
+          ARCHIVE_SHA256: ${{ steps.drive-upload.outputs.archive_sha256 }}
+          ARCHIVE_BYTES: ${{ steps.drive-upload.outputs.archive_bytes }}
         run: |
           {
             echo "## Production D1 backup completed"
             echo "- Database: naughty-company-dashboard"
             echo "- SQL export bytes: $SQL_BYTES"
             echo "- SQL export SHA-256: `$SQL_SHA256`"
-            echo "- Backup artifact: encrypted with AES-256 GPG before upload"
-            echo "- Temporary transfer artifact retention: 1 day"
+            echo "- Encrypted archive: AES-256 GPG; archive bytes: $ARCHIVE_BYTES"
+            echo "- Encrypted archive SHA-256: `$ARCHIVE_SHA256`"
+            echo "- Private Google Drive file: $DRIVE_WEB_VIEW_LINK"
+            echo "- Google Drive file ID: `$DRIVE_FILE_ID`"
+            echo "- Google Drive upload verified by metadata and full read-back SHA-256."
+            echo "- GitHub transfer artifact retention: 1 day"
             echo "- No SQL content or signed download URL is published in logs or artifacts."
             echo "- No D1 writes, migrations, Worker deployment, or Pages deployment were performed."
           } >> "$GITHUB_STEP_SUMMARY"
