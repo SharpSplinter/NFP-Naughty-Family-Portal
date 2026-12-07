@@ -1,4 +1,5 @@
 import { TornApiClient, TornApiClientError } from "../lib/torn/client"
+import { evaluateFactionApiPermissions } from "../lib/torn/faction-key-permissions"
 import { TornStatsApiClient, TornStatsApiClientError } from "../lib/tornstats/client"
 import {
   applyTornPublicPersonalStats,
@@ -607,7 +608,7 @@ async function validateTornKey(apiKey: string): Promise<{ id: string; name: stri
     }
   } finally { clearTimeout(timeout) }
 }
-async function verifyFactionLeaderApiKey(
+async function verifyFactionApiKeyAccess(
   env: WorkerEnv,
   apiKey: string,
   factionId: string,
@@ -620,23 +621,55 @@ async function verifyFactionLeaderApiKey(
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 10000)
   try {
-    const response = await trackedTornFetch(
-      "organization-faction-leadership-validation",
+    const permissionResponse = await trackedTornFetch(
+      "organization-faction-key-permission-validation",
+      "https://api.torn.com/v2/key/info",
+      { headers: { Authorization: "ApiKey " + apiKey, Accept: "application/json" }, signal: controller.signal },
+      privateLiveFetcher(env),
+      player.id,
+    )
+    const permissionPayload: unknown = await permissionResponse.json().catch(() => null)
+    const permissionError = isRecord(permissionPayload) && isRecord(permissionPayload.error) ? permissionPayload.error : null
+    if (!permissionResponse.ok || permissionError) {
+      throw Object.assign(new Error(
+        typeof permissionError?.code === "number" && permissionError.code === 2
+          ? "The submitted Torn API key is invalid."
+          : "Could not verify the submitted Torn API key's faction permissions with Torn.",
+      ), { status: permissionError ? 403 : permissionResponse.status >= 500 ? 502 : 403 })
+    }
+    const permission = evaluateFactionApiPermissions(permissionPayload, player.id, factionId)
+    if (permission !== "authorized") {
+      const message = permission === "different_player"
+        ? "The Torn key-info response did not match the validated key owner."
+        : permission === "different_faction"
+          ? "The submitted Torn API key belongs to a different faction."
+          : permission === "missing_faction_access"
+            ? "This Torn API key does not have faction API permissions. Grant faction API access to the key in Torn's API settings."
+            : permission === "missing_members_selection"
+              ? "This Torn API key must include the Faction → Members selection as well as faction API access."
+              : "Torn returned incomplete key permission information. Refresh the key permissions and try again."
+      throw Object.assign(new Error(message), { status: 403 })
+    }
+
+    // Keep the current-roster check, but do not use faction position names as
+    // an authorization proxy. Torn's key-info permission flag is authoritative.
+    const rosterResponse = await trackedTornFetch(
+      "organization-faction-membership-validation",
       "https://api.torn.com/v2/faction/" + encodeURIComponent(factionId) + "/members",
       { headers: { Authorization: "ApiKey " + apiKey, Accept: "application/json" }, signal: controller.signal },
       privateLiveFetcher(env),
       player.id,
     )
-    const payload: unknown = await response.json().catch(() => null)
-    const apiError = isRecord(payload) && isRecord(payload.error) ? payload.error : null
-    if (!response.ok || apiError) {
+    const rosterPayload: unknown = await rosterResponse.json().catch(() => null)
+    const rosterError = isRecord(rosterPayload) && isRecord(rosterPayload.error) ? rosterPayload.error : null
+    if (!rosterResponse.ok || rosterError) {
       throw Object.assign(new Error(
-        typeof apiError?.code === "number" && apiError.code === 3
-          ? "The Torn API key needs faction member access to verify faction leadership."
-          : "Could not verify faction leadership with the submitted Torn API key.",
-      ), { status: apiError ? 403 : response.status >= 500 ? 502 : 403 })
+        typeof rosterError?.code === "number" && rosterError.code === 3
+          ? "This Torn API key must be allowed to read faction members."
+          : "Could not verify current faction membership with the submitted Torn API key.",
+      ), { status: rosterError ? 403 : rosterResponse.status >= 500 ? 502 : 403 })
     }
-    const root = isRecord(payload) && isRecord(payload.faction) ? payload.faction : isRecord(payload) ? payload : {}
+    const root = isRecord(rosterPayload) && isRecord(rosterPayload.faction) ? rosterPayload.faction : isRecord(rosterPayload) ? rosterPayload : {}
     const rawMembers = root.members
     const members = Array.isArray(rawMembers)
       ? rawMembers
@@ -647,17 +680,7 @@ async function verifyFactionLeaderApiKey(
       isRecord(value) && String(value.id ?? value.player_id ?? "") === player.id,
     )
     if (!isRecord(member)) {
-      throw Object.assign(new Error("The Torn key owner is not present in the target faction's member list."), { status: 403 })
-    }
-    const rawPosition = isRecord(member.position) ? member.position.name : member.position
-    const position = typeof rawPosition === "string" ? rawPosition.trim().toLowerCase() : ""
-    const normalizedPosition = position.replace(/[^a-z]/g, "")
-    const privilegedPosition = normalizedPosition.includes("leader") ||
-      normalizedPosition.includes("admin") ||
-      member.is_leader === true ||
-      member.is_admin === true
-    if (!privilegedPosition) {
-      throw Object.assign(new Error("Only a faction Leader, Co-leader, or designated faction Admin can initialize or add a faction."), { status: 403 })
+      throw Object.assign(new Error("The Torn key owner is not present in the target faction's current member list."), { status: 403 })
     }
     return { playerId: player.id, playerName: player.name, factionName: player.factionName }
   } finally {
@@ -6624,7 +6647,7 @@ async function handleOrganizationRequest(
     const apiKey = await savedKey(env, session.player_id).catch(() => null)
     if (!apiKey) return jsonResponse({ error: "Sign in with your own Torn API key before initializing an organization." }, 409, origin)
     try {
-      const leader = await verifyFactionLeaderApiKey(env, apiKey, factionId)
+      const verifiedMember = await verifyFactionApiKeyAccess(env, apiKey, factionId)
       const existing = await db.prepare(
         "SELECT organization_id AS organizationId, status FROM organization_factions WHERE faction_id = ?",
       ).bind(factionId).first<{ organizationId: string; status: string }>()
@@ -6642,10 +6665,10 @@ async function handleOrganizationRequest(
       const registerFaction = existing
         ? db.prepare(
           "UPDATE organization_factions SET organization_id = ?, faction_name = ?, relationship = 'primary', status = 'active', added_by = ?, added_at = ?, updated_at = ? WHERE faction_id = ? AND status = 'removed'",
-        ).bind(organizationId, leader.factionName, session.player_id, now, now, factionId)
+        ).bind(organizationId, verifiedMember.factionName, session.player_id, now, now, factionId)
         : db.prepare(
           "INSERT INTO organization_factions (faction_id, organization_id, faction_name, relationship, status, added_by, added_at, updated_at) VALUES (?, ?, ?, 'primary', 'active', ?, ?, ?)",
-        ).bind(factionId, organizationId, leader.factionName, session.player_id, now, now)
+        ).bind(factionId, organizationId, verifiedMember.factionName, session.player_id, now, now)
       const registrationStatements = [
         registerOrganization,
         ...(existing ? [db.prepare(
@@ -6671,12 +6694,12 @@ async function handleOrganizationRequest(
         ).bind(organizationId, session.player_id, session.player_id, now),
         db.prepare(
           "UPDATE players SET player_name = ?, faction_id = ?, faction_verified_at = ?, updated_at = ? WHERE player_id = ?",
-        ).bind(leader.playerName, factionId, now, now, session.player_id),
+        ).bind(verifiedMember.playerName, factionId, now, now, session.player_id),
       ]
       if (db.batch) await db.batch(ownerStatements)
       else for (const statement of ownerStatements) await statement.run()
       await writeAdminAudit(env, session, "organization.initialized", "organization", organizationId, "succeeded",
-        "Initialized an organization after Torn confirmed the current faction Leader/Admin.", {
+        "Initialized an organization after Torn confirmed the member's faction API permissions and current membership.", {
           organizationName, organizationType, factionId, actorPlayerId: session.player_id,
         })
       return jsonResponse({ created: true, ...await (async () => {
@@ -6687,18 +6710,18 @@ async function handleOrganizationRequest(
           role: "owner",
           canManage: true,
           factions: [{ factionId, factionName: currentScope.factionName, relationship: "primary", status: "active" }],
-          administrators: [{ playerId: session.player_id, playerName: leader.playerName, role: "owner" }],
+          administrators: [{ playerId: session.player_id, playerName: verifiedMember.playerName, role: "owner" }],
           featureHealth: {},
         } : { setupRequired: true }
       })() }, 201, origin, { "cache-control": "no-store" })
     } catch (error) {
       await writeAdminAudit(env, session, "organization.initialization_failed", "faction", factionId, "failed",
-        "Organization initialization failed during faction leadership validation.", {})
+        "Organization initialization failed during faction API permission or membership validation.", {})
       return jsonResponse({ error: error instanceof Error ? error.message : "Could not initialize this organization." }, 403, origin)
     }
   }
 
-  if (!scope) return jsonResponse({ error: "Initialize your faction workspace first. Only a verified faction Leader, Co-leader, or designated faction Admin can do this." }, 409, origin)
+  if (!scope) return jsonResponse({ error: "Initialize your faction workspace first. A current faction member with verified faction API permissions can do this." }, 409, origin)
   if (!actorCanManage) {
     await writeAdminAudit(env, session, "organization.authorization_denied", "route", url.pathname, "denied",
       "A faction member without an organization admin role attempted to change organization settings.")
@@ -6712,10 +6735,10 @@ async function handleOrganizationRequest(
       : ""
     const apiKey = isRecord(body) && typeof body.tornApiKey === "string" ? body.tornApiKey.trim() : ""
     if (!/^[1-9]\d*$/.test(targetFactionId)) return jsonResponse({ error: "Enter a valid sister-faction ID." }, 400, origin)
-    if (!apiKey) return jsonResponse({ error: "A Torn API key belonging to a Leader, Co-leader, or faction Admin of the sister faction is required." }, 400, origin)
+    if (!apiKey) return jsonResponse({ error: "A Torn API key owned by a current member of the sister faction with faction API access and the Faction Members selection is required." }, 400, origin)
     if (targetFactionId === factionId) return jsonResponse({ error: "This is already your current faction." }, 409, origin)
     try {
-      const leader = await verifyFactionLeaderApiKey(env, apiKey, targetFactionId)
+      const verifiedMember = await verifyFactionApiKeyAccess(env, apiKey, targetFactionId)
       const existing = await db.prepare(
         "SELECT organization_id AS organizationId, status FROM organization_factions WHERE faction_id = ?",
       ).bind(targetFactionId).first<{ organizationId: string; status: string }>()
@@ -6728,10 +6751,10 @@ async function handleOrganizationRequest(
       const registerFaction = existing
         ? db.prepare(
           "UPDATE organization_factions SET organization_id = ?, faction_name = ?, relationship = 'sister', status = 'active', added_by = ?, added_at = ?, updated_at = ? WHERE faction_id = ? AND status = 'removed'",
-        ).bind(scope.organizationId, leader.factionName, session.player_id, now, now, targetFactionId)
+        ).bind(scope.organizationId, verifiedMember.factionName, session.player_id, now, now, targetFactionId)
         : db.prepare(
           "INSERT INTO organization_factions (faction_id, organization_id, faction_name, relationship, status, added_by, added_at, updated_at) VALUES (?, ?, ?, 'sister', 'active', ?, ?, ?)",
-        ).bind(targetFactionId, scope.organizationId, leader.factionName, session.player_id, now, now)
+        ).bind(targetFactionId, scope.organizationId, verifiedMember.factionName, session.player_id, now, now)
       const registrationStatements = [
         ...(existing ? [db.prepare(
           "DELETE FROM organization_credentials WHERE organization_id = ? AND faction_id = ?",
@@ -6748,13 +6771,13 @@ async function handleOrganizationRequest(
       const statements = [
         db.prepare(
           "INSERT INTO players (player_id, player_name, created_at, updated_at, faction_id, faction_verified_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, updated_at = excluded.updated_at, faction_id = excluded.faction_id, faction_verified_at = excluded.faction_verified_at",
-        ).bind(leader.playerId, leader.playerName, now, now, targetFactionId, now),
+        ).bind(verifiedMember.playerId, verifiedMember.playerName, now, now, targetFactionId, now),
         db.prepare(
           "UPDATE organizations SET organization_type = 'alliance', updated_at = ? WHERE organization_id = ?",
         ).bind(now, scope.organizationId),
         db.prepare(
           "INSERT INTO organization_members (organization_id, player_id, organization_role, granted_by, granted_at) VALUES (?, ?, 'admin', ?, ?) ON CONFLICT(organization_id, player_id) DO UPDATE SET organization_role = CASE WHEN organization_members.revoked_at IS NOT NULL THEN 'admin' ELSE organization_members.organization_role END, granted_by = CASE WHEN organization_members.revoked_at IS NOT NULL THEN excluded.granted_by ELSE organization_members.granted_by END, granted_at = CASE WHEN organization_members.revoked_at IS NOT NULL THEN excluded.granted_at ELSE organization_members.granted_at END, revoked_by = NULL, revoked_at = NULL",
-        ).bind(scope.organizationId, leader.playerId, session.player_id, now),
+        ).bind(scope.organizationId, verifiedMember.playerId, session.player_id, now),
       ]
       if (db.batch) await db.batch(statements)
       else for (const statement of statements) await statement.run()
@@ -6766,13 +6789,13 @@ async function handleOrganizationRequest(
         playerId: session.player_id,
       })
       await writeAdminAudit(env, session, "organization.faction_added", "faction", targetFactionId, "succeeded",
-        "Linked a sister faction after its Torn API key owner passed leadership validation.", {
-          organizationId: scope.organizationId, factionName: leader.factionName, leaderPlayerId: leader.playerId,
+        "Linked a sister faction after its Torn API key owner passed faction API permission and current membership validation.", {
+          organizationId: scope.organizationId, factionName: verifiedMember.factionName, leaderPlayerId: verifiedMember.playerId,
         })
-      return jsonResponse({ added: true, factionId: targetFactionId, factionName: leader.factionName, leaderPlayerId: leader.playerId }, 201, origin)
+      return jsonResponse({ added: true, factionId: targetFactionId, factionName: verifiedMember.factionName, leaderPlayerId: verifiedMember.playerId }, 201, origin)
     } catch (error) {
       await writeAdminAudit(env, session, "organization.faction_add_failed", "faction", targetFactionId, "failed",
-        "Sister-faction linking failed during Torn leadership validation or credential storage.", {})
+        "Sister-faction linking failed during Torn faction API permission validation or credential storage.", {})
       return jsonResponse({ error: error instanceof Error ? error.message : "Could not add that sister faction." }, 403, origin)
     }
   }
@@ -6826,11 +6849,11 @@ async function handleOrganizationRequest(
     try {
       let validationSummary: Record<string, unknown> = {}
       if (provider === "torn") {
-        const leader = await verifyFactionLeaderApiKey(env, apiKey, targetFactionId)
-        validationSummary = { ownerPlayerId: leader.playerId, ownerPlayerName: leader.playerName }
+        const verifiedMember = await verifyFactionApiKeyAccess(env, apiKey, targetFactionId)
+        validationSummary = { ownerPlayerId: verifiedMember.playerId, ownerPlayerName: verifiedMember.playerName }
         await db.prepare(
           "INSERT INTO organization_members (organization_id, player_id, organization_role, granted_by, granted_at) VALUES (?, ?, 'admin', ?, ?) ON CONFLICT(organization_id, player_id) DO UPDATE SET revoked_by = NULL, revoked_at = NULL, organization_role = CASE WHEN organization_members.organization_role = 'owner' THEN 'owner' ELSE 'admin' END",
-        ).bind(scope.organizationId, leader.playerId, session.player_id, new Date().toISOString()).run()
+        ).bind(scope.organizationId, verifiedMember.playerId, session.player_id, new Date().toISOString()).run()
       } else {
         const client = createTornStatsApiClient(env, apiKey)
         const payload = await client.getFactionSpies(targetFactionId)
@@ -7857,7 +7880,7 @@ export default {
         const isLegacyNaughtySoulsFaction = player.factionId === NAUGHTY_SOULS_FACTION_ID
         if (!existingOrganizationFaction && !isPlatformAdministrator && !isLegacyNaughtySoulsFaction) {
           try {
-            await verifyFactionLeaderApiKey(env, apiKey, player.factionId, player)
+            await verifyFactionApiKeyAccess(env, apiKey, player.factionId, player)
           } catch {
             // An unregistered faction has no tenant to authorize its members
             // yet. Only a verifiable Leader/Co-leader/Admin may initialize it.

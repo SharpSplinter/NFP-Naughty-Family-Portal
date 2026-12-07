@@ -26,6 +26,7 @@ const sourceFiles = [
   "src/lib/christmas-town/metrics.ts",
    "src/lib/gym-training/logs.ts",
   "src/lib/torn/types.ts",
+  "src/lib/torn/faction-key-permissions.ts",
   "src/worker/index.ts",
   "src/worker/snapshot-provenance.ts",
   "src/worker/weekly-faction-snapshot.ts",
@@ -65,6 +66,7 @@ try {
   const require = createRequire(import.meta.url)
   const { runEngine } = require(join(temp, "lib/company/engine.js"))
   const { TornApiClient, TornApiClientError } = require(join(temp, "lib/torn/client.js"))
+  const { evaluateFactionApiPermissions } = require(join(temp, "lib/torn/faction-key-permissions.js"))
   const { TornStatsApiClient, TornStatsApiClientError } = require(join(temp, "lib/tornstats/client.js"))
   const {
     parseTornStatsFactionSpyResponse,
@@ -224,6 +226,21 @@ try {
     passed += 1
     console.log("PASS", name)
   }
+
+  await test("Torn faction API permissions authorize lower staff without rank-name checks", async () => {
+    const keyInfo = { info: {
+      user: { id: 351311, faction_id: 8317, company_id: null },
+      access: { faction: true },
+      selections: { faction: ["basic", "members", "stats"] },
+    } }
+    assert.equal(evaluateFactionApiPermissions(keyInfo, "351311", "8317"), "authorized")
+    assert.equal(evaluateFactionApiPermissions({ info: { ...keyInfo.info, access: { faction: false } } }, "351311", "8317"), "missing_faction_access")
+    assert.equal(evaluateFactionApiPermissions({ info: { ...keyInfo.info, selections: { faction: ["basic", "stats"] } } }, "351311", "8317"), "missing_members_selection")
+    assert.equal(evaluateFactionApiPermissions(keyInfo, "999", "8317"), "different_player")
+    assert.equal(evaluateFactionApiPermissions(keyInfo, "351311", "999"), "different_faction")
+    assert.equal(evaluateFactionApiPermissions({ info: { user: {}, access: {}, selections: {} } }, "351311", "8317"), "invalid_response")
+    assert.equal(evaluateFactionApiPermissions({ info: { user: { id: 351311, faction_id: 8317 }, access: {}, selections: { faction: ["members"] } } }, "351311", "8317"), "invalid_response")
+  })
 
   await test("Worker D1 accounting meters first/all/run/batch statement metadata", async () => {
     const nativeStatements = new WeakSet()
