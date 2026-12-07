@@ -25,6 +25,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           BACKUP_PASSWORD: ${{ secrets.PRODUCTION_D1_BACKUP_PASSWORD }}
+          GOOGLE_DRIVE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_OAUTH_CLIENT_ID }}
+          GOOGLE_DRIVE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN }}
           CONFIRM_DATABASE: ${{ inputs.confirm_database }}
         shell: bash
         run: |
@@ -33,6 +36,9 @@ jobs:
           test "$CONFIRM_DATABASE" = "naughty-company-dashboard"
           test -n "$CLOUDFLARE_API_TOKEN"
           test -n "$BACKUP_PASSWORD"
+          test -n "$GOOGLE_DRIVE_OAUTH_CLIENT_ID"
+          test -n "$GOOGLE_DRIVE_OAUTH_CLIENT_SECRET"
+          test -n "$GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN"
           command -v curl
           command -v jq
           command -v gpg
@@ -127,13 +133,41 @@ jobs:
           test -s "$RUNNER_TEMP/production-d1-backup.sql.gpg"
           echo "Backup encrypted; plaintext SQL and signed URL removed from runner storage."
 
-      - name: Authenticate to Google Drive
+      - name: Authenticate to personal Google Drive with OAuth refresh token
         id: google-auth
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/drive
+        env:
+          GOOGLE_DRIVE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_OAUTH_CLIENT_ID }}
+          GOOGLE_DRIVE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          response="$RUNNER_TEMP/google-oauth-token-response.json"
+          if ! curl --fail --silent --show-error --retry 3 --retry-delay 2 \
+            --output "$response" \
+            -H 'Content-Type: application/x-www-form-urlencoded' \
+            --data-urlencode 'grant_type=refresh_token' \
+            --data-urlencode "client_id=$GOOGLE_DRIVE_OAUTH_CLIENT_ID" \
+            --data-urlencode "client_secret=$GOOGLE_DRIVE_OAUTH_CLIENT_SECRET" \
+            --data-urlencode "refresh_token=$GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN" \
+            https://oauth2.googleapis.com/token; then
+            echo "::error::Google OAuth token refresh request failed; response body was not printed."
+            exit 1
+          fi
+          access_token="$(jq -r '.access_token // empty' "$response")"
+          token_type="$(jq -r '.token_type // empty' "$response")"
+          expires_in="$(jq -r '.expires_in // 0' "$response")"
+          if [[ -z "$access_token" || "$token_type" != "Bearer" || "$expires_in" -le 0 ]]; then
+            oauth_error="$(jq -r '[(.error // "unknown_error"),(.error_description // "No additional details")] | join(": ")' "$response" | tr '\n' ' ' | cut -c1-240)"
+            echo "::error::Google OAuth did not return a usable access token: $oauth_error"
+            rm -f "$response"
+            exit 1
+          fi
+          echo "::add-mask::$access_token"
+          echo "access_token=$access_token" >> "$GITHUB_OUTPUT"
+          rm -f "$response"
+          echo "Google OAuth access token acquired; token value withheld from logs."
 
       - name: Upload encrypted archive to private Google Drive and verify exact bytes
         id: drive-upload
