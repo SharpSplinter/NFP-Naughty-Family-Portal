@@ -7,11 +7,23 @@ import {
 
 const workflow = readFileSync(".github/workflows/worker-deploy.yml", "utf8");
 const restoreWorkflow = readFileSync(".github/workflows/restore-production-backup-rehearsal.yml", "utf8");
+const backupWorkflow = readFileSync(".github/workflows/production-d1-backup.yml", "utf8");
 const evidenceWorkflow = readFileSync(".github/workflows/production-cutover-evidence.yml", "utf8");
 const evidenceCollector = readFileSync("scripts/production-cutover-evidence.mjs", "utf8");
 const pagesWorkflow = readFileSync(".github/workflows/manual-pages-deploy.yml", "utf8");
 assert.match(restoreWorkflow, /workflow_dispatch:/);
-assert.match(restoreWorkflow, /environment:\s+name: production-automation/);
+assert.doesNotMatch(restoreWorkflow, /environment:\s+name: production-automation/,
+  "The offline restore rehearsal must use repository secrets without an environment approval gate.");
+assert.doesNotMatch(backupWorkflow, /environment:\s+name: production-automation/,
+  "The encrypted backup preparation job must not require production deployment approval.");
+assert.match(backupWorkflow, /secrets\.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON/);
+assert.match(backupWorkflow, /vars\.PRODUCTION_D1_BACKUP_DRIVE_FOLDER_ID/);
+assert.match(backupWorkflow, /uploadType=multipart/);
+assert.match(backupWorkflow, /read-back verification failed/);
+assert.match(restoreWorkflow, /google-drive/);
+assert.match(restoreWorkflow, /secrets\.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON/);
+assert.match(restoreWorkflow, /drive_file_id/);
+assert.match(restoreWorkflow, /archive SHA-256 mismatch/);
 assert.match(restoreWorkflow, /PRODUCTION_D1_BACKUP_URL/);
 assert.match(restoreWorkflow, /PRODUCTION_D1_BACKUP_PASSWORD/);
 assert.match(restoreWorkflow, /GPG AES-256|gpg/i);

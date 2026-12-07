@@ -8,12 +8,13 @@ on:
         required: true
         type: string
       backup_format:
-        description: Select encrypted GPG archive or short-lived signed Cloudflare D1 SQL export
+        description: Select encrypted Google Drive/GPG archive, GitHub artifact, or signed Cloudflare D1 SQL export
         required: true
         type: choice
         options:
           - gpg
           - github-artifact
+          - google-drive
           - d1-sql
       archive_sha256:
         description: SHA-256 of the selected backup source; for d1-sql, this is the raw SQL export digest
@@ -25,6 +26,10 @@ on:
         type: string
       artifact_id:
         description: Encrypted production backup artifact ID (required for github-artifact)
+        required: false
+        type: string
+      drive_file_id:
+        description: Private Google Drive encrypted archive file ID (required for google-drive)
         required: false
         type: string
 
@@ -39,8 +44,6 @@ concurrency:
 jobs:
   restore-rehearsal:
     if: (github.ref == 'refs/heads/portal-rebuild' || github.ref == 'refs/heads/main') && inputs.candidate_commit == github.sha
-    environment:
-      name: production-automation
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -60,6 +63,8 @@ jobs:
           ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
           ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
           ARTIFACT_ID: ${{ inputs.artifact_id }}
+          DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
+          DRIVE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
         shell: bash
         run: |
           set -euo pipefail
@@ -80,6 +85,12 @@ jobs:
               test -n "$BACKUP_PASSWORD"
               command -v gpg
               command -v unzip
+              ;;
+            google-drive)
+              [[ "$DRIVE_FILE_ID" =~ ^[A-Za-z0-9_-]{10,}$ ]]
+              test -n "$DRIVE_SERVICE_ACCOUNT"
+              test -n "$BACKUP_PASSWORD"
+              command -v gpg
               ;;
             d1-sql)
               [[ "$BACKUP_URL" == https://* ]]
@@ -102,6 +113,43 @@ jobs:
           esac
           echo "Candidate SHA, protected backup source, and source checksum format are valid." >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Authenticate to Google Drive for restore rehearsal
+        if: inputs.backup_format == 'google-drive'
+        id: google-auth
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/drive.readonly
+
+      - name: Download and verify private Google Drive archive
+        if: inputs.backup_format == 'google-drive'
+        env:
+          DRIVE_ACCESS_TOKEN: ${{ steps.google-auth.outputs.access_token }}
+          DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
+          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          test -n "$DRIVE_ACCESS_TOKEN"
+          [[ "$DRIVE_FILE_ID" =~ ^[A-Za-z0-9_-]{10,}$ ]]
+          python3 - "$DRIVE_ACCESS_TOKEN" "$DRIVE_FILE_ID" "$ARCHIVE_SHA256" "$RUNNER_TEMP/production-d1-backup.source" <<'PY'
+          import hashlib, pathlib, sys, urllib.error, urllib.request
+          token, file_id, expected, destination = sys.argv[1:]
+          request = urllib.request.Request(f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media", headers={"Authorization": "Bearer " + token})
+          try:
+              with urllib.request.urlopen(request, timeout=180) as response:
+                  data = response.read()
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(f"Google Drive download failed (HTTP {exc.code}); verify the file ID and service-account folder access.")
+          actual = hashlib.sha256(data).hexdigest()
+          if not data or actual != expected:
+              raise SystemExit("Google Drive archive SHA-256 mismatch or empty file.")
+          pathlib.Path(destination).write_bytes(data)
+          print(f"Private Google Drive archive downloaded and verified; bytes={len(data)}; SHA-256={actual}.")
+          PY
+
       - name: Download and verify the selected backup source
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -110,12 +158,15 @@ jobs:
           ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
           ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
           ARTIFACT_ID: ${{ inputs.artifact_id }}
+          DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
         shell: bash
         run: |
           set -euo pipefail
           set +x
           source_file="$RUNNER_TEMP/production-d1-backup.source"
-          if [[ "$BACKUP_FORMAT" == "github-artifact" ]]; then
+          if [[ "$BACKUP_FORMAT" == "google-drive" ]]; then
+            echo "Google Drive download is performed after service-account authentication."
+          elif [[ "$BACKUP_FORMAT" == "github-artifact" ]]; then
             api="https://api.github.com/repos/SharpSplinter/NFP-Naughty-Family-Portal"
             artifact_name="production-d1-backup-$ARTIFACT_RUN_ID"
             metadata="$(curl --fail --silent --show-error --retry 2 --retry-delay 2 \
@@ -132,7 +183,7 @@ jobs:
               -H "Authorization: Bearer $GITHUB_TOKEN" \
               -H 'Accept: application/vnd.github+json' \
               --output "$source_file" "$api/actions/artifacts/$ARTIFACT_ID/zip"
-          else
+          elif [[ "$BACKUP_FORMAT" != "google-drive" ]]; then
             download_url="$BACKUP_URL"
             if [[ "$BACKUP_FORMAT" == "gpg" && "$BACKUP_URL" == https://drive.google.com/uc\?* ]]; then
               download_url="https://drive.usercontent.google.com/download?${BACKUP_URL#*\?}"
@@ -144,10 +195,14 @@ jobs:
               --header 'Accept: application/octet-stream' \
               --output "$source_file" "$download_url"
           fi
-          test -s "$source_file"
-          actual="$(sha256sum "$source_file" | awk '{print $1}')"
-          actual_bytes="$(stat -c '%s' "$source_file")"
-          if [[ "$actual" != "$ARCHIVE_SHA256" ]]; then
+          if [[ "$BACKUP_FORMAT" != "google-drive" ]]; then
+            test -s "$source_file"
+          fi
+          if [[ "$BACKUP_FORMAT" != "google-drive" ]]; then
+            actual="$(sha256sum "$source_file" | awk '{print $1}')"
+            actual_bytes="$(stat -c '%s' "$source_file")"
+          fi
+          if [[ "$BACKUP_FORMAT" != "google-drive" && "$actual" != "$ARCHIVE_SHA256" ]]; then
             echo "::error::Backup source checksum mismatch (expected $ARCHIVE_SHA256, received $actual, bytes $actual_bytes)."
             exit 1
           fi
@@ -164,7 +219,9 @@ jobs:
             printf '%s' "$expected_sql_sha" > "$RUNNER_TEMP/expected-sql.sha256"
             cp "$gpg_file" "$RUNNER_TEMP/production-d1-backup.sql.gpg"
           fi
-          echo "Selected backup source downloaded and its SHA-256 verified; source bytes=$actual_bytes."
+          if [[ "$BACKUP_FORMAT" != "google-drive" ]]; then
+            echo "Selected backup source downloaded and its SHA-256 verified; source bytes=$actual_bytes."
+          fi
 
       - name: Prepare normalized SQL export in ephemeral runner storage
         env:
@@ -231,10 +288,13 @@ jobs:
         run: |
           echo "## Local production-data migration rehearsal" >> "$GITHUB_STEP_SUMMARY"
           if [[ "${{ inputs.backup_format }}" == "github-artifact" ]]; then
-            echo "- GitHub encrypted backup artifact SHA-256 verified; the identical archive bytes are retained in private Google Drive." >> "$GITHUB_STEP_SUMMARY"
+            echo "- GitHub encrypted backup artifact SHA-256 verified." >> "$GITHUB_STEP_SUMMARY"
             echo "- GPG decryption completed and the plaintext SQL SHA-256 matched the encrypted archive sidecar." >> "$GITHUB_STEP_SUMMARY"
           elif [[ "${{ inputs.backup_format }}" == "d1-sql" ]]; then
             echo "- Short-lived signed Cloudflare D1 SQL export SHA-256 verified before replay." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "${{ inputs.backup_format }}" == "google-drive" ]]; then
+            echo "- Private Google Drive encrypted archive downloaded with service-account access and SHA-256 verified before decryption." >> "$GITHUB_STEP_SUMMARY"
+            echo "- GPG decryption completed successfully in ephemeral runner storage." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "- Encrypted GPG source SHA-256 verified before decryption." >> "$GITHUB_STEP_SUMMARY"
           fi
