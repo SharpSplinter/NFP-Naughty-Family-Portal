@@ -178,26 +178,26 @@ jobs:
             const response = await fetch(baseUrl, { signal: AbortSignal.timeout(15000), redirect: "follow" });
             const html = await response.text();
             if (!response.ok || !response.headers.get("content-type")?.includes("text/html")) {
-              fail(\`${label} did not return HTML (HTTP ${response.status}).\`);
+              fail(`${label} did not return HTML (HTTP ${response.status}).`);
             }
             const assets = [...html.matchAll(/<(?:script|link)\b[^>]*(?:src|href)=["']([^"']+\.js(?:\?[^"']*)?)["'][^>]*>/gi)]
               .map((match) => new URL(match[1], baseUrl).href);
-            if (!assets.length) fail(\`${label} HTML contains no JavaScript bundle references.\`);
+            if (!assets.length) fail(`${label} HTML contains no JavaScript bundle references.`);
             let apiBundleFound = false;
             const assetPaths = [];
             for (const assetUrl of [...new Set(assets)]) {
               const assetResponse = await fetch(assetUrl, { signal: AbortSignal.timeout(15000) });
               const source = await assetResponse.text();
-              if (!assetResponse.ok) fail(\`${label} JavaScript asset failed (HTTP ${assetResponse.status}).\`);
+              if (!assetResponse.ok) fail(`${label} JavaScript asset failed (HTTP ${assetResponse.status}).`);
               assetPaths.push(new URL(assetUrl).pathname);
               if (source.includes(workerUrl)) apiBundleFound = true;
             }
-            if (!apiBundleFound) fail(\`${label} JavaScript bundles do not contain the configured production Worker URL.\`);
+            if (!apiBundleFound) fail(`${label} JavaScript bundles do not contain the configured production Worker URL.`);
             return { assetPaths, title: html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? "" };
           }
 
           const immutable = await inspectSite(deploymentUrl, "Immutable Pages deployment");
-          console.log(\`Immutable Pages deployment verified: ${deployment.origin}; ${immutable.assetPaths.length} JavaScript asset(s).\`);
+          console.log(`Immutable Pages deployment verified: ${deployment.origin}; ${immutable.assetPaths.length} JavaScript asset(s).`);
 
           if (aliasUrl) {
             const alias = new URL(aliasUrl);
@@ -224,9 +224,9 @@ jobs:
             }
             await new Promise((resolve) => setTimeout(resolve, 5000));
           }
-          if (!productionVerified) fail(\`Production Pages hostname did not converge to the verified deployment within 90 seconds: ${lastProductionError}\`);
+          if (!productionVerified) fail(`Production Pages hostname did not converge to the verified deployment within 90 seconds: ${lastProductionError}`);
 
-          const worker = await fetch(\`${workerUrl}/health\`, { signal: AbortSignal.timeout(15000) });
+          const worker = await fetch(`${workerUrl}/health`, { signal: AbortSignal.timeout(15000) });
           const body = await worker.json().catch(() => null);
           if (!worker.ok || body?.ok !== true || body?.database !== "ok" || body?.keyEncryption !== "ok") {
             fail("Production Worker health or key-encryption readiness failed after Pages publication.");
@@ -235,8 +235,8 @@ jobs:
           await appendFile(process.env.GITHUB_STEP_SUMMARY, [
             "## Production Pages publication verification",
             "",
-            \`- Immutable deployment: ${deployment.origin}\`,
-            \`- Deployment alias: ${aliasUrl || "not provided by Wrangler"}\`,
+            `- Immutable deployment: ${deployment.origin}`,
+            `- Deployment alias: ${aliasUrl || "not provided by Wrangler"}`,
             "- Immutable HTML and JavaScript bundles verified",
             "- Production Worker URL found in deployed JavaScript",
             "- Production hostname serves the new deployment asset hashes",
