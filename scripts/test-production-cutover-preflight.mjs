@@ -11,7 +11,7 @@ const evidenceWorkflow = readFileSync(".github/workflows/production-cutover-evid
 const evidenceCollector = readFileSync("scripts/production-cutover-evidence.mjs", "utf8");
 const pagesWorkflow = readFileSync(".github/workflows/manual-pages-deploy.yml", "utf8");
 assert.match(restoreWorkflow, /workflow_dispatch:/);
-assert.match(restoreWorkflow, /environment:\s+name: production-backup/);
+assert.match(restoreWorkflow, /environment:\s+name: production-automation/);
 assert.match(restoreWorkflow, /PRODUCTION_D1_BACKUP_URL/);
 assert.match(restoreWorkflow, /PRODUCTION_D1_BACKUP_PASSWORD/);
 assert.match(restoreWorkflow, /GPG AES-256|gpg/i);
@@ -28,6 +28,11 @@ assert.ok(!restoreWorkflow.includes("cloudflare/wrangler-action@v4") && !restore
 assert.match(workflow, /workflow_dispatch:/);
 assert.doesNotMatch(workflow, /^\s{2}(?:push|pull_request):/m, "Production deployment must remain manual-only.");
 assert.match(workflow, /environment:\s+name: production/);
+assert.match(workflow, /preflight:\s+[\\s\\S]*?deploy-worker:/);
+assert.doesNotMatch(workflow.slice(0, workflow.indexOf("  deploy-worker:")), /environment:/,
+  "Worker preflight must not request production approval.");
+assert.match(workflow, /deploy-worker:[\\s\\S]*?environment:\\s+name: production/,
+  "Only the final Worker deployment job uses the protected production environment.");
 assert.match(workflow, /inputs\.release_authorization/);
 assert.match(workflow, /inputs\.queue_configuration_ack/);
 assert.ok(workflow.includes("preflight_only:"));
@@ -50,7 +55,7 @@ assert.ok(preflightPosition >= 0 && firstCloudflarePosition > preflightPosition,
   "Evidence preflight must run before the first Cloudflare action.");
 assert.match(workflow, /confirm_target == 'naughtyfamily-api'/);
 assert.match(evidenceWorkflow, /workflow_dispatch:/);
-assert.match(evidenceWorkflow, /environment:\s+name: production/);
+assert.match(evidenceWorkflow, /environment:\s+name: production-automation/);
 assert.match(evidenceWorkflow, /production-cutover-evidence\.mjs/);
 assert.match(evidenceCollector, /readdirSync\("migrations\/auth"\)/, "Evidence should compare against release migration files, not a fixed pending-migration count.");
 assert.match(evidenceCollector, /appliedNames\.includes\("0041_global_company_rank_count\.sql"\)/, "The current production migration baseline 0041 must be verified as applied.");
