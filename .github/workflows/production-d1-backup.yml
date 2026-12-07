@@ -144,15 +144,18 @@ jobs:
           set -euo pipefail
           set +x
           response="$RUNNER_TEMP/google-oauth-token-response.json"
-          if ! curl --fail --silent --show-error --retry 3 --retry-delay 2 \
-            --output "$response" \
+          http_status="$(curl --silent --show-error --retry 3 --retry-delay 2 \
+            --output "$response" --write-out '%{http_code}' \
             -H 'Content-Type: application/x-www-form-urlencoded' \
             --data-urlencode 'grant_type=refresh_token' \
             --data-urlencode "client_id=$GOOGLE_DRIVE_OAUTH_CLIENT_ID" \
             --data-urlencode "client_secret=$GOOGLE_DRIVE_OAUTH_CLIENT_SECRET" \
             --data-urlencode "refresh_token=$GOOGLE_DRIVE_OAUTH_REFRESH_TOKEN" \
-            https://oauth2.googleapis.com/token; then
-            echo "::error::Google OAuth token refresh request failed; response body was not printed."
+            https://oauth2.googleapis.com/token)"
+          if [[ ! "$http_status" =~ ^2[0-9][0-9]$ ]]; then
+            oauth_error="$(jq -r '[(.error // "unknown_error"),(.error_description // "No additional details")] | join(": ")' "$response" 2>/dev/null | tr '\n' ' ' | cut -c1-240)"
+            echo "::error::Google OAuth token refresh rejected (HTTP $http_status): $oauth_error"
+            rm -f "$response"
             exit 1
           fi
           access_token="$(jq -r '.access_token // empty' "$response")"
