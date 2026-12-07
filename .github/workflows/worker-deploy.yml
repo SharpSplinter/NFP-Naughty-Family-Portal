@@ -154,7 +154,7 @@ jobs:
 
   deploy-worker:
     # This is the only Worker job that requests production approval.
-    if: github.ref == 'refs/heads/main' && inputs.confirm_target == 'naughtyfamily-api' && !inputs.preflight_only
+    if: github.ref == 'refs/heads/main' && inputs.confirm_target == 'naughtyfamily-api' && inputs.preflight_only == false
     needs: preflight
     environment:
       name: production
