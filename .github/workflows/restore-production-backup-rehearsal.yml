@@ -293,8 +293,8 @@ jobs:
           elif [[ "${{ inputs.backup_format }}" == "d1-sql" ]]; then
             echo "- Short-lived signed Cloudflare D1 SQL export SHA-256 verified before replay." >> "$GITHUB_STEP_SUMMARY"
           elif [[ "${{ inputs.backup_format }}" == "google-drive" ]]; then
-            echo "- Private Google Drive encrypted archive downloaded with service-account access and SHA-256 verified before decryption."
-            echo "- GPG decryption completed successfully in ephemeral runner storage."
+            echo "- Private Google Drive encrypted archive downloaded with service-account access and SHA-256 verified before decryption." >> "$GITHUB_STEP_SUMMARY"
+            echo "- GPG decryption completed successfully in ephemeral runner storage." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "- Encrypted GPG source SHA-256 verified before decryption." >> "$GITHUB_STEP_SUMMARY"
           fi
