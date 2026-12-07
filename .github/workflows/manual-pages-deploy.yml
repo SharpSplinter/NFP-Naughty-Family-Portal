@@ -145,6 +145,7 @@ jobs:
           grep -R -l --fixed-strings "https://naughtyfamily-api.kboone801.workers.dev" dist >/dev/null
 
       - name: Deploy to production Pages
+        id: pages-deploy
         uses: cloudflare/wrangler-action@v4
         with:
           wranglerVersion: "4.156.2"
@@ -153,29 +154,94 @@ jobs:
           command: pages deploy dist --project-name=naughtyfamily --branch=main
           gitHubToken: ${{ github.token }}
 
-      - name: Verify production Pages and Worker health
+      - name: Verify immutable Pages deployment, production hostname, and Worker health
+        env:
+          DEPLOYMENT_URL: \${{ steps.pages-deploy.outputs.deployment-url }}
+          DEPLOYMENT_ALIAS_URL: \${{ steps.pages-deploy.outputs.pages-deployment-alias-url }}
         run: |
           node --input-type=module <<'NODE'
-          const pages = await fetch("https://naughtyfamily.pages.dev", { signal: AbortSignal.timeout(15000) });
-          const html = await pages.text();
-          if (!pages.ok || !pages.headers.get("content-type")?.includes("text/html")) {
-            throw new Error(`Production Pages health failed: HTTP ${pages.status}.`);
-          }
-          const asset = html.match(/(?:src|href)="([^"]+\.js)"/)?.[1];
-          if (!asset) throw new Error("Production Pages HTML did not contain a JavaScript entry asset.");
-          const assetUrl = new URL(asset, "https://naughtyfamily.pages.dev");
-          const jsResponse = await fetch(assetUrl, { signal: AbortSignal.timeout(15000) });
-          const js = await jsResponse.text();
-          if (!jsResponse.ok || !js.includes("https://naughtyfamily-api.kboone801.workers.dev")) {
-            throw new Error("Published Pages JavaScript is missing the production Worker API URL.");
+          import { appendFile } from "node:fs/promises";
+
+          const workerUrl = "https://naughtyfamily-api.kboone801.workers.dev";
+          const deploymentUrl = process.env.DEPLOYMENT_URL?.trim();
+          const aliasUrl = process.env.DEPLOYMENT_ALIAS_URL?.trim();
+          const fail = (message) => { throw new Error(message); };
+
+          if (!deploymentUrl) fail("Wrangler did not expose its immutable Pages deployment URL.");
+          const deployment = new URL(deploymentUrl);
+          if (deployment.protocol !== "https:" || !deployment.hostname.endsWith(".naughtyfamily.pages.dev") ||
+              deployment.hostname === "naughtyfamily.pages.dev") {
+            fail("Wrangler returned an invalid immutable deployment URL for the naughtyfamily Pages project.");
           }
 
-          const worker = await fetch("https://naughtyfamily-api.kboone801.workers.dev/health", {
-            signal: AbortSignal.timeout(15000),
-          });
+          async function inspectSite(baseUrl, label) {
+            const response = await fetch(baseUrl, { signal: AbortSignal.timeout(15000), redirect: "follow" });
+            const html = await response.text();
+            if (!response.ok || !response.headers.get("content-type")?.includes("text/html")) {
+              fail(\`\${label} did not return HTML (HTTP \${response.status}).\`);
+            }
+            const assets = [...html.matchAll(/<(?:script|link)\b[^>]*(?:src|href)=["']([^"']+\.js(?:\?[^"']*)?)["'][^>]*>/gi)]
+              .map((match) => new URL(match[1], baseUrl).href);
+            if (!assets.length) fail(\`\${label} HTML contains no JavaScript bundle references.\`);
+            let apiBundleFound = false;
+            const assetPaths = [];
+            for (const assetUrl of [...new Set(assets)]) {
+              const assetResponse = await fetch(assetUrl, { signal: AbortSignal.timeout(15000) });
+              const source = await assetResponse.text();
+              if (!assetResponse.ok) fail(\`\${label} JavaScript asset failed (HTTP \${assetResponse.status}).\`);
+              assetPaths.push(new URL(assetUrl).pathname);
+              if (source.includes(workerUrl)) apiBundleFound = true;
+            }
+            if (!apiBundleFound) fail(\`\${label} JavaScript bundles do not contain the configured production Worker URL.\`);
+            return { assetPaths, title: html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? "" };
+          }
+
+          const immutable = await inspectSite(deploymentUrl, "Immutable Pages deployment");
+          console.log(\`Immutable Pages deployment verified: \${deployment.origin}; \${immutable.assetPaths.length} JavaScript asset(s).\`);
+
+          if (aliasUrl) {
+            const alias = new URL(aliasUrl);
+            if (alias.protocol !== "https:" || !alias.hostname.endsWith(".naughtyfamily.pages.dev")) {
+              fail("Wrangler returned an invalid Pages deployment alias URL.");
+            }
+            await inspectSite(aliasUrl, "Pages deployment alias");
+          }
+
+          // Wait for the production hostname to serve this exact deployment's hashed assets.
+          let productionVerified = false;
+          let lastProductionError = "Production hostname has not switched to the new deployment.";
+          for (let attempt = 0; attempt < 18; attempt++) {
+            try {
+              const production = await inspectSite("https://naughtyfamily.pages.dev", "Production Pages hostname");
+              const expected = new Set(immutable.assetPaths);
+              if (production.assetPaths.some((path) => expected.has(path))) {
+                productionVerified = true;
+                break;
+              }
+              lastProductionError = "Production hostname is still serving a different deployment's asset hashes.";
+            } catch (error) {
+              lastProductionError = error instanceof Error ? error.message : String(error);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+          }
+          if (!productionVerified) fail(\`Production Pages hostname did not converge to the verified deployment within 90 seconds: \${lastProductionError}\`);
+
+          const worker = await fetch(\`\${workerUrl}/health\`, { signal: AbortSignal.timeout(15000) });
           const body = await worker.json().catch(() => null);
           if (!worker.ok || body?.ok !== true || body?.database !== "ok" || body?.keyEncryption !== "ok") {
-            throw new Error("Production Worker health or key-encryption readiness failed after Pages publication.");
+            fail("Production Worker health or key-encryption readiness failed after Pages publication.");
           }
-          console.log("Production Pages HTML/asset and production Worker health checks passed.");
+
+          await appendFile(process.env.GITHUB_STEP_SUMMARY, [
+            "## Production Pages publication verification",
+            "",
+            \`- Immutable deployment: \${deployment.origin}\`,
+            \`- Deployment alias: \${aliasUrl || "not provided by Wrangler"}\`,
+            "- Immutable HTML and JavaScript bundles verified",
+            "- Production Worker URL found in deployed JavaScript",
+            "- Production hostname serves the new deployment asset hashes",
+            "- Production Worker health, D1, and key-encryption readiness passed",
+            "",
+          ].join("\n"));
+          console.log("Immutable Pages deployment, production hostname, and production Worker health checks passed.");
           NODE
