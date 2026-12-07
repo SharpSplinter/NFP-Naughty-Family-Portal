@@ -96,12 +96,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy-worker:
-    # GitHub Environment protection rules/reviewers must be configured for "production".
-    # The evidence script runs before the first Cloudflare action.
+  preflight:
+    # Evidence and quality checks run without production deployment approval.
     if: github.ref == 'refs/heads/main' && inputs.confirm_target == 'naughtyfamily-api'
-    environment:
-      name: production
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -154,6 +151,20 @@ jobs:
         if: ${{ inputs.preflight_only }}
         run: |
           echo "All cutover evidence and repository quality gates passed. Preflight-only mode: no Cloudflare API, D1, Queue, Worker, or Pages changes were performed." >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-worker:
+    # This is the only Worker job that requests production approval.
+    if: github.ref == 'refs/heads/main' && inputs.confirm_target == 'naughtyfamily-api' && !inputs.preflight_only
+    needs: preflight
+    environment:
+      name: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the exact release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.candidate_commit }}
 
       - name: Review pending production D1 migrations
         if: ${{ !inputs.preflight_only }}
