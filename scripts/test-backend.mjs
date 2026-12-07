@@ -239,6 +239,7 @@ try {
     assert.equal(evaluateFactionApiPermissions(keyInfo, "999", "8317"), "different_player")
     assert.equal(evaluateFactionApiPermissions(keyInfo, "351311", "999"), "different_faction")
     assert.equal(evaluateFactionApiPermissions({ info: { user: {}, access: {}, selections: {} } }, "351311", "8317"), "invalid_response")
+    assert.equal(evaluateFactionApiPermissions({ info: { user: { id: 351311, faction_id: 8317 }, access: {}, selections: { faction: ["members"] } } }, "351311", "8317"), "invalid_response")
   })
 
   await test("Worker D1 accounting meters first/all/run/batch statement metadata", async () => {
