@@ -158,18 +158,42 @@ jobs:
           data = path.read_bytes()
           if len(data) != int(expected_size) or hashlib.sha256(data).hexdigest() != expected_sha:
               raise SystemExit("Encrypted archive changed before Drive upload.")
-          boundary = "nfp-" + uuid.uuid4().hex
+          def drive_error(operation, exc):
+              raw = exc.read().decode("utf-8", errors="replace")
+              try:
+                  payload = json.loads(raw)
+                  error = payload.get("error", {})
+                  details = error.get("errors", []) or []
+                  reasons = sorted({str(item.get("reason", "")) for item in details if item.get("reason")})
+                  domains = sorted({str(item.get("domain", "")) for item in details if item.get("domain")})
+                  message = str(error.get("message", "No provider message returned"))
+                  message = " ".join(message.split())[:500]
+                  status = str(error.get("status", ""))
+                  print(json.dumps({"operation": operation, "http_status": exc.code, "google_status": status, "reasons": reasons, "domains": domains, "message": message}, separators=(",", ":")))
+              except (ValueError, TypeError):
+                  print(json.dumps({"operation": operation, "http_status": exc.code, "response_excerpt": " ".join(raw.split())[:300]}, separators=(",", ":")))
+              raise SystemExit(f"Google Drive {operation} failed (HTTP {exc.code}); see sanitized provider diagnostics above.")
+
           metadata = {"name": f"production-d1-backup-{run_id}.sql.gpg", "mimeType": "application/octet-stream", "parents": [folder]}
-          body = (f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode()
-                  + json.dumps(metadata, separators=(",", ":")).encode()
-                  + f"\r\n--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n".encode()
-                  + data + f"\r\n--{boundary}--\r\n".encode())
-          req = urllib.request.Request("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,webViewLink,parents", data=body, method="POST", headers={"Authorization": "Bearer " + token, "Content-Type": f"multipart/related; boundary={boundary}"})
+          initiate = urllib.request.Request(
+              "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size,webViewLink,parents",
+              data=json.dumps(metadata, separators=(",", ":")).encode(),
+              method="POST",
+              headers={"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": "application/octet-stream", "X-Upload-Content-Length": str(len(data))},
+          )
           try:
-              with urllib.request.urlopen(req, timeout=180) as response:
+              with urllib.request.urlopen(initiate, timeout=60) as response:
+                  upload_url = response.headers.get("Location")
+          except urllib.error.HTTPError as exc:
+              drive_error("resumable upload session creation", exc)
+          if not upload_url or not upload_url.startswith("https://"):
+              raise SystemExit("Google Drive did not return a valid resumable upload session URL.")
+          upload = urllib.request.Request(upload_url, data=data, method="PUT", headers={"Content-Type": "application/octet-stream", "Content-Length": str(len(data))})
+          try:
+              with urllib.request.urlopen(upload, timeout=600) as response:
                   created = json.load(response)
           except urllib.error.HTTPError as exc:
-              raise SystemExit(f"Google Drive upload failed (HTTP {exc.code}); confirm the service account has Editor access to the backup folder and that the Drive API is enabled.")
+              drive_error("resumable media upload", exc)
           file_id = created.get("id")
           if not file_id:
               raise SystemExit("Google Drive upload response omitted the file ID.")
