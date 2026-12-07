@@ -28,10 +28,10 @@ assert.ok(!restoreWorkflow.includes("cloudflare/wrangler-action@v4") && !restore
 assert.match(workflow, /workflow_dispatch:/);
 assert.doesNotMatch(workflow, /^\s{2}(?:push|pull_request):/m, "Production deployment must remain manual-only.");
 assert.match(workflow, /environment:\s+name: production/);
-assert.match(workflow, /preflight:\s+[\\s\\S]*?deploy-worker:/);
+assert.match(workflow, /preflight:\s+[\s\S]*?deploy-worker:/);
 assert.doesNotMatch(workflow.slice(0, workflow.indexOf("  deploy-worker:")), /environment:/,
   "Worker preflight must not request production approval.");
-assert.match(workflow, /deploy-worker:[\\s\\S]*?environment:\\s+name: production/,
+assert.match(workflow, /deploy-worker:[\s\S]*?environment:\s+name: production/,
   "Only the final Worker deployment job uses the protected production environment.");
 assert.match(workflow, /inputs\.release_authorization/);
 assert.match(workflow, /inputs\.queue_configuration_ack/);
