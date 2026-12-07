@@ -197,7 +197,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
       })
       setSisterFactionId("")
       setSisterFactionKey("")
-      setNotice("Sister faction linked. Its Torn key was validated and encrypted on the server; the faction's leader was granted organization-admin access.")
+      setNotice("Sister faction linked. Its Torn key was validated and encrypted on the server; the verified faction member was granted organization-admin access.")
       await loadContext()
       setSelectedFactionId(sisterFactionId.trim())
       setTab("integrations")
@@ -309,7 +309,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
       <div className="admin-section-heading">
         <div>
           <h2>Initialize your faction workspace</h2>
-          <p>First-use setup is available to the current faction Leader, Co-leader, or a designated faction Admin. Torn verifies the role before creating the organization.</p>
+          <p>First-use setup is available to any current faction member whose Torn API key has faction API access. Torn verifies key ownership, current faction membership, and API permissions before creating the organization.</p>
         </div>
         <span className="admin-status warning">Setup required</span>
       </div>
@@ -320,7 +320,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
         <form className="admin-form-grid" onSubmit={bootstrapOrganization}>
           <label className="admin-field-label">Faction or alliance name<input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} maxLength={80} placeholder={context.currentFaction.factionName} required /></label>
           <label className="admin-field-label">Organization type<select value={organizationType} onChange={(event) => setOrganizationType(event.target.value as "faction" | "alliance")}><option value="faction">Single faction (can add sister factions later)</option><option value="alliance">Alliance</option></select></label>
-          <p className="field-hint">No API key is displayed or returned by this setup. The server verifies your saved member key and checks your faction position. You can add separate server-side Torn and TornStats keys after initialization.</p>
+          <p className="field-hint">No API key is displayed or returned by this setup. The server checks your saved member key’s Torn key-info permissions and confirms that it still belongs to this faction. A Leader title is not required when the key has faction API access. You can add separate server-side Torn and TornStats keys after initialization.</p>
           <button type="submit" className="primary-button" disabled={saving || !organizationName.trim()}>{saving ? "Verifying faction leadership…" : "Initialize organization"}</button>
         </form>
       </section>
@@ -378,10 +378,10 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
         </div>
       </section>
       <section className="panel admin-subpanel">
-        <div className="panel-heading"><div><h3>Add a sister faction</h3><p>The submitted Torn key must belong to a current Leader, Co-leader, or designated faction Admin in the target faction. That leader is added as an organization admin.</p></div></div>
+        <div className="panel-heading"><div><h3>Add a sister faction</h3><p>The submitted Torn key must belong to a current member of the target faction, report faction API access, and include the Faction Members selection. The verified key owner is added as an organization admin.</p></div></div>
         <form className="admin-form-grid" onSubmit={addSisterFaction}>
           <label className="admin-field-label">Sister faction ID<input inputMode="numeric" value={sisterFactionId} onChange={(event) => setSisterFactionId(event.target.value.replace(/\D/g, ""))} placeholder="Faction ID" required /></label>
-          <label className="admin-field-label">Target faction Leader/Admin Torn API key<input type="password" autoComplete="off" value={sisterFactionKey} onChange={(event) => setSisterFactionKey(event.target.value)} placeholder="Key owned by that faction's Leader/Admin" required /></label>
+          <label className="admin-field-label">Torn API key owned by a faction API-authorized member<input type="password" autoComplete="off" value={sisterFactionKey} onChange={(event) => setSisterFactionKey(event.target.value)} placeholder="Key owned by a member with faction API access" required /></label>
           <p className="field-hint">The key is used only for server-side validation and is stored encrypted as the target faction's Torn integration credential. It is never returned to the browser or logged.</p>
           <button type="submit" className="primary-button" disabled={saving || !sisterFactionId.trim() || !sisterFactionKey.trim()}>{saving ? "Validating faction…" : "Verify & link sister faction"}</button>
         </form>
@@ -412,7 +412,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
           <label className="admin-field-label">Provider<select value={credentialProvider} onChange={(event) => setCredentialProvider(event.target.value as "torn" | "tornstats")}><option value="torn">Torn API</option><option value="tornstats">TornStats API</option></select></label>
           <label className="admin-field-label">API key<input type="password" autoComplete="new-password" spellCheck={false} value={credentialValue} onChange={(event) => setCredentialValue(event.target.value)} placeholder={credentialProvider === "torn" ? "Faction service Torn key" : "TornStats API key"} required /></label>
           <p className="field-hint">{credentialProvider === "torn"
-            ? "The Torn key must belong to a current faction Leader, Co-leader, or designated faction Admin and include faction member access. It is stored per faction for shared collection and targeted public-stat fallback."
+            ? "The Torn key must belong to a current member of the selected faction. Torn must confirm faction API access and the Faction Members selection before the encrypted key is saved for shared collection and targeted public-stat fallback."
             : "The TornStats key is checked against the selected faction's spy/faction response, then stored per faction for server-side collection."}</p>
           <button type="submit" className="primary-button" disabled={saving || !activeFaction || !context?.canManage || !credentialValue.trim()}>{saving ? "Validating & encrypting…" : "Validate & save " + (credentialProvider === "torn" ? "Torn API" : "TornStats") + " key"}</button>
         </form>

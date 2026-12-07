@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 
-const [worker, authOptimizations, migration, orgMigration, adminPanel, organizationAdminPanel, app, accountSettings] = await Promise.all([
+const [worker, authOptimizations, migration, orgMigration, adminPanel, organizationAdminPanel, app, accountSettings, factionKeyPermissions] = await Promise.all([
   readFile(new URL("../src/worker/index.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/worker/d1-optimizations.ts", import.meta.url), "utf8"),
   readFile(new URL("../migrations/auth/0012_administrator_registry.sql", import.meta.url), "utf8"),
@@ -10,6 +10,7 @@ const [worker, authOptimizations, migration, orgMigration, adminPanel, organizat
   readFile(new URL("../src/components/floor/organization-admin-panel.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/components/floor/floor-app.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/components/portal/workspaces.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/lib/torn/faction-key-permissions.ts", import.meta.url), "utf8"),
 ])
 
 assert.match(migration, /CREATE TABLE IF NOT EXISTS administrators/)
@@ -121,8 +122,12 @@ assert.match(authOptimizations, /LEFT JOIN organization_factions orgf/)
 assert.match(authOptimizations, /LEFT JOIN organization_members om/)
 assert.match(authOptimizations, /organization_role AS organization_role/)
 assert.match(worker, /async function handleOrganizationRequest/)
-assert.match(worker, /async function verifyFactionLeaderApiKey/)
-assert.match(worker, /Only a faction Leader, Co-leader, or designated faction Admin/)
+assert.match(worker, /async function verifyFactionApiKeyAccess/)
+assert.match(worker, /evaluateFactionApiPermissions\(permissionPayload, player\.id, factionId\)/)
+assert.match(factionKeyPermissions, /info\.access\.faction !== true/)
+assert.match(factionKeyPermissions, /factionSelections\.includes\("members"\)/)
+assert.match(worker, /Faction → Members/)
+assert.doesNotMatch(worker, /normalizedPosition\.includes\(\"leader\"\)/)
 assert.match(worker, /\/api\/organization\/bootstrap/)
 assert.match(worker, /\/api\/organization\/factions/)
 assert.match(worker, /\/api\/organization\/credentials/)
@@ -168,6 +173,9 @@ assert.match(organizationAdminPanel, /"features"/)
 assert.match(organizationAdminPanel, /Validate & save/)
 assert.match(organizationAdminPanel, /Verify & link sister faction/)
 assert.match(organizationAdminPanel, /Initialize organization/)
+assert.match(organizationAdminPanel, /Torn verifies key ownership, current faction membership, and API permissions/)
+assert.match(organizationAdminPanel, /Faction Members selection/)
+assert.doesNotMatch(organizationAdminPanel, /Only a current Leader, Co-leader, or designated faction Admin/)
 assert.match(app, /canManageOrganization/)
 assert.match(app, /organizationSetupRequired/)
 assert.match(app, /<OrganizationAdminPanel/)
