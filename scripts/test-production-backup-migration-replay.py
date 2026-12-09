@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as temp:
         "CREATE TABLE archive_parents (id INTEGER PRIMARY KEY, label TEXT NOT NULL);",
         "INSERT INTO archive_parents (id, label) VALUES (7, 'Parent declared after child');",
     ]
-    for index in range(15):
+    for index in range(17):
         statements.append("INSERT INTO d1_migrations (name) VALUES ('base_migration_%02d.sql');" % index)
 
     for number in range(13, 44):
@@ -48,8 +48,8 @@ with tempfile.TemporaryDirectory() as temp:
 
     result = module.replay_backup(sql, migrations, sql_hash)
     assert result["result"] == "success"
-    assert result["starting_migration_count"] == 46
-    assert result["final_migration_count"] == 46
+    assert result["starting_migration_count"] == 48
+    assert result["final_migration_count"] == 48
     assert result["replayed_migrations"] == []
     assert result["preserved_existing_tables"] == result["starting_application_table_count"]
     assert result["starting_application_row_count"] == result["final_application_row_count"]
@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as temp:
         module.replay_backup(sql, migrations, extra_hash)
         raise AssertionError("Expected an unexpected migration ledger entry to be rejected.")
     except RuntimeError as error:
-        assert "46 applied migration ledger entries" in str(error)
+        assert "48 applied migration ledger entries" in str(error)
 
     try:
         module.replay_backup(sql, migrations, "0" * 64)
@@ -102,6 +102,6 @@ with tempfile.TemporaryDirectory() as temp:
         assert "SHA-256 did not match" in str(error)
 
 print(
-    "PASS local production-backup ledger validation: 46 applied entries through 0043, "
+    "PASS local production-backup ledger validation: 48 applied entries through 0043, "
     "no pending migrations, SQLite integrity, foreign keys, preserved tables and rows, and checksum guard."
 )
