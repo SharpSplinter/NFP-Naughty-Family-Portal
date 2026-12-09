@@ -32,7 +32,7 @@ The portal branch uses Torn-identity-backed administrator roles rather than a se
 
 1. A member signs in with their own Torn API key. The Worker validates the key, confirms the player's identity and Naughty Souls faction membership, and creates a session tied to that verified Torn player ID.
 2. Administrator privilege is granted by either an active role in the D1 `administrators` registry or the server-side built-in administrator allowlist. Every `/api/admin/*` request checks the authenticated session's verified Torn player ID.
-3. The built-in administrators are the original owner (`351311`) and Dyhr (`3120841`). These identities receive platform-admin authorization without a D1 role row and cannot be disabled or revoked through the Admin Portal. The original owner bootstrap remains insert-if-absent for historical registry compatibility.
+3. Dyhr (`3120841`) is a built-in administrator. He receives platform-admin authorization without a D1 role row and cannot be disabled or revoked through the Admin Portal. The original owner (`351311`) retains the existing D1 role and insert-if-absent bootstrap behavior.
 4. A Torn player ID alone is not an authentication credential. Each built-in administrator must still sign in with their own valid Torn API key; the Worker validates account control and Naughty Souls faction membership before issuing a session.
 
 The portal code does not require `ADMIN_USERNAME` or `ADMIN_PASSWORD_HASH`. Do not follow legacy instructions to create or rotate those secrets as a portal cutover step. Changing Worker secrets can immediately publish a new version of the currently targeted Worker.
