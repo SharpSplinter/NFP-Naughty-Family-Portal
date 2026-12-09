@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as temp:
     result = module.replay_backup(sql, migrations, sql_hash)
     assert result["result"] == "success"
     assert result["starting_migration_count"] == 48
-    assert result["final_migration_count"] == 46
+    assert result["final_migration_count"] == 48
     assert result["replayed_migrations"] == []
     assert result["preserved_existing_tables"] == result["starting_application_table_count"]
     assert result["starting_application_row_count"] == result["final_application_row_count"]
