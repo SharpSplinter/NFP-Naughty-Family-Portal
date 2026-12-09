@@ -8298,7 +8298,7 @@ export default {
         const logAccess = isRecord(access?.log) ? access.log : null
         const hasCustomLogRestrictions = logAccess?.custom_permissions === true
         const supportsLog = userSelections.includes("log") &&
-          ["Custom Access", "Custom"].includes(accessType) &&
+          ["Full Access", "Custom Access", "Custom"].includes(accessType) &&
           !hasCustomLogRestrictions
         if (!supportsLog) {
           return jsonResponse({
@@ -9047,7 +9047,7 @@ export default {
         const accessType = typeof access?.type === "string" ? access.type : ""
         const logAccess = isRecord(access?.log) ? access.log : null
         const supportsLog = userSelections.includes("log") &&
-          ["Custom Access", "Custom"].includes(accessType) &&
+          ["Full Access", "Custom Access", "Custom"].includes(accessType) &&
           logAccess?.custom_permissions !== true
         if (!supportsLog) {
           return jsonResponse({
@@ -9137,7 +9137,7 @@ export default {
         const userSelections = Array.isArray(selections?.user) ? selections.user : []
         if (String(keyOwner ?? "") !== session.player_id) return jsonResponse({ error: "Your saved portal key does not belong to this Torn account. Sign in again with your own key." }, 403, origin)
         const accessType = typeof access?.type === "string" ? access.type : ""
-        const supportsCustomArchive = ["Custom Access", "Custom"].includes(accessType) && userSelections.includes("log") && userSelections.includes("attacks")
+        const supportsCustomArchive = ["Full Access", "Custom Access", "Custom"].includes(accessType) && userSelections.includes("log") && userSelections.includes("attacks")
         if (!supportsCustomArchive) return jsonResponse({ error: "Halloween historical collection needs a Custom API key with both User → Log and User → Attacks selections." }, 400, origin)
         if (!userSelections.includes("log")) return jsonResponse({ error: "Your saved portal key is missing the User → Log selection required for historical Halloween collection." }, 400, origin)
         if (!userSelections.includes("attacks")) return jsonResponse({ error: "Your saved portal key is missing the User → Attacks selection required for Revitalize proc collection." }, 400, origin)
