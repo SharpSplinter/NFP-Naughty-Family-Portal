@@ -27,6 +27,7 @@ assert.match(worker, /isBuiltInPortalAdministrator\(session\.player_id\) \? 1 : 
 assert.match(worker, /isAdmin: Boolean\(adminRole\) \|\| isBuiltInPortalAdministrator\(player\.id\)/)
 assert.match(worker, /canManageOrganization: Boolean\(organizationRoleIsAdmin\(organization\?\.organizationRole\) \|\| adminRole \|\| isBuiltInPortalAdministrator\(player\.id\)\)/)
 assert.match(worker, /isBuiltInPortalAdministrator\(player\.id\)/)
+assert.match(worker, /const isPlatformAdministrator = player\.id === ADMIN_PLAYER_ID \|\| isBuiltInPortalAdministrator\(player\.id\) \|\| Boolean\(activeGlobalRole\)/)
 assert.match(worker, /isBuiltInPortalAdministrator\(targetId\)/)
 assert.match(worker, /Blocked revocation of a built-in portal administrator/)
 assert.match(worker, /Built-in portal administrator access cannot be revoked/)
