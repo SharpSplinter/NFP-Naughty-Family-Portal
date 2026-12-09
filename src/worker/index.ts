@@ -701,7 +701,6 @@ type PortalConsentRecord = {
   consentVersion?: string
   policyVersion?: string
   apiKeyUsageAccepted?: number
-  apiKeyAccessType?: "custom" | "full" | null
   apiKeyConsentFingerprint?: string | null
 }
 async function currentPortalApiKeyFingerprint(env: WorkerEnv, playerId: string): Promise<string | null> {
@@ -7800,7 +7799,7 @@ export default {
       consentSessionForRequest = consentSession
       if (consentSession) {
         const portalConsent = await requireDb(env).prepare(
-          "SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_access_type AS apiKeyAccessType, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?",
+          "SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?",
         ).bind(consentSession.player_id).first<PortalConsentRecord>()
         if (!(await portalConsentIsCurrent(env, consentSession.player_id, portalConsent))) {
           return jsonResponse({
@@ -7914,7 +7913,7 @@ export default {
         await db.prepare("INSERT INTO sessions (token_hash, player_id, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(await sha256(token), player.id, expiresAt, now).run()
         const [meta, portalConsent, organization] = await Promise.all([
           db.prepare("SELECT last_four, updated_at FROM api_keys WHERE player_id = ?").bind(player.id).first<{ last_four: string; updated_at: string }>(),
-          db.prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_access_type AS apiKeyAccessType, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
+          db.prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
             .bind(player.id).first<PortalConsentRecord>(),
           db.prepare("SELECT f.organization_id AS organizationId, m.organization_role AS organizationRole, o.organization_name AS organizationName, o.organization_type AS organizationType FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' LEFT JOIN organization_members m ON m.organization_id = f.organization_id AND m.player_id = ? AND m.revoked_at IS NULL WHERE f.faction_id = ? AND f.status = 'active' LIMIT 1")
             .bind(player.id, player.factionId).first<{ organizationId: string; organizationRole: string | null; organizationName: string; organizationType: string }>(),
@@ -7941,7 +7940,7 @@ export default {
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
       const [key, portalConsent] = await Promise.all([
         requireDb(env).prepare("SELECT last_four, updated_at FROM api_keys WHERE player_id = ?").bind(session.player_id).first<{ last_four: string; updated_at: string }>(),
-        requireDb(env).prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_access_type AS apiKeyAccessType, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
+        requireDb(env).prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
           .bind(session.player_id).first<PortalConsentRecord>(),
       ])
       return jsonResponse({
@@ -7966,7 +7965,7 @@ export default {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
       const consent = await requireDb(env).prepare(
-        "SELECT consent_version AS consentVersion, policy_version AS policyVersion, policy_acknowledged_at AS acknowledgedAt, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_access_type AS apiKeyAccessType, api_key_consent_acknowledged_at AS apiKeyConsentAcknowledgedAt, api_key_consent_fingerprint AS apiKeyConsentFingerprint, historical_collection_enabled AS historicalCollectionEnabled, private_data_visibility AS privateDataVisibility, share_halloween_history AS shareHalloweenHistory, share_private_live AS sharePrivateLive, share_networth AS shareNetworth, created_at AS createdAt, updated_at AS updatedAt FROM portal_user_consents WHERE player_id = ?",
+        "SELECT consent_version AS consentVersion, policy_version AS policyVersion, policy_acknowledged_at AS acknowledgedAt, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_acknowledged_at AS apiKeyConsentAcknowledgedAt, api_key_consent_fingerprint AS apiKeyConsentFingerprint, historical_collection_enabled AS historicalCollectionEnabled, private_data_visibility AS privateDataVisibility, share_halloween_history AS shareHalloweenHistory, share_private_live AS sharePrivateLive, share_networth AS shareNetworth, created_at AS createdAt, updated_at AS updatedAt FROM portal_user_consents WHERE player_id = ?",
       ).bind(session.player_id).first<Record<string, unknown> & PortalConsentRecord>()
       const consentCurrent = await portalConsentIsCurrent(env, session.player_id, consent)
       const policyAcknowledgementRequired = consent?.consentVersion !== PORTAL_CONSENT_VERSION ||
@@ -7977,7 +7976,6 @@ export default {
         consent: consent ? {
           ...consent,
           apiKeyUsageAccepted: consentCurrent,
-          apiKeyAccessType: consentCurrent ? consent.apiKeyAccessType ?? null : null,
           apiKeyConsentAcknowledgedAt: consent.apiKeyConsentAcknowledgedAt ?? null,
           historicalCollectionEnabled: Number(consent.historicalCollectionEnabled) === 1,
           shareHalloweenHistory: Number(consent.shareHalloweenHistory) === 1,
