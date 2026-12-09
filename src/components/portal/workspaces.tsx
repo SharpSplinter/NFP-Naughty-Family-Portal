@@ -3011,7 +3011,7 @@ export function PortalSetupWorkspace(props: PortalSetupWorkspaceProps) {
               <article><strong>Faction and sensitive-data selections</strong><p>The builder preselects Faction → Members, Stats and Contributors, and enables its sensitive-data option. Grant only the scopes you are comfortable authorizing. Actual access remains controlled by Torn's key settings.</p></article>
             </div>
             <label className="portal-setup-check portal-setup-required">
-              <input type="checkbox" checked={apiKeyUsageAccepted} onChange={event => setApiKeyUsageAccepted(event.target.checked)} disabled={!apiKeyAccessType || busy || saved} />
+              <input type="checkbox" checked={apiKeyUsageAccepted} onChange={event => setApiKeyUsageAccepted(event.target.checked)} disabled={busy || saved} />
               <span><strong>I own this primary Torn API key and authorize Naughty Family to store and use it for the member-specific portal features I enable.</strong><small>The portal uses only the permissions Torn grants to this key. I can replace or delete it in Account Settings; replacement requires fresh consent.</small></span>
             </label>
           </section>
