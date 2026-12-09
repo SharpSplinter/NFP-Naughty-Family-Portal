@@ -35,7 +35,7 @@ assert.match(worker, /The last active administrator cannot be removed/)
 assert.doesNotMatch(worker, /ADMIN_USERNAME|ADMIN_PASSWORD_HASH|isAdminElevated|admin_elevated_until/)
 assert.match(adminPanel, /Administrator management/)
 assert.match(adminPanel, /changeAdministratorRole/)
-assert.ok(adminPanel.includes("if (!/^\d{1,20}$/.test(targetId))"),
+assert.ok(adminPanel.includes("if (!/^\\d{1,20}$/.test(targetId))"),
   "the grant form must use a digit matcher, not a double-escaped literal backslash")
 assert.equal(/^\d{1,20}$/.test("3120841"), true, "a real seven-digit Torn player ID must pass validation")
 assert.equal(/^\d{1,20}$/.test("3120841x"), false, "non-numeric Torn player IDs must remain rejected")
