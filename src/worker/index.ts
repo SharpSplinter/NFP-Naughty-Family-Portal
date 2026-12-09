@@ -97,7 +97,8 @@ const jsonHeaders = { "content-type": "application/json; charset=utf-8", "cache-
 const DAY = 86400
 const ADMIN_PLAYER_ID = "351311"
 const DYHR_PLAYER_ID = "3120841"
-const BUILT_IN_ADMIN_PLAYER_IDS = new Set([DYHR_PLAYER_ID])
+const BUILT_IN_ADMINISTRATORS = [{ playerId: DYHR_PLAYER_ID, playerName: "Dyhr" }] as const
+const BUILT_IN_ADMIN_PLAYER_IDS = new Set<string>(BUILT_IN_ADMINISTRATORS.map((admin) => admin.playerId))
 function isBuiltInPortalAdministrator(playerId: string): boolean {
   return BUILT_IN_ADMIN_PLAYER_IDS.has(playerId)
 }
@@ -7371,9 +7372,7 @@ async function handleAdminRequest(
       "SELECT a.player_id AS playerId, p.player_name AS playerName, a.granted_by AS grantedBy, grantor.player_name AS grantedByName, a.granted_at AS grantedAt, a.revoked_by AS revokedBy, revoker.player_name AS revokedByName, a.revoked_at AS revokedAt FROM administrators a JOIN players p ON p.player_id = a.player_id LEFT JOIN players grantor ON grantor.player_id = a.granted_by LEFT JOIN players revoker ON revoker.player_id = a.revoked_by ORDER BY CASE WHEN a.revoked_at IS NULL THEN 0 ELSE 1 END, p.player_name COLLATE NOCASE"
     ).all<Record<string, unknown>>()
     const administrators = [...(rows.results ?? [])]
-    const builtInPlayers = await db.prepare("SELECT player_id AS playerId, player_name AS playerName FROM players WHERE player_id = ?")
-      .bind(DYHR_PLAYER_ID).all<{ playerId: string; playerName: string }>()
-    for (const player of builtInPlayers.results ?? []) {
+    for (const player of BUILT_IN_ADMINISTRATORS) {
       const existing = administrators.find((admin) => String(admin.playerId) === player.playerId)
       if (existing) {
         existing.builtIn = true
