@@ -24,7 +24,7 @@ assert.ok(worker.includes("previouslyConsented: Boolean(priorConsent)"), "event 
 assert.ok(worker.includes("INSERT OR IGNORE INTO event_history_consent_records (player_id, event_key, first_consented_at)"), "successful opt-in must persist the one-time-consent marker")
 for (const year of [2021, 2022, 2023, 2024, 2025]) assert.ok(historicalYearMigration.includes("(" + year + ", '"), "historical event window must include " + year)
 assert.ok(worker.includes('trackedTornFetch("private-live-key-validation", "https://api.torn.com/v2/key/info"'), "key ownership validation must use the sanitized request telemetry path")
-assert.ok(worker.includes('const supportsCustomArchive = ["Full Access", "Custom Access", "Custom"].includes(accessType) && userSelections.includes("log") && userSelections.includes("attacks")'))
+assert.equal((worker.match(/const supportsLog = userSelections\.includes\("log"\) &&/g) || []).length, 2, "Christmas Town and Gym Training must both validate Custom User → Log access")
 assert.ok(worker.includes("Halloween historical collection needs a Custom API key with both User → Log and User → Attacks selections."))
 assert.ok(worker.includes('const supportsCustomArchive = ["Full Access", "Custom Access", "Custom"].includes(accessType) && userSelections.includes("log") && userSelections.includes("attacks")'))
 assert.ok(worker.includes('!userSelections.includes("log")'))
