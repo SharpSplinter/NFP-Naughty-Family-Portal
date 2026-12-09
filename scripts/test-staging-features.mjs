@@ -231,9 +231,8 @@ if (["consent", "halloween", "christmas-town", "gym-training"].includes(featureS
         ok(savedConsent, "Saved first-login consent");
         assert.equal(savedConsent.payload?.required, false);
         assert.equal(savedConsent.payload?.consent?.apiKeyUsageAccepted, true);
-        assert.equal(savedConsent.payload?.consent?.apiKeyAccessType, "custom");
         assert.deepEqual(consentConsoleErrors, [], "First-login consent form should not create browser errors.");
-        console.log("PASS first-login route automatically opens privacy setup; policy acknowledgement, Custom Access declaration and primary-key authorization save successfully without Torn API calls.");
+        console.log("PASS first-login route automatically opens privacy setup; policy acknowledgement, primary-key authorization saves successfully without Torn API calls.");
       } finally {
         await consentContext.close();
       }

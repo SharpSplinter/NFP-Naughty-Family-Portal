@@ -145,7 +145,6 @@ try {
       consentVersion: "portal-data-policy-v4",
       policyVersion: "2026-11-15-v2",
       apiKeyUsageAccepted: 1,
-      apiKeyAccessType: "custom",
       apiKeyConsentFingerprint: fingerprint,
     }
   }
@@ -184,7 +183,7 @@ try {
             })
             return keyStatement
           }
-          if (!normalizedSql.startsWith("select consent_version as consentversion, policy_version as policyversion, api_key_usage_accepted as apikeyusageaccepted, api_key_access_type as apikeyaccesstype, api_key_consent_fingerprint as apikeyconsentfingerprint from portal_user_consents where player_id = ?")) {
+          if (!normalizedSql.startsWith("select consent_version as consentversion, policy_version as policyversion, api_key_usage_accepted as apikeyusageaccepted, api_key_consent_fingerprint as apikeyconsentfingerprint from portal_user_consents where player_id = ?")) {
             return statement
           }
           let consentStatement
@@ -203,7 +202,6 @@ try {
                   const existing = await statementTarget.first(...args)
                   if (existing?.consentVersion === "portal-data-policy-v4" &&
                       existing?.policyVersion === "2026-11-15-v2" &&
-                      existing?.apiKeyAccessType === "custom" &&
                       Number(existing.apiKeyUsageAccepted) === 1 &&
                       typeof existing.apiKeyConsentFingerprint === "string") return existing
                   return consentFixtureForMember(target, env, String(boundValues[0] ?? ""))
@@ -1747,7 +1745,6 @@ try {
       consentVersion: "portal-data-policy-v4",
       policyVersion: "2026-11-15-v2",
       apiKeyUsageAccepted: 1,
-      apiKeyAccessType: "custom",
       apiKeyConsentFingerprint: keyConsentFingerprint,
       privateDataVisibility: "self",
       sharePrivateLive: 0,
@@ -1770,7 +1767,6 @@ try {
                 consentVersion: state.centralPreferences.consentVersion,
                 policyVersion: state.centralPreferences.policyVersion,
                 apiKeyUsageAccepted: state.centralPreferences.apiKeyUsageAccepted,
-                apiKeyAccessType: state.centralPreferences.apiKeyAccessType,
                 apiKeyConsentFingerprint: state.centralPreferences.apiKeyConsentFingerprint,
               }
             }
@@ -5018,7 +5014,6 @@ try {
                 policyVersion: consent.policy_version ?? "2026-11-15-v1",
                 acknowledgedAt: consent.policy_acknowledged_at ?? new Date().toISOString(),
                 apiKeyUsageAccepted: consent.api_key_usage_accepted ?? 0,
-                apiKeyAccessType: consent.api_key_access_type ?? "custom",
                 apiKeyConsentAcknowledgedAt: consent.api_key_consent_acknowledged_at ?? null,
                 apiKeyConsentFingerprint: consent.api_key_consent_fingerprint ?? null,
                 historicalCollectionEnabled: consent.historical_collection_enabled,
@@ -5220,7 +5215,6 @@ try {
     consent.consent_version = "portal-data-policy-v4"
     consent.policy_version = "2026-11-15-v2"
     consent.api_key_usage_accepted = 1
-    consent.api_key_access_type = "custom"
     consent.api_key_consent_fingerprint = Array.from(
       new Uint8Array(fingerprintDigest),
       byte => byte.toString(16).padStart(2, "0"),

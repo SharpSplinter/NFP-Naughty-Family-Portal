@@ -701,7 +701,6 @@ type PortalConsentRecord = {
   consentVersion?: string
   policyVersion?: string
   apiKeyUsageAccepted?: number
-  apiKeyAccessType?: "custom" | "full" | null
   apiKeyConsentFingerprint?: string | null
 }
 async function currentPortalApiKeyFingerprint(env: WorkerEnv, playerId: string): Promise<string | null> {
@@ -720,7 +719,6 @@ async function portalConsentIsCurrent(env: WorkerEnv, playerId: string, consent:
     consent?.consentVersion !== PORTAL_CONSENT_VERSION ||
     consent?.policyVersion !== PORTAL_POLICY_VERSION ||
     Number(consent.apiKeyUsageAccepted) !== 1 ||
-    (consent.apiKeyAccessType !== "custom" && consent.apiKeyAccessType !== "full") ||
     !consent.apiKeyConsentFingerprint
   ) return false
   const currentFingerprint = await currentPortalApiKeyFingerprint(env, playerId)
@@ -2113,7 +2111,7 @@ async function fetchGlobalCompanyTypeCatalog(apiKey: string): Promise<GlobalComp
 }
 
 async function getGlobalRankingApiKey(env: WorkerEnv): Promise<string> {
-  // Use the service-owned master Full Access key for shared Torn company
+  // Use the service-owned master Torn key for shared Torn company
   // directory/ranking data. Keep the Custom Access service key as a fallback,
   // and never borrow a member's personal key.
   const serviceKey = serviceFullAccessApiKey(env)
@@ -2678,7 +2676,7 @@ async function loadHalloweenExchangeMarketValue(
     : []
 
   // Torn globally caches this public-access selection. Use only the
-  // service-owned Full Access key, never a member's personal API key.
+  // service-owned Torn key, never a member's personal API key.
   const fetcher = privateLiveFetcher(env)
   for (let offset = 0; offset < refreshIds.length; offset += 4) {
     const batch = refreshIds.slice(offset, offset + 4)
@@ -3098,7 +3096,7 @@ async function runHalloweenAttackMetricsPage(env: WorkerEnv, jobId: string): Pro
     const code = typeof apiError?.code === "number" ? apiError.code : undefined
     if (code === 2 || code === 16 || code === 18) {
       await db.prepare("UPDATE halloween_attack_metrics_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
-        .bind("Torn rejected the saved key for detailed attacks. Accept the updated terms with Full Access or Custom Access including User → Attacks.", new Date().toISOString(), jobId).run()
+        .bind("Torn rejected the saved key for detailed attacks. Check that User → Attacks is enabled for your Custom API key.", new Date().toISOString(), jobId).run()
       return
     }
     throw new Error(code === 5 || code === 8 || code === 14 ? "Torn rate limit reached during Revitalize collection." : code === 9 ? "Torn's API is currently disabled." : "Torn detailed attack request failed.")
@@ -3471,7 +3469,7 @@ async function runHalloweenLogCollectionPage(env: WorkerEnv, jobId: string): Pro
     const code = typeof apiError?.code === "number" ? apiError.code : undefined
     if (code === 2 || code === 16 || code === 18) {
       await db.prepare("UPDATE halloween_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
-        .bind("Torn rejected the saved Full Access key. Reconnect a valid Full Access key with user log access.", new Date().toISOString(), jobId).run()
+        .bind("Torn rejected the saved key. Reconnect a valid key with unrestricted User → Log access.", new Date().toISOString(), jobId).run()
       return
     }
     throw new Error(code === 5 || code === 8 || code === 14 ? "Torn rate limit reached during historical collection." : code === 9 ? "Torn's API is currently disabled." : "Torn historical log request failed.")
@@ -4233,7 +4231,7 @@ async function handleGlobalRankingQueueBatch(batch: { messages: QueueMessage[]; 
           .bind("Christmas Town history collection exhausted its background queue retries.", new Date().toISOString(), halloweenJobId).run()
       } else if (body.kind === "halloween-log-collection" && halloweenJobId) {
         await requireDb(env).prepare("UPDATE halloween_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ? AND status NOT IN ('complete', 'cancelled')")
-          .bind("Historical collection exhausted its queue retries. Check the saved Full Access key and retry.", new Date().toISOString(), halloweenJobId).run()
+          .bind("Historical collection exhausted its queue retries. Check the saved key's User → Log access and retry.", new Date().toISOString(), halloweenJobId).run()
       } else if (body.kind === "halloween-attack-metrics" && halloweenJobId) {
         await requireDb(env).prepare("UPDATE halloween_attack_metrics_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ? AND status NOT IN ('complete', 'cancelled')")
           .bind("Detailed attack collection exhausted its queue retries. Check User → Attacks access and retry.", new Date().toISOString(), halloweenJobId).run()
@@ -7801,7 +7799,7 @@ export default {
       consentSessionForRequest = consentSession
       if (consentSession) {
         const portalConsent = await requireDb(env).prepare(
-          "SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_access_type AS apiKeyAccessType, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?",
+          "SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?",
         ).bind(consentSession.player_id).first<PortalConsentRecord>()
         if (!(await portalConsentIsCurrent(env, consentSession.player_id, portalConsent))) {
           return jsonResponse({
@@ -7915,7 +7913,7 @@ export default {
         await db.prepare("INSERT INTO sessions (token_hash, player_id, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(await sha256(token), player.id, expiresAt, now).run()
         const [meta, portalConsent, organization] = await Promise.all([
           db.prepare("SELECT last_four, updated_at FROM api_keys WHERE player_id = ?").bind(player.id).first<{ last_four: string; updated_at: string }>(),
-          db.prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_access_type AS apiKeyAccessType, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
+          db.prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
             .bind(player.id).first<PortalConsentRecord>(),
           db.prepare("SELECT f.organization_id AS organizationId, m.organization_role AS organizationRole, o.organization_name AS organizationName, o.organization_type AS organizationType FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' LEFT JOIN organization_members m ON m.organization_id = f.organization_id AND m.player_id = ? AND m.revoked_at IS NULL WHERE f.faction_id = ? AND f.status = 'active' LIMIT 1")
             .bind(player.id, player.factionId).first<{ organizationId: string; organizationRole: string | null; organizationName: string; organizationType: string }>(),
@@ -7942,7 +7940,7 @@ export default {
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
       const [key, portalConsent] = await Promise.all([
         requireDb(env).prepare("SELECT last_four, updated_at FROM api_keys WHERE player_id = ?").bind(session.player_id).first<{ last_four: string; updated_at: string }>(),
-        requireDb(env).prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_access_type AS apiKeyAccessType, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
+        requireDb(env).prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
           .bind(session.player_id).first<PortalConsentRecord>(),
       ])
       return jsonResponse({
@@ -7967,7 +7965,7 @@ export default {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
       const consent = await requireDb(env).prepare(
-        "SELECT consent_version AS consentVersion, policy_version AS policyVersion, policy_acknowledged_at AS acknowledgedAt, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_access_type AS apiKeyAccessType, api_key_consent_acknowledged_at AS apiKeyConsentAcknowledgedAt, api_key_consent_fingerprint AS apiKeyConsentFingerprint, historical_collection_enabled AS historicalCollectionEnabled, private_data_visibility AS privateDataVisibility, share_halloween_history AS shareHalloweenHistory, share_private_live AS sharePrivateLive, share_networth AS shareNetworth, created_at AS createdAt, updated_at AS updatedAt FROM portal_user_consents WHERE player_id = ?",
+        "SELECT consent_version AS consentVersion, policy_version AS policyVersion, policy_acknowledged_at AS acknowledgedAt, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_acknowledged_at AS apiKeyConsentAcknowledgedAt, api_key_consent_fingerprint AS apiKeyConsentFingerprint, historical_collection_enabled AS historicalCollectionEnabled, private_data_visibility AS privateDataVisibility, share_halloween_history AS shareHalloweenHistory, share_private_live AS sharePrivateLive, share_networth AS shareNetworth, created_at AS createdAt, updated_at AS updatedAt FROM portal_user_consents WHERE player_id = ?",
       ).bind(session.player_id).first<Record<string, unknown> & PortalConsentRecord>()
       const consentCurrent = await portalConsentIsCurrent(env, session.player_id, consent)
       const policyAcknowledgementRequired = consent?.consentVersion !== PORTAL_CONSENT_VERSION ||
@@ -7978,7 +7976,6 @@ export default {
         consent: consent ? {
           ...consent,
           apiKeyUsageAccepted: consentCurrent,
-          apiKeyAccessType: consentCurrent ? consent.apiKeyAccessType ?? null : null,
           apiKeyConsentAcknowledgedAt: consent.apiKeyConsentAcknowledgedAt ?? null,
           historicalCollectionEnabled: Number(consent.historicalCollectionEnabled) === 1,
           shareHalloweenHistory: Number(consent.shareHalloweenHistory) === 1,
@@ -7993,12 +7990,11 @@ export default {
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
       const body: unknown = await request.json().catch(() => null)
       if (!isRecord(body) || body.policyAccepted !== true || body.apiKeyUsageAccepted !== true ||
-          (body.apiKeyAccessType !== "custom" && body.apiKeyAccessType !== "full") ||
           body.consentVersion !== PORTAL_CONSENT_VERSION) {
-        return jsonResponse({ error: "Acknowledge the current privacy policy and confirm authorization to use your own Custom Access or Full Access Torn API key." }, 400, origin)
+        return jsonResponse({ error: "Acknowledge the current privacy policy and confirm authorization to use your own Torn API key." }, 400, origin)
       }
       const apiKeyConsentFingerprint = await currentPortalApiKeyFingerprint(env, session.player_id)
-      if (!apiKeyConsentFingerprint) return jsonResponse({ error: "Your primary portal API key is missing. Sign in again with your own Custom Access or Full Access key before completing consent." }, 409, origin)
+      if (!apiKeyConsentFingerprint) return jsonResponse({ error: "Your primary portal API key is missing. Sign in again with your own Torn key before completing consent." }, 409, origin)
       const historicalCollectionEnabled = true
       const privateDataVisibility = normalizePrivateDataVisibility(body.privateDataVisibility)
       const shareHalloweenHistory = privateDataVisibility !== "self"
@@ -8010,7 +8006,7 @@ export default {
         "INSERT INTO portal_user_consents (player_id, consent_version, policy_version, policy_acknowledged_at, api_key_usage_accepted, api_key_access_type, api_key_consent_acknowledged_at, api_key_consent_fingerprint, historical_collection_enabled, private_data_visibility, share_halloween_history, share_private_live, share_networth, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET consent_version = excluded.consent_version, policy_version = excluded.policy_version, policy_acknowledged_at = excluded.policy_acknowledged_at, api_key_usage_accepted = excluded.api_key_usage_accepted, api_key_access_type = excluded.api_key_access_type, api_key_consent_acknowledged_at = excluded.api_key_consent_acknowledged_at, api_key_consent_fingerprint = excluded.api_key_consent_fingerprint, historical_collection_enabled = excluded.historical_collection_enabled, private_data_visibility = excluded.private_data_visibility, share_halloween_history = excluded.share_halloween_history, share_private_live = excluded.share_private_live, share_networth = excluded.share_networth, updated_at = excluded.updated_at",
       ).bind(
         session.player_id, PORTAL_CONSENT_VERSION, PORTAL_POLICY_VERSION, now,
-        1, body.apiKeyAccessType, now, apiKeyConsentFingerprint,
+        1, null, now, apiKeyConsentFingerprint,
         1, privateDataVisibility, shareHalloweenHistory ? 1 : 0, sharePrivateLive ? 1 : 0, shareNetworth ? 1 : 0, now, now,
       ).run()
 
@@ -8029,7 +8025,6 @@ export default {
           policyVersion: PORTAL_POLICY_VERSION,
           acknowledgedAt: now,
           apiKeyUsageAccepted: true,
-          apiKeyAccessType: body.apiKeyAccessType,
           apiKeyConsentAcknowledgedAt: now,
           historicalCollectionEnabled,
           privateDataVisibility,
@@ -8303,13 +8298,13 @@ export default {
         const logAccess = isRecord(access?.log) ? access.log : null
         const hasCustomLogRestrictions = logAccess?.custom_permissions === true
         const supportsLog = userSelections.includes("log") &&
-          (accessType === "Full Access" || accessType === "Custom") &&
+          ["Full Access", "Custom Access", "Custom"].includes(accessType) &&
           !hasCustomLogRestrictions
         if (!supportsLog) {
           return jsonResponse({
             error: hasCustomLogRestrictions
               ? "This API key limits User → Log to selected categories or log IDs. Christmas Town history needs unrestricted User → Log access so the archive cannot silently miss event records."
-              : "Christmas Town history needs Full Access or an unrestricted Custom User → Log selection. Custom category or log-ID restrictions can omit event records.",
+              : "Christmas Town history needs an unrestricted Custom User → Log selection. Custom category or log-ID restrictions can omit event records.",
           }, 400, origin)
         }
         const factionId = await verifyFactionMembershipWithKey(apiKey)
@@ -9058,7 +9053,7 @@ export default {
           return jsonResponse({
             error: logAccess?.custom_permissions === true
               ? "This key restricts User → Log to selected categories or log IDs. Gym training history needs unrestricted User → Log access to avoid silently incomplete imports."
-              : "Gym training history needs Full Access or an unrestricted Custom User → Log selection.",
+              : "Gym training history needs an unrestricted Custom User → Log selection.",
           }, 400, origin)
         }
         const factionId = await verifyFactionMembershipWithKey(apiKey)
@@ -9142,8 +9137,8 @@ export default {
         const userSelections = Array.isArray(selections?.user) ? selections.user : []
         if (String(keyOwner ?? "") !== session.player_id) return jsonResponse({ error: "Your saved portal key does not belong to this Torn account. Sign in again with your own key." }, 403, origin)
         const accessType = typeof access?.type === "string" ? access.type : ""
-        const supportsCustomArchive = (accessType === "Custom Access" || accessType === "Custom") && userSelections.includes("log") && userSelections.includes("attacks")
-        if (accessType !== "Full Access" && !supportsCustomArchive) return jsonResponse({ error: "Halloween historical collection needs either Full Access or a Custom Access key with both User → Log and User → Attacks selections." }, 400, origin)
+        const supportsCustomArchive = ["Full Access", "Custom Access", "Custom"].includes(accessType) && userSelections.includes("log") && userSelections.includes("attacks")
+        if (!supportsCustomArchive) return jsonResponse({ error: "Halloween historical collection needs a Custom API key with both User → Log and User → Attacks selections." }, 400, origin)
         if (!userSelections.includes("log")) return jsonResponse({ error: "Your saved portal key is missing the User → Log selection required for historical Halloween collection." }, 400, origin)
         if (!userSelections.includes("attacks")) return jsonResponse({ error: "Your saved portal key is missing the User → Attacks selection required for Revitalize proc collection." }, 400, origin)
         const encrypted = await encryptKey(env, apiKey)
@@ -9160,7 +9155,7 @@ export default {
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
       await requireDb(env).prepare("DELETE FROM halloween_historical_keys WHERE player_id = ?").bind(session.player_id).run()
       await requireDb(env).prepare("UPDATE halloween_collection_jobs SET status = 'cancelled', last_error = ?, updated_at = ? WHERE player_id = ? AND status IN ('queued', 'running')")
-        .bind("The member disconnected their historical Full Access key.", new Date().toISOString(), session.player_id).run()
+        .bind("The member disconnected their historical collection key.", new Date().toISOString(), session.player_id).run()
       return jsonResponse({ deleted: true, historicalRecordsRetained: true }, 200, origin)
     }
     if (url.pathname === "/api/me/halloween/event-window" && request.method === "GET") {

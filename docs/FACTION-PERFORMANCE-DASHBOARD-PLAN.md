@@ -883,7 +883,7 @@ The project is not complete until all of the following are implemented and teste
 | Live bars/cooldowns | Owner-only / canonical member portal key and explicit faction-sharing consent required |
 | Bars/cooldown access | Current Swagger documents Minimal access key |
 | Detailed networth | Current /user/networth is owner-only and requires Limited access; separately opt-in, using the same canonical member key |
-| Halloween historical logs | Uses the same canonical member key when Torn reports Full Access or a Custom Access key with User → Log permission; historical data sharing remains separately consented |
+| Halloween historical logs | Uses the same canonical member key when its Custom API key includes User → Log and User → Attacks; historical data sharing remains separately consented |
 | Public networth | Use public personalstats total |
 | Rate limits | Official docs: up to 100 calls/minute per player across keys; limits may change; design conservatively |
 | Service cache | Identical requests may be cached for up to 30 seconds |
