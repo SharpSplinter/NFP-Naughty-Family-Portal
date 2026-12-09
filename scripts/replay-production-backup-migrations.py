@@ -16,7 +16,7 @@ from pathlib import Path
 
 EXPECTED_MIGRATION_NUMBERS = list(range(13, 44))
 EXPECTED_RESTORED_MIGRATION_COUNT = 46
-EXPECTED_PENDING_MIGRATION_NUMBERS = [42, 43]
+EXPECTED_PENDING_MIGRATION_NUMBERS = []
 
 
 def sha256_file(path: Path) -> str:
@@ -93,7 +93,7 @@ def replay_backup(
     try:
         # D1 exports can insert child rows before a referenced parent table is
         # declared later in the dump. Disable FK enforcement only during the
-        # pristine snapshot import, then turn it back on before migration replay.
+        # pristine snapshot import, then turn it back on for integrity checks.
         connection.execute("PRAGMA foreign_keys = OFF")
         connection.executescript(sql_path.read_text(encoding="utf-8"))
         connection.execute("PRAGMA foreign_keys = ON")
@@ -119,32 +119,29 @@ def replay_backup(
                 "The checked-out migration directory must contain exactly one ordered migration for every prefix 0013 through 0043."
             )
 
-        # Production already has migrations 0038 through 0041 in its live ledger.
-        # All migrations 0013-0041 must be represented in the backup; 0042 and 0043
-        # are the only pending release migrations for this cutover.
-        prior_migrations = [
-            path for path in candidate_files
-            if int(path.name.split("_", 1)[0]) < 42
-        ]
-        missing_prior = [path.name for path in prior_migrations if path.name not in applied]
-        if missing_prior:
+        # The selected production backup was created after migrations 0042 and
+        # 0043 had already been applied. The release candidate adds no new D1
+        # migrations, so every checked-in migration 0013-0043 must already appear
+        # in the restored production ledger; any pending migration is a mismatch.
+        missing_applied = [path.name for path in candidate_files if path.name not in applied]
+        if missing_applied:
             raise RuntimeError(
-                "The restored production ledger is missing previously applied migrations: "
-                + ", ".join(missing_prior[:12])
+                "The restored production ledger is missing applied migrations: "
+                + ", ".join(missing_applied[:12])
             )
 
         pending = [path for path in candidate_files if path.name not in applied]
         pending_numbers = [int(path.name.split("_", 1)[0]) for path in pending]
         if pending_numbers != EXPECTED_PENDING_MIGRATION_NUMBERS:
             raise RuntimeError(
-                "Expected only migrations 0042 and 0043 to be pending for this production backup; "
+                "Expected no pending migrations for this release candidate; "
                 f"found {pending_numbers}."
             )
 
         if len(applied) != EXPECTED_RESTORED_MIGRATION_COUNT:
             raise RuntimeError(
                 "Expected the production backup to contain "
-                f"{EXPECTED_RESTORED_MIGRATION_COUNT} applied migrations through 0041; "
+                f"{EXPECTED_RESTORED_MIGRATION_COUNT} applied migration ledger entries through 0043; "
                 f"found {len(applied)} entries."
             )
 
@@ -245,7 +242,7 @@ def main() -> int:
     args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(
         "PASS local production-data migration replay: "
-        f"{len(report['replayed_migrations'])} migration, "
+        f"{len(report['replayed_migrations'])} pending migrations, "
         f"{report['preserved_existing_tables']} existing tables preserved, "
         f"{report['foreign_key_violations']} foreign-key violations."
     )
