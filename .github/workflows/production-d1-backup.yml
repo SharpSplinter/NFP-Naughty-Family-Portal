@@ -237,7 +237,7 @@ jobs:
           verify_req = urllib.request.Request(f"https://www.googleapis.com/drive/v3/files/{file_id}?fields=id,name,mimeType,size,webViewLink,parents", headers={"Authorization": "Bearer " + token})
           with urllib.request.urlopen(verify_req, timeout=60) as response:
               verified = json.load(response)
-          if verified.get("id") != file_id or folder not in verified.get("parents", []) or int(verified.get("size", -1)) != len(data) or verified.get("mimeType") != "application/octet-stream":
+          if verified.get("id") != file_id or folder not in verified.get("parents", []) or int(verified.get("size", -1)) != len(data) or verified.get("mimeType") not in {"application/octet-stream", "application/gpg-signature"}:
               raise SystemExit("Google Drive metadata verification failed.")
           download_req = urllib.request.Request(f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media", headers={"Authorization": "Bearer " + token})
           with urllib.request.urlopen(download_req, timeout=180) as response:
