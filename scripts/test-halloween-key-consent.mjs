@@ -26,7 +26,7 @@ for (const year of [2021, 2022, 2023, 2024, 2025]) assert.ok(historicalYearMigra
 assert.ok(worker.includes('trackedTornFetch("private-live-key-validation", "https://api.torn.com/v2/key/info"'), "key ownership validation must use the sanitized request telemetry path")
 assert.ok(worker.includes('const supportsCustomArchive = ["Custom Access", "Custom"].includes(accessType) && userSelections.includes("log") && userSelections.includes("attacks")'))
 assert.ok(worker.includes("Halloween historical collection needs a Custom API key with both User → Log and User → Attacks selections."))
-assert.ok(worker.includes('supportsCustomArchive = (accessType === "Custom Access" || accessType === "Custom") && userSelections.includes("log") && userSelections.includes("attacks")'))
+assert.ok(worker.includes('const supportsCustomArchive = ["Custom Access", "Custom"].includes(accessType) && userSelections.includes("log") && userSelections.includes("attacks")'))
 assert.ok(worker.includes('!userSelections.includes("log")'))
 assert.ok(worker.includes('!userSelections.includes("attacks")'))
 assert.ok(worker.includes('String(keyOwner ?? "") !== session.player_id'))
