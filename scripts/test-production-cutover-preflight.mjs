@@ -10,7 +10,7 @@ const restoreWorkflow = readFileSync(".github/workflows/restore-production-backu
 const backupWorkflow = readFileSync(".github/workflows/production-d1-backup.yml", "utf8");
 const evidenceWorkflow = readFileSync(".github/workflows/production-cutover-evidence.yml", "utf8");
 const evidenceCollector = readFileSync("scripts/production-cutover-evidence.mjs", "utf8");
-const pagesWorkflow = readFileSync(".github/workflows/manual-pages-deploy.yml", "utf8");
+const pagesWorkflow = readFileSync(".github/workflows/manual-pages-deploy.yml", "utf8").replace(/\r\n/g, "\n");
 assert.match(restoreWorkflow, /workflow_dispatch:/);
 assert.doesNotMatch(restoreWorkflow, /environment:\s+name: production-automation/,
   "The offline restore rehearsal must use repository secrets without an environment approval gate.");
