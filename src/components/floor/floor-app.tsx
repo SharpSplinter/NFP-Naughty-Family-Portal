@@ -898,7 +898,7 @@ export function FloorApp() {
         player?: { id: string; name: string }
         key?: { saved: boolean; lastFour?: string }
       }
-      if (!response.ok) throw new Error(payload.error || "Sign-in failed. Check that your Torn Custom Access or Full Access key is valid and includes User profile and faction access.")
+      if (!response.ok) throw new Error(payload.error || "Sign-in failed. Check that your Torn API key is valid and includes User profile and faction access.")
       if (!payload.token) throw new Error("The sign-in service did not return a session. Please try again.")
       localStorage.setItem("ncd_session", payload.token)
       setPlayerName(payload.player?.name || "Torn member")
@@ -1087,10 +1087,10 @@ export function FloorApp() {
         <div className="login-eyebrow"><span className="eyebrow-line" /> FACTION MEMBER ACCESS</div>
         <h1 id="login-title">Naughty Family Portal</h1>
         <p className="login-subtitle">A private operations portal for verified members of participating Torn factions and alliances.</p>
-        <div className="member-notice"><span>◆</span><p><strong>Verified faction membership required</strong><br />Sign in with one Torn API key created on your own account. A Custom Access key using our recommended builder is preferred; a Full Access key is also accepted. We verify your identity and current faction membership. Factions can initialize their own workspace through Administration when a verified Leader, Co-leader, or designated Admin completes first-use setup.</p></div>
+        <div className="member-notice"><span>◆</span><p><strong>Verified faction membership required</strong><br />Sign in with one Torn Custom API key created on your own account. We verify your identity and current faction membership. Factions can initialize their own workspace through Administration when a verified Leader, Co-leader, or designated Admin completes first-use setup.</p></div>
         <form className="login-form" onSubmit={signIn}>
-          <label htmlFor="login-api-key">Input Custom or Full Access API Key</label>
-          <input id="login-api-key" type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="Input Custom or Full Access API Key" required />
+          <label htmlFor="login-api-key">Input Torn Custom API Key</label>
+          <input id="login-api-key" type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="Input Torn Custom API Key" required />
           <p className="login-hint">Your key is sent securely to the dashboard API for validation. It is never stored in this browser's local storage.</p>
           <p className="login-hint">Your member key verifies your identity and is used only for data that specifically requires your own Torn permissions. Shared faction and market requests use the portal Worker's server-side service key.</p>
           <p className="login-hint"><a className="login-key-builder-button" href="https://www.torn.com/preferences.php?utm_source=chatgpt.com#tab=api?step=addNewKey&user=faction,job,personalstats,profile,bars,calendar,cooldowns,gym,halloween,perks,refills,attacks,networth,log,battlestats,jobpoints&company=companies,employees,profile,stock&faction=members,stats,contributors&torn=companies,gyms,items,logcategories,logtypes,stats&market=itemmarket&sensitiveData=1&title=NaughtyFamily" target="_blank" rel="noreferrer"><span>＋</span> Create Custom Torn API Key <b>↗</b></a></p>
