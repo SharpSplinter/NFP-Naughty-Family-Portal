@@ -959,3 +959,81 @@
 @media(max-width:390px){.christmas-town-tier-row{grid-template-columns:minmax(68px,1fr) repeat(3,minmax(36px,.5fr)) minmax(90px,1fr);gap:3px;font-size:8px}.christmas-town-tier-value>strong{font-size:10px}}
 
 .christmas-town-collectibles-grid{grid-template-columns:minmax(0,1fr)}
+
+/* Faction weekly rankings: Naughty Souls cyberdeck reference */
+.faction-reference-module{max-width:100%;color:#e8e5dc}
+.faction-reference-heading{max-width:1180px;margin:18px auto 12px}
+.faction-reference-heading .portal-eyebrow{color:#ff9b36;letter-spacing:.15em}
+.faction-reference-heading .portal-eyebrow span{background:#ff7200;box-shadow:0 0 9px #ff7200}
+.faction-reference-heading h1{font-family:'Space Grotesk',sans-serif;letter-spacing:.015em}
+.faction-reference-heading h1 em{color:#ff9c30;font-style:normal}
+.faction-reference-heading p{color:#aaa59a;max-width:850px}
+.faction-reference-toolbar{max-width:1180px;margin:16px auto 10px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:16px;border:1px solid #6b3716;border-radius:7px;background:linear-gradient(105deg,#1b1009,#17130e 55%,#17150c);box-shadow:inset 0 0 28px #ff7a0010}
+.faction-reference-period small,.faction-reference-period strong,.faction-reference-period span{display:block}
+.faction-reference-period small{font-size:8px;font-weight:800;letter-spacing:.18em;color:#ffb35d}
+.faction-reference-period strong{margin-top:6px;color:#ffe1a5;font:700 12px ui-monospace,SFMono-Regular,Menlo,monospace}
+.faction-reference-period span{margin-top:5px;font-size:9px;color:#a79a83}
+.faction-reference-actions{display:flex;gap:8px;flex-wrap:wrap}
+.faction-reference-actions button,.faction-reference-back{border:1px solid #8b4a19;border-radius:4px;background:#271707;color:#ffc267;padding:9px 12px;font-size:9px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.faction-reference-actions button:last-child{border-color:#b66a15;background:#4b2708;color:#ffdb82}
+.faction-reference-actions button:disabled{opacity:.5}
+.faction-reference-status{max-width:1180px;margin:0 auto 12px;padding:9px 12px;display:flex;flex-wrap:wrap;gap:9px 22px;border:1px solid #49351b;border-radius:5px;background:#100f0b;color:#998e7b;font:700 8px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em}
+.faction-reference-status strong{margin-left:5px;color:#ffd270;font-size:9px}
+.faction-reference-tabs{max-width:1180px;margin:14px auto 12px;display:flex;flex-wrap:wrap;gap:5px;border-bottom:1px solid #4d2e12;padding-bottom:8px}
+.faction-reference-tabs button{border:1px solid #6d3a16;border-radius:3px;background:#170f08;color:#c48742;padding:9px 12px;font:800 9px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em}
+.faction-reference-tabs button.active{border-color:#ffae39;background:#4a2609;color:#ffdb67;box-shadow:0 0 12px #ff8a002a,inset 0 0 12px #ff91001a}
+.faction-reference-leaderboards,.faction-reference-rw{max-width:1180px;margin:0 auto}
+.faction-reference-category-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:15px 0 11px;padding:0 0 10px;border-bottom:1px solid #3f2a13}
+.faction-reference-category-heading small{font:800 8px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.18em;color:#e08a2b}
+.faction-reference-category-heading h2{margin:5px 0 4px;color:#ffe09c;font:800 16px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.06em}
+.faction-reference-category-heading p{margin:0;color:#a49a88;font-size:9px;line-height:1.5}
+.faction-reference-category-heading>span{flex:0 0 auto;color:#e3aa4e;font:800 8px ui-monospace,SFMono-Regular,Menlo,monospace}
+.faction-reference-search{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:9px 0 12px;color:#b18b51;font:800 8px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.12em}
+.faction-reference-search input{width:min(360px,65%);border:1px solid #5e421f;border-radius:3px;background:#0c0c0a;color:#ffe4b4;padding:9px 10px;font:10px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:normal}
+.faction-reference-search input::placeholder{color:#79694d}
+.faction-reference-board{margin:8px 0;border:1px solid #573313;border-radius:4px;background:linear-gradient(105deg,#14100a,#11100c 70%,#171308);overflow:hidden}
+.faction-reference-board[open]{border-color:#99601e}
+.faction-reference-board summary{min-height:38px;padding:10px 12px;display:flex;align-items:center;gap:9px;cursor:pointer;list-style:none;color:#ffc36d}
+.faction-reference-board summary::-webkit-details-marker{display:none}
+.faction-reference-board summary:hover{background:#ff8a0010}
+.faction-reference-expand{color:#ff9a29;font:800 10px ui-monospace,SFMono-Regular,Menlo,monospace}
+.faction-reference-board summary strong{flex:1;color:#ffcf77;font:800 10px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em}
+.faction-reference-board-coverage{color:#9f8b67;font:700 8px ui-monospace,SFMono-Regular,Menlo,monospace}
+.faction-reference-table-wrap{width:100%;overflow:auto;border-top:1px solid #493016;overscroll-behavior-inline:contain}
+.faction-reference-table{width:100%;border-collapse:collapse;min-width:540px;color:#e7e0d0;font:10px ui-monospace,SFMono-Regular,Menlo,monospace}
+.faction-reference-table thead th{position:sticky;top:0;z-index:1;background:#221506;color:#ffbe59;border-bottom:1px solid #81501d;padding:9px 10px;text-align:left;font-size:8px;letter-spacing:.09em;white-space:nowrap}
+.faction-reference-table tbody td{padding:8px 10px;border-bottom:1px solid #ffffff0d;white-space:nowrap}
+.faction-reference-table tbody tr:nth-child(even){background:#ffffff05}
+.faction-reference-table tbody tr:hover{background:#ff940010}
+.faction-reference-table a{color:#f5c987;text-decoration:none}
+.faction-reference-table a:hover{color:#ffe27e;text-decoration:underline}
+.faction-reference-table .faction-reference-rank{color:#ffc65e;font-weight:900}
+.faction-reference-table .faction-reference-number{text-align:right;color:#f3e4c4;font-variant-numeric:tabular-nums}
+.faction-reference-table .faction-reference-number small{color:#8e8066;font-size:8px}
+.faction-reference-board-note{margin:8px 12px 12px;color:#a18c68;font:9px ui-monospace,SFMono-Regular,Menlo,monospace}
+.faction-reference-rw-wrap{max-height:70vh;border:1px solid #513217;border-radius:4px}
+.faction-reference-rw-table{min-width:1050px}
+.faction-reference-rw-table thead th:first-child,.faction-reference-rw-table tbody td:first-child{position:sticky;left:0;z-index:2;background:#181006}
+.faction-reference-rw-table thead th:nth-child(2),.faction-reference-rw-table tbody td:nth-child(2){position:sticky;left:88px;z-index:2;background:#181006}
+.faction-reference-rw-table thead th:first-child{z-index:4}
+.faction-reference-rw-table thead th:nth-child(2){z-index:4}
+.faction-reference-rw-table th:first-child,.faction-reference-rw-table td:first-child{min-width:88px}
+.faction-reference-rw-table th:nth-child(2),.faction-reference-rw-table td:nth-child(2){min-width:145px}
+.faction-reference-empty{padding:28px 14px;text-align:center;border:1px dashed #65431f;color:#aa9368;background:#110e08;font:10px ui-monospace,SFMono-Regular,Menlo,monospace}
+.faction-reference-error,.faction-reference-warning{max-width:1180px;margin:10px auto;padding:10px 12px;border:1px solid #8b3d1c;border-radius:4px;background:#260f09;color:#ffb18a;font-size:10px;line-height:1.5}
+.faction-reference-warning{border-color:#8d661b;background:#211a0b;color:#e6c577}
+.faction-reference-footer{max-width:1180px;margin:18px auto 10px;padding:10px 2px;display:flex;justify-content:space-between;gap:10px;color:#866b46;font:800 8px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.12em;border-top:1px solid #402a16}
+.faction-reference-detailed{max-width:1180px;margin:0 auto}
+.faction-reference-back{margin:10px 0 2px}
+@media(max-width:760px){
+  .faction-reference-toolbar{align-items:flex-start;flex-direction:column;padding:12px}
+  .faction-reference-actions{width:100%}
+  .faction-reference-actions button{flex:1}
+  .faction-reference-status{gap:8px 13px}
+  .faction-reference-tabs{overflow-x:auto;flex-wrap:nowrap;padding-bottom:9px}
+  .faction-reference-tabs button{flex:0 0 auto}
+  .faction-reference-category-heading{align-items:flex-start;flex-direction:column}
+  .faction-reference-search{align-items:flex-start;flex-direction:column}
+  .faction-reference-search input{width:100%}
+  .faction-reference-rw-wrap{max-height:65vh}
+}

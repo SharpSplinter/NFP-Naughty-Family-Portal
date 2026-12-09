@@ -143,6 +143,18 @@ export class TornApiClient {
     return this.request<Record<string, unknown>>("/user/job")
   }
 
+  async getFactionRankedWars(factionId: string | number, limit = 20, offset = 0): Promise<Record<string, unknown>> {
+    if (!/^[1-9]\d*$/.test(String(factionId))) throw new TornApiClientError("Faction ID must be numeric.", { status: 400 })
+    const safeLimit = Math.min(20, Math.max(1, Math.floor(limit)))
+    const safeOffset = Math.max(0, Math.floor(offset))
+    return this.request<Record<string, unknown>>(`/faction/${factionId}/rankedwars?limit=${safeLimit}&offset=${safeOffset}`)
+  }
+
+  async getFactionRankedWarReport(rankedWarId: string | number): Promise<Record<string, unknown>> {
+    if (!/^[1-9]\d*$/.test(String(rankedWarId))) throw new TornApiClientError("Ranked war ID must be numeric.", { status: 400 })
+    return this.request<Record<string, unknown>>(`/faction/${rankedWarId}/rankedwarreport`)
+  }
+
   async getFactionMembers(): Promise<Record<string, unknown>> {
     return this.request<Record<string, unknown>>("/faction/members")
   }

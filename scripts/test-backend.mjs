@@ -17,6 +17,9 @@ const sourceFiles = [
   "src/lib/tornstats/client.ts",
   "src/lib/torn/personalstats.ts",
   "src/lib/faction-performance/tornstats.ts",
+  "src/lib/faction-performance/battle-stats.ts",
+  "src/lib/faction-performance/ranked-wars.ts",
+  "src/lib/tornstats/personalstats.ts",
   "src/lib/faction-performance/collector.ts",
   "src/lib/faction-performance/activity.ts",
   "src/lib/faction-performance/weekly.ts",
@@ -67,7 +70,10 @@ try {
   const { runEngine } = require(join(temp, "lib/company/engine.js"))
   const { TornApiClient, TornApiClientError } = require(join(temp, "lib/torn/client.js"))
   const { evaluateFactionApiPermissions } = require(join(temp, "lib/torn/faction-key-permissions.js"))
-  const { TornStatsApiClient, TornStatsApiClientError } = require(join(temp, "lib/tornstats/client.js"))
+  const { TornStatsApiClient, TornStatsApiClientError, TornStatsApiError, parseTornStatsFactionSpyResponse: parseTornStatsPersonalFactionSpyResponse } = require(join(temp, "lib/tornstats/client.js"))
+  const { mergeTornStatsPersonalStats, shouldFallbackToTornPersonalStats, isPersonalStatsTimestampFresh, parseTornV2PublicPersonalStats } = require(join(temp, "lib/tornstats/personalstats.js"))
+  const { calculateWeeklyBattleStats: calculateReferenceWeeklyBattleStats, rankBattleStatsMembers } = require(join(temp, "lib/faction-performance/battle-stats.js"))
+  const { parseRankedWarHistory, parseRankedWarReport, buildRankedWarMatrix } = require(join(temp, "lib/faction-performance/ranked-wars.js"))
   const {
     parseTornStatsFactionSpyResponse,
     parseTornStatsUserSpyResponse,
@@ -2324,6 +2330,45 @@ try {
     assert.ok(workerSource.includes('status === "completed" ? capturedAt : null'))
   })
 
+  await test("PR 219 faction reference rankings use fixed-EST weekly collection, authenticated endpoints, and cached Ranked War reports", () => {
+    const workerSource = readFileSync(join(root, "src/worker/index.ts"), "utf8")
+    const migration = readFileSync(join(root, "migrations/auth/0045_tornstats_battle_stats.sql"), "utf8")
+    const weeklyRankingStart = workerSource.indexOf('if (url.pathname === "/api/faction/weekly-rankings" && request.method === "GET")')
+    const rankedRouteStart = workerSource.indexOf('if (url.pathname === "/api/faction/rw-rankings" && request.method === "GET")')
+    const weeklyRankingRoute = workerSource.slice(weeklyRankingStart, rankedRouteStart)
+    assert.match(weeklyRankingRoute, /faction_weekly_member_results/)
+    assert.match(weeklyRankingRoute, /previousRanks/)
+    const weeklyRouteStart = workerSource.indexOf('if (url.pathname === "/api/faction/weekly-battle-stats" && request.method === "GET")')
+    const weeklyRouteEnd = workerSource.indexOf('if (url.pathname === "/api/faction/performance" && request.method === "GET")', weeklyRouteStart)
+    assert.ok(weeklyRouteStart >= 0 && weeklyRouteEnd > weeklyRouteStart)
+    assert.ok(rankedRouteStart >= 0 && weeklyRouteStart > rankedRouteStart)
+    const weeklyRoute = workerSource.slice(weeklyRouteStart, weeklyRouteEnd)
+    const rankedRoute = workerSource.slice(rankedRouteStart, weeklyRouteStart)
+    assert.match(weeklyRoute, /authenticate\(request, env\)/)
+    assert.match(weeklyRoute, /session\.faction_id !== NAUGHTY_SOULS_FACTION_ID/)
+    assert.match(weeklyRoute, /isWeeklyFactionBoundary\(parsedStart\)/)
+    assert.match(weeklyRoute, /faction_battle_stat_snapshots/)
+    assert.match(weeklyRoute, /personalStatsSourceIsFresh/)
+    assert.match(weeklyRoute, /rankBattleStatsMembers/)
+    assert.match(rankedRoute, /authenticate\(request, env\)/)
+    assert.match(rankedRoute, /workerServiceTornApiKey\(env\)/)
+    assert.match(rankedRoute, /getFactionRankedWars\(NAUGHTY_SOULS_FACTION_ID, 20, 0\)/)
+    assert.match(rankedRoute, /getFactionRankedWarReport\(war\.warId\)/)
+    assert.match(rankedRoute, /faction_ranked_war_cache/)
+    assert.match(rankedRoute, /forceRefresh/)
+    assert.match(workerSource, /enqueueFactionBattleStatsBoundaryRun\(env, scheduledTime\)/)
+    assert.match(workerSource, /runFactionBattleStatsCollection\(env, runId\)/)
+    assert.match(workerSource, /target_user_ids_json = CASE WHEN \? IN \('completed', 'partial'\) THEN '\[\]'/)
+    assert.match(workerSource, /faction_personal_stats_json = CASE WHEN \? IN \('completed', 'partial'\) THEN NULL/)
+    assert.match(workerSource, /weeklyFactionBoundaryStart\(scheduledTime\)/)
+    assert.match(migration, /ALTER TABLE faction_weekly_boundary_runs\s+ADD COLUMN battle_stats_run_id TEXT/)
+    assert.match(migration, /CREATE TABLE IF NOT EXISTS faction_battle_stats_collection_runs/)
+    assert.match(migration, /CREATE TABLE IF NOT EXISTS faction_battle_stat_snapshots/)
+    assert.match(migration, /faction_battle_stat_snapshots_no_update/)
+    assert.match(migration, /faction_battle_stat_snapshots_no_delete/)
+    assert.match(migration, /CREATE TABLE IF NOT EXISTS faction_ranked_war_cache/)
+  })
+
   await test("company stock refreshes preserve current values and append historical stock snapshots", () => {
     const workerSource = readFileSync(join(root, "src/worker/index.ts"), "utf8")
     const migrationSource = readFileSync(join(root, "migrations/auth/0002_company_financial_history.sql"), "utf8")
@@ -2934,13 +2979,19 @@ try {
     await client.getFactionGymEnergyContributors()
     await client.getUserJobFor(12345)
     await client.getCompanyProfileById(96639)
+    await client.getFactionRankedWars("8317", 99, -4)
+    await client.getFactionRankedWarReport("987654")
     assert.deepEqual(requested, [
       "https://api.torn.com/v2/faction/members",
       "https://api.torn.com/v2/faction/members?striptags=true",
       "https://api.torn.com/v2/faction/contributors?stat=gymenergy",
       "https://api.torn.com/v2/user/12345/job",
       "https://api.torn.com/v2/company/96639/profile",
+      "https://api.torn.com/v2/faction/8317/rankedwars?limit=20&offset=0",
+      "https://api.torn.com/v2/faction/987654/rankedwarreport",
     ])
+    await assert.rejects(() => client.getFactionRankedWars("../8317"), /Faction ID must be numeric/)
+    await assert.rejects(() => client.getFactionRankedWarReport("0"), /Ranked war ID must be numeric/)
   })
 
   await test("decodes all current personalstats response variants using guarded runtime paths", () => {
@@ -3274,6 +3325,120 @@ try {
         error.status === 429 &&
         !error.message.includes("do-not-leak-this-key"),
     )
+  })
+
+  await test("TornStats reference personal-stat parsers merge the newest source and enforce per-source freshness", () => {
+    const now = 1796558400
+    const labels = [
+      "Activity Hours", "Active Days Streak", "Attacks Won", "Defends Won",
+      "Respect Gained", "Ranked War Hits", "Mugs", "Travel Time",
+      "Blood Bags", "Crimes", "Organised Crimes", "Busts", "Races Won",
+    ]
+    const fresh = labels.map((label, index) => ({
+      label, amount: index + 10, difference: null, source: "faction", timestampSeconds: now - 300,
+    }))
+    assert.equal(shouldFallbackToTornPersonalStats(fresh, [now - 300], now), false)
+    assert.equal(shouldFallbackToTornPersonalStats(fresh, [now - 2 * 86400], now), true)
+    assert.equal(isPersonalStatsTimestampFresh(now - 86400, now), true)
+    assert.equal(isPersonalStatsTimestampFresh(now - 86401, now), false)
+    const merged = mergeTornStatsPersonalStats([
+      { personalStats: [{ label: "Attacks Won", amount: 10, difference: null, timestampSeconds: now - 600 }], timestampSeconds: now - 600 },
+      { personalStats: [{ label: "Attacks Won", amount: 15, difference: null, timestampSeconds: now - 120 }], timestampSeconds: now - 120 },
+    ])
+    assert.equal(merged.length, 1)
+    assert.equal(merged[0].amount, 15)
+    assert.equal(merged[0].timestampSeconds, now - 120)
+
+    const publicStats = parseTornV2PublicPersonalStats({
+      timestamp: now,
+      personalstats: {
+        drugs: { xanax: 22, lsd: 3, total: 25, overdoses: 1, cannabis: 4, ecstasy: 5, ketamine: 6, opium: 7, shrooms: 8, speed: 9, pcp: 10, vicodin: 11 },
+        items: { used: { alcohol: 12, boosters: 13, energy_drinks: 14, stat_enhancers: 2 } },
+        other: { refills: { energy: 4 } },
+        networth: { total: 123456 },
+      },
+    })
+    assert.equal(publicStats.timestampSeconds, now)
+    assert.equal(publicStats.personalStats.find(stat => stat.label === "Xanax Taken")?.amount, 22)
+    assert.equal(publicStats.personalStats.find(stat => stat.label === "Networth")?.amount, 123456)
+  })
+
+  await test("TornStats compatibility client returns member personal stats and faction spy maps", async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const client = new TornStatsApiClient({
+      apiKey: "fixture-secret-key",
+      baseUrl: "https://tornstats.example/api/v2",
+      fetcher: async (input) => {
+        const url = String(input)
+        const payload = url.includes("/spy/faction/")
+          ? { status: true, faction: { members: { "351311": { id: 351311, name: "sharpsplinter", personalstats: { "Xanax Taken": 9, timestamp: now } } } } }
+          : { status: true, name: "sharpsplinter", compare: { timestamp: now, data: { "Attacks Won": 5 }, spy: { difference: "1 hour ago", strength: 100, defense: 200, speed: 300, dexterity: 400, total: 1000 } } }
+        return new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } })
+      },
+    })
+    const user = await client.getUserData("351311")
+    assert.equal(user.userId, "351311")
+    assert.equal(user.battleStats.total, 1000)
+    assert.equal(user.personalStats[0].label, "Attacks Won")
+    const factionPayload = await client.getFactionSpy("8317")
+    const faction = parseTornStatsPersonalFactionSpyResponse(factionPayload, "8317")
+    assert.equal(faction.get("351311").personalStats[0].amount, 9)
+    assert.equal(TornStatsApiError, TornStatsApiClientError)
+    assert.ok(faction instanceof Map)
+  })
+
+  await test("Ranked War history, reports, and 20-war matrix preserve missing hit data", () => {
+    const history = parseRankedWarHistory({
+      rankedwars: {
+        "100": { id: 100, start: 1796000000, end: 1796003600 },
+        "101": { id: 101, start: 1796100000, end: 1796103600 },
+      },
+    }, 20)
+    assert.deepEqual(history.map(war => war.warId), ["101", "100"])
+    const reportA = parseRankedWarReport({
+      rankedwarreport: {
+        factions: {
+          "8317": { id: 8317, name: "Naughty Souls", members: {
+            "351311": { id: 351311, name: "sharpsplinter", level: 100, attacks: [{}, {}, {}] },
+            "123456": { id: 123456, name: "Member B", level: 90, attacks: 2 },
+          } },
+          "9999": { id: 9999, name: "Opponent A", members: {} },
+        },
+      },
+    }, "8317", history[0])
+    const reportB = parseRankedWarReport({
+      factions: {
+        "8317": { id: 8317, members: { "351311": { id: 351311, name: "sharpsplinter", attacks: 4 } } },
+        "9998": { id: 9998, name: "Opponent B", members: {} },
+      },
+    }, "8317", history[1])
+    assert.equal(reportA.opponentFactionName, "Opponent A")
+    assert.equal(reportA.members.find(member => member.userId === "351311").hits, 3)
+    const matrix = buildRankedWarMatrix([reportA, reportB])
+    const player = matrix.members.find(member => member.userId === "351311")
+    assert.equal(matrix.wars.length, 2)
+    assert.equal(player.hitsLast5, 7)
+    assert.equal(player.hitsLast10, 7)
+    assert.equal(player.hitsLast5KnownWars, 2)
+    assert.equal(player.hitsByWar["100"], 4)
+    assert.equal(player.hitsByWar["101"], 3)
+    assert.equal(matrix.members.find(member => member.userId === "123456").hitsByWar["101"], 2)
+    assert.equal(matrix.members.find(member => member.userId === "123456").hitsByWar["100"], null)
+  })
+
+  await test("reference battle-stat calculator ranks only complete, non-anomalous samples", () => {
+    const start = { userId: "351311", strength: 100, defense: 200, speed: 300, dexterity: 400, total: 1000, sourceTimestampSeconds: 1796550000, collectionStatus: "available" }
+    const end = { ...start, strength: 120, total: 1020, sourceTimestampSeconds: 1796553600 }
+    const result = calculateReferenceWeeklyBattleStats("351311", start, end)
+    assert.equal(result.gained.total, 20)
+    assert.equal(result.percentageGained, 2)
+    const ranked = rankBattleStatsMembers([
+      { ...result, name: "A", position: null },
+      { ...calculateReferenceWeeklyBattleStats("123456", { ...start, userId: "123456" }, { ...end, userId: "123456", total: 1050, strength: 150 }), name: "B", position: null },
+    ], "totalGained")
+    assert.equal(ranked[0].userId, "123456")
+    assert.equal(ranked[0].currentRank, 1)
+    assert.equal(ranked[1].currentRank, 2)
   })
 
   await test("live sanitized faction roster and gym-energy fixtures confirm collection field names", () => {
