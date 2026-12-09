@@ -8317,7 +8317,7 @@ export default {
           expiresAt,
           player,
           isAdmin: Boolean(adminRole) || isBuiltInPortalAdministrator(player.id),
-          canManageOrganization: Boolean(organizationRoleIsAdmin(organization?.organizationRole) || adminRole),
+          canManageOrganization: Boolean(organizationRoleIsAdmin(organization?.organizationRole) || adminRole || isBuiltInPortalAdministrator(player.id)),
           organizationSetupRequired: !organization,
           organization: organization ? {
             organizationId: organization.organizationId,
