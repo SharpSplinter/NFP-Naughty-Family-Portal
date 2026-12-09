@@ -4066,7 +4066,7 @@ try {
       headers: { Origin: "https://naughty-company-dashboard.pages.dev", Authorization: "Bearer admin-session" },
     }), { DB: makeDb(true) })
     assert.equal(allowed.status, 200)
-    assert.equal((await allowed.json()).administrators[0].playerId, "351311")
+    assert.ok((await allowed.json()).administrators.some((administrator) => administrator.playerId === "351311"), "the active registry administrator must remain present alongside built-in administrators")
   })
 
   await test("administrators cannot grant themselves or revoke their own role", async () => {
