@@ -63,7 +63,7 @@ assert.ok(!workspace.includes("apiKeyAccessType"), "the setup form must not ask 
 assert.ok(!workspace.includes("Full Access"), "the setup form must not mention Full Access keys")
 assert.ok(!worker.includes('body.apiKeyAccessType !== "custom" && body.apiKeyAccessType !== "full"'), "consent must not depend on a declared key tier")
 assert.ok(worker.includes("1, null, now, apiKeyConsentFingerprint"), "legacy key-tier metadata is left unset for new consents")
-assert.ok(worker.includes("api_key_access_type AS apiKeyAccessType"))
+assert.ok(!worker.includes("api_key_access_type AS apiKeyAccessType"), "legacy key-tier metadata is no longer used by the consent API")
 assert.ok(worker.includes("api_key_consent_fingerprint AS apiKeyConsentFingerprint"))
 assert.ok(worker.includes("portalConsentIsCurrent"))
 assert.ok(worker.includes("428, origin"), "member API requests must be gated until initial setup is complete")
