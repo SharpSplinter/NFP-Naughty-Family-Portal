@@ -44,9 +44,11 @@ The Administration Portal provides a faction selector and separate provider slot
 
 The API key is sent directly to the Worker endpoint over HTTPS. The Worker encrypts it with the existing \`KEY_ENCRYPTION_SECRET\` AES-GCM mechanism and stores only ciphertext, IV, a four-character display hint, validation state, timestamps, and creator metadata in D1. Credential reads return metadata only; they never select ciphertext/IV or return the plaintext key. Keys are not emitted in audit records or logs.
 
-Credentials are scoped by \`organization_id + faction_id + provider\`. Replacing or disabling one faction's key does not modify the credentials for sister factions or member-owned login keys.
+Credentials are scoped by `organization_id + faction_id + provider`. Replacing or disabling one faction's key does not modify the credentials for sister factions or member-owned login keys.
 
-The original Naughty Souls Worker environment bindings remain a backwards-compatibility fallback for faction 8317 only. Newly configured factions use the encrypted per-faction credentials. Operators may migrate the existing 8317 integration keys into the Administration Portal and then remove the legacy Worker secrets in a separate reviewed deployment.
+For an organization explicitly configured as an **Alliance**, an active sister faction without its own TornStats credential may inherit the primary faction's TornStats Donor Key. The Worker uses that key against the sister faction's own TornStats faction-spy endpoint. This works only when the Main Faction/Sister Faction relationship is also configured in TornStats and the Donor Key can access the sister faction. The Worker validates that the requested faction roster is returned; inaccessible factions fail collection instead of producing empty snapshots. A sister faction can always use its own separately configured Donor Key. Standalone faction workspaces and unrelated organizations never inherit credentials.
+
+The original Naughty Souls Worker environment bindings remain a backwards-compatibility fallback for faction 8317 only. Newly configured factions use the encrypted portal credentials. The legacy `TORNSTATS_API_KEY` is not a required global secret when the Naughty Souls Donor Key is saved in the Portal. Operators may migrate the existing 8317 integration keys into the Administration Portal and then remove the legacy Worker secrets in a separate reviewed deployment.
 
 ## Role boundaries
 
@@ -59,7 +61,7 @@ Organization roles do not grant global platform access. The existing global \`ad
 
 ## Collection behavior and current feature availability
 
-TornStats collection is scheduled for each active faction with a valid configured TornStats credential. Collections use a faction-specific snapshot key and the existing resumable five-member queue batches. A faction's Torn API credential is used for targeted personal-stat fallback where configured.
+TornStats collection is scheduled for each active faction with its own valid credential or an eligible inherited Main Faction Donor Key from the same configured alliance. Collections use a faction-specific snapshot key and the existing resumable five-member queue batches. A faction's Torn API credential is used for targeted personal-stat fallback where configured.
 
 The current Battle Stats CORE snapshots are tenant-scoped by faction. The legacy Naughty Souls 18-counter public-stat collection, finalized weekly-report history, faction-company rankings, Halloween/Christmas Town archives, and member gym-training history have not all been migrated to organization scope yet:
 

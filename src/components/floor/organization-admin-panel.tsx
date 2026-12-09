@@ -44,6 +44,7 @@ type OrganizationCredential = {
   lastValidatedAt: string | null
   lastError: string | null
   updatedAt: string
+  inheritedFromFactionId?: string
 }
 type OrganizationMember = {
   playerId: string
@@ -399,9 +400,11 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
               <small>{provider === "torn" ? "TORN API" : "TORNSTATS"}</small>
               <strong>{saved ? "•••• " + saved.lastFour : "Not configured"}</strong>
               <OrganizationStatus value={saved?.validationStatus ?? "not_configured"} />
-              <small>Validated: {formatOrganizationDate(saved?.lastValidatedAt)}</small>
+              {saved?.inheritedFromFactionId
+                ? <small>Using the alliance Main Faction Donor Key from faction #{saved.inheritedFromFactionId}. TornStats must have this sister faction connected to the Main Faction.</small>
+                : <small>Validated: {formatOrganizationDate(saved?.lastValidatedAt)}</small>}
               {saved?.lastError && <small>{saved.lastError}</small>}
-              {saved && <button type="button" className="text-button danger-text" disabled={saving || !context?.canManage} onClick={() => void disableCredential(provider)}>Disable credential</button>}
+              {saved && !saved.inheritedFromFactionId && <button type="button" className="text-button danger-text" disabled={saving || !context?.canManage} onClick={() => void disableCredential(provider)}>Disable credential</button>}
             </article>
           })}
         </div>
@@ -413,7 +416,9 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
           <label className="admin-field-label">API key<input type="password" autoComplete="new-password" spellCheck={false} value={credentialValue} onChange={(event) => setCredentialValue(event.target.value)} placeholder={credentialProvider === "torn" ? "Faction service Torn key" : "TornStats API key"} required /></label>
           <p className="field-hint">{credentialProvider === "torn"
             ? "The Torn key must belong to a current member of the selected faction. Torn must confirm faction API access and the Faction Members selection before the encrypted key is saved for shared collection and targeted public-stat fallback."
-            : "The TornStats key is checked against the selected faction's spy/faction response, then stored per faction for server-side collection."}</p>
+            : context?.organization?.organizationType === "alliance"
+              ? "The key is checked against the selected faction's spy/faction response and stored encrypted. If this is a sister faction, the Main Faction Donor Key is reused automatically when TornStats has the Main/Sister Faction alliance configured; otherwise save a separate key for this faction."
+              : "The TornStats key is checked against the selected faction's spy/faction response, then stored encrypted for server-side collection."}</p>
           <button type="submit" className="primary-button" disabled={saving || !activeFaction || !context?.canManage || !credentialValue.trim()}>{saving ? "Validating & encrypting…" : "Validate & save " + (credentialProvider === "torn" ? "Torn API" : "TornStats") + " key"}</button>
         </form>
       </section>
