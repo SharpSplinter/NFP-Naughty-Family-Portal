@@ -35,12 +35,13 @@ with tempfile.TemporaryDirectory() as temp:
         "CREATE TABLE global_star_income_buffer_snapshots (reporting_day TEXT PRIMARY KEY, scheduled_at TEXT NOT NULL, source_started_at TEXT NOT NULL, source_completed_at TEXT NOT NULL, company_count INTEGER NOT NULL, benchmark_company_count INTEGER NOT NULL, company_type_count INTEGER NOT NULL, captured_at TEXT NOT NULL);",
         "INSERT INTO global_star_income_buffer_snapshots VALUES ('2026-11-22', '2026-11-22T00:10:00.000Z', '2026-11-22T00:10:00.000Z', '2026-11-22T00:20:00.000Z', 12000, 3, 28, '2026-11-22T00:20:00.000Z');",
         "CREATE TABLE migration_child (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, FOREIGN KEY(company_id) REFERENCES companies(id));",
+        "CREATE TABLE faction_weekly_boundary_runs (faction_id TEXT NOT NULL, boundary_at TEXT NOT NULL, stats_run_id TEXT, gym_energy_run_id TEXT, created_at TEXT NOT NULL, PRIMARY KEY(faction_id, boundary_at));",
     ]
     for index in range(17):
         statements.append("INSERT INTO d1_migrations (name) VALUES ('base_migration_%02d.sql');" % index)
     sql.write_text("\n".join(statements) + "\n", encoding="utf-8")
 
-    for number in range(13, 45):
+    for number in range(13, 46):
         if number == 13:
             body = "ALTER TABLE companies ADD COLUMN notes TEXT;"
         elif number == 14:
@@ -61,6 +62,8 @@ with tempfile.TemporaryDirectory() as temp:
             )
         elif number == 44:
             body = "ALTER TABLE global_star_income_buffers ADD COLUMN third_lowest_weekly_income REAL;"
+        elif number == 45:
+            body = "CREATE TABLE faction_ranked_war_cache_fixture (faction_id TEXT PRIMARY KEY, captured_at TEXT NOT NULL);"
         else:
             body = f"CREATE TABLE migration_test_{number} (id INTEGER PRIMARY KEY);"
         filename = f"{number:04d}_fixture.sql"
@@ -75,8 +78,8 @@ with tempfile.TemporaryDirectory() as temp:
     result = module.replay_backup(sql, migrations, sql_hash)
     assert result["result"] == "success"
     assert result["starting_migration_count"] == 48
-    assert result["final_migration_count"] == 49
-    assert result["replayed_migrations"] == ["0044_fixture.sql"]
+    assert result["final_migration_count"] == 50
+    assert result["replayed_migrations"] == ["0044_fixture.sql", "0045_fixture.sql"]
     assert result["preserved_existing_tables"] == result["starting_application_table_count"]
     assert result["row_count_decreases"] == 0
     assert result["foreign_key_violations"] == 0
@@ -86,9 +89,11 @@ with tempfile.TemporaryDirectory() as temp:
     verification = sqlite3.connect(":memory:")
     try:
         verification.executescript(original_sql)
-        migration_sql = (Path(__file__).resolve().parents[1] / "migrations" / "auth" /
-                         "0044_third_lowest_star_income_buffer.sql").read_text(encoding="utf-8")
-        verification.executescript(migration_sql)
+        migrations_root = Path(__file__).resolve().parents[1] / "migrations" / "auth"
+        migration_0044 = (migrations_root / "0044_third_lowest_star_income_buffer.sql").read_text(encoding="utf-8")
+        migration_0045 = (migrations_root / "0045_tornstats_battle_stats.sql").read_text(encoding="utf-8")
+        verification.executescript(migration_0044)
+        verification.executescript(migration_0045)
         income_rows = verification.execute(
             "SELECT star_rating, company_count, min_weekly_income, max_weekly_income, third_lowest_weekly_income "
             "FROM global_star_income_buffers WHERE reporting_day='2026-11-22'"
@@ -98,6 +103,14 @@ with tempfile.TemporaryDirectory() as temp:
             "SELECT benchmark_company_count FROM global_star_income_buffer_snapshots WHERE reporting_day='2026-11-22'"
         ).fetchone()[0]
         assert benchmark_count == 3
+        boundary_columns = {
+            row[1] for row in verification.execute("PRAGMA table_info('faction_weekly_boundary_runs')").fetchall()
+        }
+        assert "battle_stats_run_id" in boundary_columns
+        for table in ("faction_battle_stats_collection_runs", "faction_battle_stat_snapshots", "faction_ranked_war_cache"):
+            assert verification.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone()
     finally:
         verification.close()
 
@@ -113,9 +126,11 @@ with tempfile.TemporaryDirectory() as temp:
     except RuntimeError as error:
         assert "missing applied migrations" in str(error)
 
-    # Migration 0044 must be pending exactly once.
+    # Both release-candidate migrations must remain pending on the 0043 backup.
     sql.write_text(
-        original_sql + "INSERT INTO d1_migrations (name) VALUES ('0044_fixture.sql');\n",
+        original_sql
+        + "INSERT INTO d1_migrations (name) VALUES ('0044_fixture.sql');\n"
+        + "INSERT INTO d1_migrations (name) VALUES ('0045_fixture.sql');\n",
         encoding="utf-8",
     )
     already_applied_hash = hashlib.sha256(sql.read_bytes()).hexdigest()
@@ -123,7 +138,7 @@ with tempfile.TemporaryDirectory() as temp:
         module.replay_backup(sql, migrations, already_applied_hash)
         raise AssertionError("Expected an already-applied migration to be rejected.")
     except RuntimeError as error:
-        assert "Expected only migration 0044 to be pending" in str(error)
+        assert "Expected only migrations 0044 and 0045 to be pending" in str(error)
 
     # The additive migration may not reduce rows in a retained table.
     sql.write_text(original_sql, encoding="utf-8")
@@ -163,5 +178,5 @@ with tempfile.TemporaryDirectory() as temp:
 
 print(
     "PASS local production-backup migration replay harness: 48-entry current ledger through 0043, "
-    "only 0044 pending, additive schema preservation, integrity, foreign keys, and checksum guard."
+    "0044-0045 pending, additive schema preservation, integrity, foreign keys, and checksum guard."
 )

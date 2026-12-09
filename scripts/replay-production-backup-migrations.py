@@ -14,9 +14,9 @@ import sys
 from pathlib import Path
 
 
-EXPECTED_MIGRATION_NUMBERS = list(range(13, 45))
+EXPECTED_MIGRATION_NUMBERS = list(range(13, 46))
 EXPECTED_RESTORED_MIGRATION_COUNT = 48
-EXPECTED_PENDING_MIGRATION_NUMBERS = [44]
+EXPECTED_PENDING_MIGRATION_NUMBERS = [44, 45]
 
 
 def sha256_file(path: Path) -> str:
@@ -110,18 +110,18 @@ def replay_backup(
                 number = int(path.name.split("_", 1)[0])
             except ValueError:
                 continue
-            if 13 <= number <= 44:
+            if 13 <= number <= 45:
                 candidate_files.append(path)
 
         numbers = [int(path.name.split("_", 1)[0]) for path in candidate_files]
         if numbers != EXPECTED_MIGRATION_NUMBERS:
             raise RuntimeError(
-                "The checked-out migration directory must contain exactly one ordered migration for every prefix 0013 through 0044."
+                "The checked-out migration directory must contain exactly one ordered migration for every prefix 0013 through 0045."
             )
 
         # The selected production backup was created after migrations 0042 and
-        # 0043 had already been applied. The release candidate adds migration
-        # 0044, so migrations 0013-0043 must be present and 0044 must be pending.
+        # 0043 had already been applied. The release candidate adds migrations
+        # 0044 and 0045, so migrations 0013-0043 must be present and 0044-0045 pending.
         missing_applied = [
             path.name for path in candidate_files
             if int(path.name.split("_", 1)[0]) <= 43 and path.name not in applied
@@ -136,7 +136,7 @@ def replay_backup(
         pending_numbers = [int(path.name.split("_", 1)[0]) for path in pending]
         if pending_numbers != EXPECTED_PENDING_MIGRATION_NUMBERS:
             raise RuntimeError(
-                "Expected only migration 0044 to be pending for this release candidate; "
+                "Expected only migrations 0044 and 0045 to be pending for this release candidate; "
                 f"found {pending_numbers}."
             )
 
