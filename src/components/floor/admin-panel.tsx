@@ -561,7 +561,7 @@ const loadPrivateLiveDiagnostics = useCallback(async () => {
   async function changeAdministratorRole(action: "grant" | "revoke", target?: Administrator) {
     if (!actionsArmed || administratorBusy) return
     const targetId = action === "grant" ? administratorPlayerId.trim() : target?.playerId || ""
-    if (!/^\\d{1,20}$/.test(targetId)) { setError("Enter a valid Torn player ID."); return }
+    if (!/^\d{1,20}$/.test(targetId)) { setError("Enter a valid Torn player ID."); return }
     const targetName = target?.playerName || `Torn ID #${targetId}`
     const confirmed = window.confirm(action === "grant"
       ? `Grant administrator privileges to ${targetName}? The player must already have a registered Naughty Souls member account.`

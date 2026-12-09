@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 
-const [worker, authOptimizations, migration, orgMigration, adminPanel, organizationAdminPanel, app, accountSettings, factionKeyPermissions] = await Promise.all([
+const [worker, authOptimizations, migration, orgMigration, adminPanel, organizationAdminPanel, app, accountSettings, factionKeyPermissions, portalFeatureCatalog] = await Promise.all([
   readFile(new URL("../src/worker/index.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/worker/d1-optimizations.ts", import.meta.url), "utf8"),
   readFile(new URL("../migrations/auth/0012_administrator_registry.sql", import.meta.url), "utf8"),
@@ -11,6 +11,7 @@ const [worker, authOptimizations, migration, orgMigration, adminPanel, organizat
   readFile(new URL("../src/components/floor/floor-app.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/components/portal/workspaces.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/lib/torn/faction-key-permissions.ts", import.meta.url), "utf8"),
+  readFile(new URL("../src/components/floor/portal-feature-catalog.tsx", import.meta.url), "utf8"),
 ])
 
 assert.match(migration, /CREATE TABLE IF NOT EXISTS administrators/)
@@ -34,7 +35,14 @@ assert.match(worker, /administrator\.revocation_blocked/)
 assert.match(worker, /The last active administrator cannot be removed/)
 assert.doesNotMatch(worker, /ADMIN_USERNAME|ADMIN_PASSWORD_HASH|isAdminElevated|admin_elevated_until/)
 assert.match(adminPanel, /Administrator management/)
+assert.match(portalFeatureCatalog, /Global administrators and verified Torn ID grants/)
+assert.match(portalFeatureCatalog, /active, recently faction-verified member/)
+assert.match(portalFeatureCatalog, /Global → Global Administrators/)
 assert.match(adminPanel, /changeAdministratorRole/)
+assert.ok(adminPanel.includes("if (!/^\\d{1,20}$/.test(targetId))"),
+  "the grant form must use a digit matcher, not a double-escaped literal backslash")
+assert.equal(/^\d{1,20}$/.test("3120841"), true, "a real seven-digit Torn player ID must pass validation")
+assert.equal(/^\d{1,20}$/.test("3120841x"), false, "non-numeric Torn player IDs must remain rejected")
 assert.match(worker, /\/api\/admin\/data-governance/)
 assert.match(worker, /sharedServiceKeyConfigured: Boolean\(workerServiceTornApiKey\(env\)\)/)
 const governanceRouteStart = worker.indexOf('if (url.pathname === "/api/admin/data-governance"')
