@@ -97,7 +97,7 @@ const jsonHeaders = { "content-type": "application/json; charset=utf-8", "cache-
 const DAY = 86400
 const ADMIN_PLAYER_ID = "351311"
 const DYHR_PLAYER_ID = "3120841"
-const BUILT_IN_ADMIN_PLAYER_IDS = new Set([ADMIN_PLAYER_ID, DYHR_PLAYER_ID])
+const BUILT_IN_ADMIN_PLAYER_IDS = new Set([DYHR_PLAYER_ID])
 function isBuiltInPortalAdministrator(playerId: string): boolean {
   return BUILT_IN_ADMIN_PLAYER_IDS.has(playerId)
 }
@@ -7371,8 +7371,8 @@ async function handleAdminRequest(
       "SELECT a.player_id AS playerId, p.player_name AS playerName, a.granted_by AS grantedBy, grantor.player_name AS grantedByName, a.granted_at AS grantedAt, a.revoked_by AS revokedBy, revoker.player_name AS revokedByName, a.revoked_at AS revokedAt FROM administrators a JOIN players p ON p.player_id = a.player_id LEFT JOIN players grantor ON grantor.player_id = a.granted_by LEFT JOIN players revoker ON revoker.player_id = a.revoked_by ORDER BY CASE WHEN a.revoked_at IS NULL THEN 0 ELSE 1 END, p.player_name COLLATE NOCASE"
     ).all<Record<string, unknown>>()
     const administrators = [...(rows.results ?? [])]
-    const builtInPlayers = await db.prepare("SELECT player_id AS playerId, player_name AS playerName FROM players WHERE player_id IN (?, ?)")
-      .bind(ADMIN_PLAYER_ID, DYHR_PLAYER_ID).all<{ playerId: string; playerName: string }>()
+    const builtInPlayers = await db.prepare("SELECT player_id AS playerId, player_name AS playerName FROM players WHERE player_id = ?")
+      .bind(DYHR_PLAYER_ID).all<{ playerId: string; playerName: string }>()
     for (const player of builtInPlayers.results ?? []) {
       const existing = administrators.find((admin) => String(admin.playerId) === player.playerId)
       if (existing) {
@@ -7945,7 +7945,7 @@ async function handleAdminRequest(
   }
   if (memberMatch && memberMatch[2] === "status" && request.method === "POST") {
     const targetId = memberMatch[1]
-    if (isBuiltInPortalAdministrator(targetId)) return jsonResponse({ error: "Built-in portal administrator accounts cannot be disabled from the admin panel." }, 409, origin)
+    if (targetId === ADMIN_PLAYER_ID || isBuiltInPortalAdministrator(targetId)) return jsonResponse({ error: "Protected portal administrator accounts cannot be disabled from the admin panel." }, 409, origin)
     const target = await db.prepare("SELECT player_id FROM players WHERE player_id = ?").bind(targetId).first<{ player_id: string }>()
     if (!target) return jsonResponse({ error: "That dashboard member does not exist." }, 404, origin)
     const body: unknown = await request.json().catch(() => null)
