@@ -695,7 +695,7 @@ function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToke
             <div><small>WEEKLY MEMBER LEADERBOARDS</small><h2>{category}</h2><p>Ranked by current reporting-period change. Previous rank is shown when an archived comparison is available.</p></div>
             <span>{currentRows.length} LEADERBOARDS</span>
           </div>
-          {battleError && <p className="faction-reference-warning">TornStats is not ready: {battleError} Battle-stat and TornStats personal-stat rows remain unavailable until the TornStats credential and migration are configured.</p>}
+          {battleError && <p className="faction-reference-warning">TornStats is not ready: {battleError} Battle-stat and TornStats personal-stat rows remain unavailable until the faction Donor Key is configured in Organization → API Connections and the required migration is applied.</p>}
           <label className="faction-reference-search">SEARCH MEMBERS<input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search member name or Torn ID…" /></label>
           {currentRows.map(({ metric, rows, known }, index) => (
             <details className="faction-reference-board" key={metric.id} open={index === 0}>

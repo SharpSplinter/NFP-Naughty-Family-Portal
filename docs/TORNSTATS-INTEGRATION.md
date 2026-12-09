@@ -41,11 +41,15 @@ The public Torn fallback cannot refresh a battle-stat spy. If a spy is stale, th
 - Completed snapshot rows are immutable. Historical reports calculate battle-stat metrics from the completed source snapshots; older finalized weekly report rows are not rewritten.
 - A repeated cached spy timestamp does not count as a new ending sample. Two distinct fresh spy timestamps are required before a weekly gain is ranked.
 
-## Runtime configuration
+## Runtime credentials and alliance sharing
 
-Set \`TORNSTATS_API_KEY\` as a Cloudflare Worker secret. The optional \`TORNSTATS_API_BASE_URL\` and \`TORNSTATS_API_FIXTURE\` bindings are for controlled test environments only. The secret is not stored in source control or emitted in logs.
+TornStats Donor Keys are configured in the Portal Administration workspace under **Organization → API Connections**. Each faction can have its own Donor Key. The Worker encrypts the key with the portal's `KEY_ENCRYPTION_SECRET` and stores ciphertext, IV, a four-character hint, validation state, and audit metadata in D1. The plaintext key is never returned to the browser or written to logs.
 
-Apply migration \`0042_tornstats_battlestats.sql\` before enabling the Worker code. Production migration and deployment remain separate approval gates; this feature branch does not alter production resources.
+For an organization whose type is **Alliance**, a sister faction without its own TornStats credential automatically inherits the organization's primary faction Donor Key. This inheritance is limited to active sister factions in that same alliance; it is never used for standalone factions or across organizations. Collection requests the sister faction's own `/spy/faction/{faction_id}` endpoint using the inherited key. TornStats must have the Main Faction and Sister Faction relationship configured and grant that key access to the sister faction. If TornStats does not return that faction's roster, the collection fails visibly rather than recording an empty or successful snapshot. A sister faction may instead save its own Donor Key.
+
+The legacy `TORNSTATS_API_KEY` Worker secret is retained only as a backwards-compatibility fallback for the original Naughty Souls faction (8317). It is not required when that faction's Donor Key is configured in the Portal, and it is never used as a global key for other factions. The optional `TORNSTATS_API_BASE_URL` and `TORNSTATS_API_FIXTURE` bindings are for controlled test environments only.
+
+Apply migrations `0042_tornstats_battlestats.sql` through `0045_tornstats_battle_stats.sql` before enabling the current Worker code. Production migration and deployment remain separate approval gates.
 
 ## Data-quality states
 

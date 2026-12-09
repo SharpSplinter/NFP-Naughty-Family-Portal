@@ -327,9 +327,14 @@ async function loadOrganizationCredential(
   factionId: string,
   provider: OrganizationCredentialProvider,
 ): Promise<string | null> {
-  const row = await requireDb(env).prepare(
-    "SELECT c.ciphertext, c.iv FROM organization_credentials c JOIN organization_factions f ON f.organization_id = c.organization_id AND f.faction_id = c.faction_id JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' WHERE c.faction_id = ? AND c.provider = ? AND f.status = 'active' AND c.validation_status = 'valid' LIMIT 1",
-  ).bind(factionId, provider).first<{ ciphertext: string; iv: string }>()
+  const db = requireDb(env)
+  const row = provider === "tornstats"
+    ? await db.prepare(
+      "SELECT COALESCE(own.ciphertext, inherited.ciphertext) AS ciphertext, COALESCE(own.iv, inherited.iv) AS iv FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' LEFT JOIN organization_credentials own ON own.organization_id = f.organization_id AND own.faction_id = f.faction_id AND own.provider = 'tornstats' AND own.validation_status = 'valid' LEFT JOIN organization_factions primary_f ON primary_f.organization_id = f.organization_id AND primary_f.relationship = 'primary' AND primary_f.status = 'active' LEFT JOIN organization_credentials inherited ON inherited.organization_id = primary_f.organization_id AND inherited.faction_id = primary_f.faction_id AND inherited.provider = 'tornstats' AND inherited.validation_status = 'valid' WHERE f.faction_id = ? AND f.status = 'active' AND (own.ciphertext IS NOT NULL OR (o.organization_type = 'alliance' AND f.relationship = 'sister' AND inherited.ciphertext IS NOT NULL)) LIMIT 1",
+    ).bind(factionId).first<{ ciphertext: string; iv: string }>()
+    : await db.prepare(
+      "SELECT c.ciphertext, c.iv FROM organization_credentials c JOIN organization_factions f ON f.organization_id = c.organization_id AND f.faction_id = c.faction_id JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' WHERE c.faction_id = ? AND c.provider = ? AND f.status = 'active' AND c.validation_status = 'valid' LIMIT 1",
+    ).bind(factionId, provider).first<{ ciphertext: string; iv: string }>()
   if (!row) return null
   try { return await decryptKey(env, row.ciphertext, row.iv) } catch { return null }
 }
@@ -1338,6 +1343,10 @@ async function runFactionTornStatsCollection(env: WorkerEnv, runId: string): Pro
 
   if (members.length === 0 && Number(run.nextIndex) === 0) {
     const factionPayload = await paced(() => tornStatsClient.getFactionSpies(run.factionId))
+    const factionPayloadData = isRecord(factionPayload.faction) ? factionPayload.faction : factionPayload
+    if (factionPayload.status === false || !isRecord(factionPayloadData.members)) {
+      throw new Error("The configured TornStats Donor Key cannot access this faction. For a shared alliance key, verify the Main/Sister Faction relationship in TornStats.")
+    }
     const factionMembers = parseTornStatsFactionSpyResponse(factionPayload)
     const byId = new Map(factionMembers.map((member) => [member.userId, member]))
     const rosterRows = await db.prepare(
@@ -1517,7 +1526,7 @@ async function enqueueFactionPerformanceCollections(env: WorkerEnv, scheduledTim
     if (await enqueueOneFactionPerformanceRun(env, scheduledTime, "gym_energy", FACTION_STATS_COLLECTION_INTERVAL_MS)) enqueued += 1
     if (await enqueueFactionStatsCollection(env, scheduledTime)) enqueued += 1
     const configuredFactions = await requireDb(env).prepare(
-      "SELECT f.faction_id AS factionId FROM organization_factions f JOIN organization_credentials c ON c.faction_id = f.faction_id AND c.organization_id = f.organization_id AND c.provider = 'tornstats' AND c.validation_status = 'valid' JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' WHERE f.status = 'active' GROUP BY f.faction_id ORDER BY f.faction_id",
+      "SELECT f.faction_id AS factionId FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' LEFT JOIN organization_credentials own ON own.organization_id = f.organization_id AND own.faction_id = f.faction_id AND own.provider = 'tornstats' AND own.validation_status = 'valid' LEFT JOIN organization_factions primary_f ON primary_f.organization_id = f.organization_id AND primary_f.relationship = 'primary' AND primary_f.status = 'active' LEFT JOIN organization_credentials inherited ON inherited.organization_id = primary_f.organization_id AND inherited.faction_id = primary_f.faction_id AND inherited.provider = 'tornstats' AND inherited.validation_status = 'valid' WHERE f.status = 'active' AND (own.ciphertext IS NOT NULL OR (o.organization_type = 'alliance' AND f.relationship = 'sister' AND inherited.ciphertext IS NOT NULL)) GROUP BY f.faction_id ORDER BY f.faction_id",
     ).all<{ factionId: string }>()
     const factionIds = new Set((configuredFactions.results ?? []).map((row) => String(row.factionId)))
     if (env.TORNSTATS_API_KEY?.trim()) factionIds.add(NAUGHTY_SOULS_FACTION_ID)
@@ -1601,7 +1610,8 @@ async function enqueueFactionWeeklyBoundaryRun(env: WorkerEnv, scheduledTime: nu
 
 
 async function enqueueFactionBattleStatsBoundaryRun(env: WorkerEnv, scheduledTime: number): Promise<boolean> {
-  const apiKey = env.TORNSTATS_API_KEY?.trim()
+  const apiKey = await loadOrganizationCredential(env, NAUGHTY_SOULS_FACTION_ID, "tornstats")
+    ?? env.TORNSTATS_API_KEY?.trim()
   if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE || !apiKey) return false
   const db = requireDb(env)
   // Take one immutable snapshot at the exact fixed-EST weekly boundary
@@ -1661,9 +1671,10 @@ async function runFactionBattleStatsCollectionImpl(env: WorkerEnv, runId: string
     "SELECT run_id AS runId, faction_id AS factionId, boundary_at AS boundaryAt, target_user_ids_json AS targetUserIdsJson, next_index AS nextIndex, available_count AS availableCount, partial_count AS partialCount, unavailable_count AS unavailableCount, status, last_enqueued_at AS lastEnqueuedAt, faction_personal_stats_json AS factionPersonalStatsJson, faction_personal_stats_fetched_at AS factionPersonalStatsFetchedAt FROM faction_battle_stats_collection_runs WHERE run_id = ?"
   ).bind(runId).first<FactionBattleStatsRunRow>()
   if (!run || ["completed", "partial", "failed"].includes(run.status)) return
-  const apiKey = env.TORNSTATS_API_KEY?.trim()
+  const apiKey = await loadOrganizationCredential(env, run.factionId, "tornstats")
+    ?? (run.factionId === NAUGHTY_SOULS_FACTION_ID ? env.TORNSTATS_API_KEY?.trim() : "")
   if (!apiKey) {
-    await markFactionBattleStatsRunFailed(env, runId, "TornStats API key is not configured.")
+    await markFactionBattleStatsRunFailed(env, runId, "TornStats API key is not configured for this faction or its alliance.")
     return
   }
   let targetUserIds: string[]
@@ -7156,13 +7167,30 @@ async function handleOrganizationRequest(
   if (url.pathname === "/api/organization/credentials" && request.method === "GET") {
     const requestedFactionId = url.searchParams.get("factionId")?.trim() || factionId
     const targetFaction = await db.prepare(
-      "SELECT faction_id FROM organization_factions WHERE organization_id = ? AND faction_id = ? AND status = 'active'",
-    ).bind(scope.organizationId, requestedFactionId).first<{ faction_id: string }>()
+      "SELECT f.faction_id, f.relationship, o.organization_type FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' WHERE f.organization_id = ? AND f.faction_id = ? AND f.status = 'active'",
+    ).bind(scope.organizationId, requestedFactionId).first<{ faction_id: string; relationship: string; organization_type: string }>()
     if (!targetFaction) return jsonResponse({ error: "That faction is not active in your organization." }, 404, origin)
     const rows = await db.prepare(
       "SELECT provider, last_four AS lastFour, validation_status AS validationStatus, last_validated_at AS lastValidatedAt, last_error AS lastError, created_by AS createdBy, updated_at AS updatedAt FROM organization_credentials WHERE organization_id = ? AND faction_id = ? ORDER BY provider",
     ).bind(scope.organizationId, requestedFactionId).all<Record<string, unknown>>()
-    return jsonResponse({ factionId: requestedFactionId, credentials: rows.results ?? [] }, 200, origin, { "cache-control": "private, no-store" })
+    const credentials = [...(rows.results ?? [])]
+    if (targetFaction.organization_type === "alliance" && targetFaction.relationship === "sister"
+      && !credentials.some((credential) => credential.provider === "tornstats" && credential.validationStatus === "valid")) {
+      const inherited = await db.prepare(
+        "SELECT primary_f.faction_id AS factionId, c.last_four AS lastFour, c.validation_status AS validationStatus, c.last_validated_at AS lastValidatedAt, c.updated_at AS updatedAt FROM organization_factions primary_f JOIN organization_credentials c ON c.organization_id = primary_f.organization_id AND c.faction_id = primary_f.faction_id AND c.provider = 'tornstats' AND c.validation_status = 'valid' WHERE primary_f.organization_id = ? AND primary_f.relationship = 'primary' AND primary_f.status = 'active' LIMIT 1",
+      ).bind(scope.organizationId).first<Record<string, unknown>>()
+      if (inherited) {
+        for (let index = credentials.length - 1; index >= 0; index -= 1) {
+          if (credentials[index].provider === "tornstats") credentials.splice(index, 1)
+        }
+        credentials.push({
+          provider: "tornstats", lastFour: inherited.lastFour, validationStatus: inherited.validationStatus,
+          lastValidatedAt: inherited.lastValidatedAt, lastError: null, createdBy: null, updatedAt: inherited.updatedAt,
+          inheritedFromFactionId: inherited.factionId,
+        })
+      }
+    }
+    return jsonResponse({ factionId: requestedFactionId, credentials }, 200, origin, { "cache-control": "private, no-store" })
   }
 
   if (url.pathname === "/api/organization/credentials" && request.method === "POST") {
@@ -10703,7 +10731,8 @@ export default {
             }
           })() : { scheduledAt: week.startAt, statsStatus: "not_scheduled", gymEnergyStatus: "not_scheduled", statsCompletedAt: null, gymEnergyCompletedAt: null, statsCapturedAt: null, gymEnergyCapturedAt: null, statsTimingDeviationSeconds: null, gymEnergyTimingDeviationSeconds: null, statsLate: null, gymEnergyLate: null },
           tornStatsCollection: {
-            status: !env.TORNSTATS_API_KEY?.trim()
+            status: !(await loadOrganizationCredential(env, NAUGHTY_SOULS_FACTION_ID, "tornstats").catch(() => null)
+              || env.TORNSTATS_API_KEY?.trim())
               ? "not_configured"
               : latestTornStatsRow
                 ? "available"
@@ -11050,7 +11079,7 @@ export default {
           members,
         }, 200, origin, { "cache-control": "private, max-age=30" })
       } catch {
-        return jsonResponse({ error: "TornStats weekly battle-stat storage is unavailable. Apply migration 0042 and verify the TornStats collection secret." }, 503, origin)
+        return jsonResponse({ error: "TornStats weekly battle-stat storage is unavailable. Apply migration 0042 and verify the faction Donor Key in Organization → API Connections." }, 503, origin)
       }
     }
     if (url.pathname === "/api/faction/performance" && request.method === "GET") {
