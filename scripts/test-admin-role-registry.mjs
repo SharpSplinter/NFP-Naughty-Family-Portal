@@ -85,7 +85,7 @@ assert.doesNotMatch(accountSettings, /Enable historical collection with portal k
 assert.ok(worker.includes("historical_collection_enabled AS enabled FROM portal_user_consents"), "historical collectors must check the central portal permission")
 assert.ok(worker.includes("private_data_visibility AS privateDataVisibility, share_networth AS shareNetworth FROM portal_user_consents"), "private-live visibility must use the central portal privacy scope")
 assert.match(worker, /env\.TORN_API_KEY_CUSTOM\?\.trim\(\)/)
-assert.match(worker, /Use the service-owned master Full Access key for shared Torn company/)
+assert.match(worker, /Use the service-owned master Torn key for shared Torn company/)
 assert.match(worker, /function serviceFullAccessApiKey[\s\S]*TORN_API_KEY_SERVICE[\s\S]*TORN_API_KEY_FULL_ACCESS/ )
 assert.match(worker, /env\.TORN_API_KEY_CUSTOM\?\.trim\(\)/)
 assert.match(accountSettings, /function FactionLiveStatus/)
