@@ -1810,10 +1810,10 @@ export function HalloweenWorkspace({ playerName, onNavigate, apiBase, sessionTok
     try {
       const response = await fetch(apiBase + "/api/me/halloween/key", { method: "DELETE", headers: { Authorization: "Bearer " + sessionToken } })
       const payload = await response.json() as { error?: string }
-      if (!response.ok) throw new Error(payload.error || "Could not disconnect your Full Access key.")
+      if (!response.ok) throw new Error(payload.error || "Could not disconnect your saved portal key.")
       setHistoricalKeyMessage("Your key has been disconnected. Previously collected faction records were retained.")
       await Promise.all([loadHistoricalKeyStatus(), loadArchive()])
-    } catch (caught) { setHistoricalKeyError(caught instanceof Error ? caught.message : "Could not disconnect your Full Access key.") }
+    } catch (caught) { setHistoricalKeyError(caught instanceof Error ? caught.message : "Could not disconnect your saved portal key.") }
     finally { setHistoricalKeyBusy(false) }
   }
 
@@ -2190,7 +2190,7 @@ export function HalloweenWorkspace({ playerName, onNavigate, apiBase, sessionTok
         <section className="halloween-panel">
           <div className="halloween-status"><i /> {personalEventPhase} · {eventYear}</div>
           <h2>Live event intelligence</h2>
-          <p>The current-year leaderboard uses each member's own saved limited-access login key. Detailed logs and hit history are collected separately through each member's Full Access historical key.</p>
+          <p>The current-year leaderboard uses each member's own saved portal key. Detailed logs and hit history use that same key when its User → Log and User → Attacks selections allow access.</p>
           <div className="historical-collection-toolbar">
             <div><small>FACTION LIVE LEADERBOARD</small><strong>{live?.leaderboard.length ?? 0} member accounts</strong></div>
             <div className="live-toolbar-actions">
@@ -2257,7 +2257,7 @@ export function HalloweenWorkspace({ playerName, onNavigate, apiBase, sessionTok
                 <td>{member.coverage === "complete" || member.coverage === "collecting" || member.coverage === "partial" ? member.logsCollected.toLocaleString() : "—"}</td>
                 <td><span className={"coverage-pill " + member.coverage}>{coverageLabel(member.coverage)}</span></td>
               </tr>)}
-            </tbody></table> : <div className="historical-empty"><strong>No member event logs have been contributed yet.</strong><span>Members can connect their own Full Access key and start collecting. Until then, the leaderboard reports coverage as unavailable rather than assigning zero hits.</span></div>}
+            </tbody></table> : <div className="historical-empty"><strong>No member event logs have been contributed yet.</strong><span>Members can enable collection with their saved portal key when the required User → Log and User → Attacks selections are available. Until then, the leaderboard reports coverage as unavailable rather than assigning zero hits.</span></div>}
           </div>
           {selectedMember && <section className="historical-member-detail">
             <div className="historical-detail-heading"><div><small>MEMBER EVENT PROFILE</small><strong>{selectedMember.playerName} <span>#{selectedMember.playerId}</span></strong></div><button type="button" onClick={() => { setSelectedMember(null); setMemberDetail(null) }}>Close</button></div>
@@ -2336,7 +2336,6 @@ type PortalConsentSnapshot = {
     policyVersion?: string
     acknowledgedAt?: string
     apiKeyUsageAccepted?: boolean
-    apiKeyAccessType?: "custom" | "full" | null
     apiKeyConsentAcknowledgedAt?: string | null
     historicalCollectionEnabled?: boolean
     privateDataVisibility?: "self" | "faction_access" | "faction_members"
@@ -2527,7 +2526,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
       if (!response.ok) throw new Error(payload.error || "Could not update your faction login key.")
       setLoginKey("")
       props.onLoginKeyChanged(true)
-      setAccountNotice("Your faction login key was validated and replaced. Confirm its updated Custom Access or Full Access permissions before continuing.")
+      setAccountNotice("Your faction login key was validated and replaced. Review the permissions available to the updated key before continuing.")
       props.onNavigate("/setup")
     } catch (caught) { setAccountError(caught instanceof Error ? caught.message : "Could not update your faction login key.") }
     finally { setLoginBusy(false) }
@@ -2618,7 +2617,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
           <span className={props.loginKeySaved ? "settings-connection good" : "settings-connection"}><i /> {props.loginKeySaved ? "Saved securely" : "Not saved"}</span>
           <form className="settings-inline-form" onSubmit={replaceLoginKey}>
             <label htmlFor="settings-login-key">Replace portal API key</label>
-            <input id="settings-login-key" type="password" autoComplete="off" spellCheck={false} value={loginKey} onChange={event => setLoginKey(event.target.value)} placeholder="Paste your own Custom Access or Full Access key" disabled={loginBusy} />
+            <input id="settings-login-key" type="password" autoComplete="off" spellCheck={false} value={loginKey} onChange={event => setLoginKey(event.target.value)} placeholder="Paste your own Torn API key" disabled={loginBusy} />
             <button type="submit" disabled={loginBusy || !loginKey.trim()}>{loginBusy ? "Validating…" : "Validate & replace portal key"}</button>
             <span className="settings-form-hint">The key is validated against your Torn player ID and current faction membership before being saved.</span>
           </form>
@@ -2634,7 +2633,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
             <label htmlFor="settings-secondary-company-key">Add a secondary company API key</label>
             <input id="settings-secondary-company-key" type="password" autoComplete="off" spellCheck={false} value={secondaryCompanyKey} onChange={event => setSecondaryCompanyKey(event.target.value)} placeholder="Paste a key for another company you own" disabled={companyBusy} aria-describedby="settings-secondary-company-key-hint" />
             <button type="submit" disabled={companyBusy || !secondaryCompanyKey.trim()}>{companyBusy ? "Validating…" : "Validate & add secondary key"}</button>
-            <span className="settings-form-hint" id="settings-secondary-company-key-hint">Use a Torn Custom Access or Full Access key created under your own Torn account. It must resolve to Torn ID {props.playerId} and return the company you own. Grant only the Company scopes this workspace needs; the portal validates ownership before saving the encrypted key.</span>
+            <span className="settings-form-hint" id="settings-secondary-company-key-hint">Use a Torn API key created under your own Torn account. It must resolve to Torn ID {props.playerId} and return the company you own. Grant only the Company scopes this workspace needs; the portal validates ownership before saving the encrypted key.</span>
           </form>
           <div className="settings-company-list">
             {connectedCompanies.length ? connectedCompanies.map(company => (
@@ -2648,16 +2647,15 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
         </article>
         <article className="settings-card settings-card-wide">
           <div className="settings-card-icon">◈</div><small>PRIVACY, DATA & API KEY CONSENTS</small><h2>Central data preferences</h2>
-          <p>This is the consent record that controls portal access, primary-key use, historical collection, and optional sharing. The primary key must be your own Torn Custom Access or Full Access key. Changing that key requires fresh authorization.</p>
+          <p>This is the consent record that controls portal access, primary-key use, historical collection, and optional sharing. Your primary key must belong to your Torn account. Replacing that key requires fresh authorization.</p>
           <span className={portalConsentStatus && !portalConsentStatus.required ? "settings-connection good" : "settings-connection"}><i /> {!portalConsentStatus ? "Loading privacy consents…" : portalConsentStatus.required ? "Consent or primary-key authorization required" : "Current policy and primary API key authorized"}</span>
           <div className="settings-private-live-disclosure">
             <table><tbody>
               <tr><th>Privacy policy</th><td>{portalConsentStatus?.consent?.policyVersion ? "Acknowledged · " + portalConsentStatus.consent.policyVersion : portalConsentStatus ? "Acknowledgement required" : "Checking…"}</td></tr>
-              <tr><th>Primary API key use</th><td>{portalConsentStatus?.consent?.apiKeyUsageAccepted ? (portalConsentStatus.consent.apiKeyAccessType === "full" ? "Full Access key authorized for the current saved key" : "Custom Access key authorized for the current saved key") : "Choose Custom Access or Full Access and authorize the current saved key"}</td></tr>
+              <tr><th>Primary API key use</th><td>{portalConsentStatus?.consent?.apiKeyUsageAccepted ? "Your current saved Torn key is authorized" : "Authorize use of your current saved Torn key"}</td></tr>
               <tr><th>Historical collection</th><td>{portalConsentStatus?.consent?.historicalCollectionEnabled ? "Automatic after current policy and key authorization" : "Pending initial setup"}</td></tr>
               <tr><th>Private-data visibility</th><td>{portalConsentStatus?.consent?.privateDataVisibility === "faction_members" ? "All Naughty Souls members" : portalConsentStatus?.consent?.privateDataVisibility === "faction_access" ? "Faction Leaders / Staff / Council · Torn faction API access" : portalConsentStatus ? "Self only" : "Checking…"}</td></tr>
               <tr><th>Detailed networth</th><td>{portalConsentStatus?.consent?.shareNetworth ? "Visible within selected faction scope, subject to Torn key permissions" : "Off · private to you"}</td></tr>
-              <tr><th>Key access model</th><td>Custom Access is limited to the scopes selected in Torn. Full Access is broader. The portal checks required permissions before enabling each optional dataset.</td></tr>
             </tbody></table>
           </div>
           <p className="settings-form-hint">The recommended Custom Key Builder requests User profile/faction, personal stats, battlestats, job points, bars, cooldowns, gym, Halloween, perks, refills, attacks, networth and logs; Company profile/companies/employees/stock; Faction members/stats/contributors; Torn companies/gyms/items/log categories/types/stats; and Market Item Market listings. It also selects sensitive-data access. Only enable a scope you are comfortable granting. Shared faction and market requests use the Worker service key, not your member key.</p>
@@ -2762,7 +2760,6 @@ export function PortalSetupWorkspace(props: PortalSetupWorkspaceProps) {
   const [policyAccepted, setPolicyAccepted] = useState(false)
   const [policyAcknowledgementRequired, setPolicyAcknowledgementRequired] = useState(true)
   const [apiKeyUsageAccepted, setApiKeyUsageAccepted] = useState(false)
-  const [apiKeyAccessType, setApiKeyAccessType] = useState<"custom" | "full" | "">("")
   const [preferencesLoaded, setPreferencesLoaded] = useState(false)
   const [privateDataVisibility, setPrivateDataVisibility] = useState<"self" | "faction_access" | "faction_members">("self")
   const [shareNetworth, setShareNetworth] = useState(false)
@@ -2797,12 +2794,8 @@ export function PortalSetupWorkspace(props: PortalSetupWorkspaceProps) {
         setShareNetworth(consent.shareNetworth === true)
         const keyConsentCurrent = consent.apiKeyUsageAccepted === true
         setApiKeyUsageAccepted(keyConsentCurrent)
-        setApiKeyAccessType(keyConsentCurrent && consent.apiKeyAccessType === "full"
-          ? "full"
-          : keyConsentCurrent && consent.apiKeyAccessType === "custom" ? "custom" : "")
       } else {
         setApiKeyUsageAccepted(false)
-        setApiKeyAccessType("")
       }
       setPolicyAcknowledgementRequired(policyRequired)
       setPolicyAccepted(!policyRequired)
@@ -2847,7 +2840,6 @@ export function PortalSetupWorkspace(props: PortalSetupWorkspaceProps) {
       await request("/api/me/portal-consent", "POST", {
         policyAccepted: true,
         apiKeyUsageAccepted: true,
-        apiKeyAccessType,
         consentVersion: "portal-data-policy-v4",
         historicalCollectionEnabled: true,
         privateDataVisibility,
@@ -3005,17 +2997,12 @@ export function PortalSetupWorkspace(props: PortalSetupWorkspaceProps) {
 
           <section className="portal-setup-section">
             <div className="portal-setup-section-heading"><span>02</span><div><h2>Primary Torn API key use & permissions</h2><small>Required · Applies to your current primary key</small></div></div>
-            <p>The portal accepts either a <strong>Custom Access</strong> key or a <strong>Full Access</strong> key. Custom Access is recommended because you choose its scopes in Torn; Full Access grants broader permissions. The portal can use only the access Torn actually grants and checks permissions before turning on optional features. Replacing your primary key requires this consent again.</p>
-            <p><strong>Select the key type that matches your current Torn API key.</strong> This is a declaration tied to the encrypted key saved to your member account. If you replace the key or change its access type, you must authorize the replacement again.</p>
-            <div className="portal-setup-key-choice">
-              <label className="portal-setup-check">
-                <input type="radio" name="primary-api-key-access-type" value="custom" checked={apiKeyAccessType === "custom"} onChange={() => { setApiKeyAccessType("custom"); setApiKeyUsageAccepted(false) }} disabled={busy || saved} />
-                <span><strong>Custom Access · Recommended</strong><small>Only the scopes selected in Torn's Custom Key Builder are granted.</small></span>
-              </label>
-              <label className="portal-setup-check">
-                <input type="radio" name="primary-api-key-access-type" value="full" checked={apiKeyAccessType === "full"} onChange={() => { setApiKeyAccessType("full"); setApiKeyUsageAccepted(false) }} disabled={busy || saved} />
-                <span><strong>Full Access · Broader permissions</strong><small>Grants broader access than a scoped Custom Access key.</small></span>
-              </label>
+            <p>Use a Torn Custom API key created on your own account. The portal checks the permissions Torn actually grants and enables each feature only when its required selections are available. Grant only the scopes you are comfortable authorizing. Replacing your primary key requires fresh authorization.</p>
+            <div className="portal-setup-policy-grid">
+              <article><strong>Identity and membership</strong><p>User → Profile and faction membership verify that the key belongs to you and that you are an active Naughty Souls member.</p></article>
+              <article><strong>Personal feature data</strong><p>Depending on your choices and granted scopes, the member key may access User → Bars, Battlestats, Cooldowns, Job Points, Networth, Personal Stats, Gym, Perks, Refills, Calendar, Halloween, Log and Attacks. Log and Attacks are needed for the respective private-history collectors.</p></article>
+              <article><strong>Company and reference data</strong><p>The recommended Custom Key Builder also selects Company → Companies, Employees, Profile and Stock, plus Torn → Companies, Gyms, Items, Log Categories and Log Types. These selections support your own company workspace and reference lookups.</p></article>
+              <article><strong>Faction and sensitive-data selections</strong><p>The builder preselects Faction → Members, Stats and Contributors, and enables its sensitive-data option. Actual access remains controlled by Torn's key settings.</p></article>
             </div>
             <div className="portal-setup-policy-grid">
               <article><strong>Identity and membership</strong><p>User → Profile and faction membership are used to verify that the key belongs to you and that you are an active Naughty Souls member.</p></article>
@@ -3025,7 +3012,7 @@ export function PortalSetupWorkspace(props: PortalSetupWorkspaceProps) {
             </div>
             <label className="portal-setup-check portal-setup-required">
               <input type="checkbox" checked={apiKeyUsageAccepted} onChange={event => setApiKeyUsageAccepted(event.target.checked)} disabled={!apiKeyAccessType || busy || saved} />
-              <span><strong>I own this primary Torn {apiKeyAccessType === "full" ? "Full Access" : "Custom Access"} key and authorize Naughty Family to store and use it for the member-specific portal features I enable.</strong><small>I understand that Custom Access is limited to its selected permissions and Full Access is broader. I can replace or delete my key in Account Settings; replacement requires fresh consent.</small></span>
+              <span><strong>I own this primary Torn API key and authorize Naughty Family to store and use it for the member-specific portal features I enable.</strong><small>The portal uses only the permissions Torn grants to this key. I can replace or delete it in Account Settings; replacement requires fresh consent.</small></span>
             </label>
           </section>
 
@@ -3072,7 +3059,7 @@ export function PortalSetupWorkspace(props: PortalSetupWorkspaceProps) {
 
           {!saved ? (
             <div className="portal-setup-actions">
-              <button type="submit" className="portal-setup-primary" disabled={!policyAccepted || !apiKeyUsageAccepted || !apiKeyAccessType || busy || !preferencesLoaded}>
+              <button type="submit" className="portal-setup-primary" disabled={!policyAccepted || !apiKeyUsageAccepted || busy || !preferencesLoaded}>
                 {busy ? "Saving preferences & starting eligible collections…" : props.isEdit ? "Save data preferences" : "Save preferences & finish setup"}
               </button>
               <small>Optional choices can remain off. You can update them later in Account Settings.</small>
