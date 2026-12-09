@@ -90,6 +90,12 @@ try {
     WEEKLY_METRIC_NAMES,
     WEEK_MS,
     utcSundayWindow,
+    weeklyFactionBoundaryStart,
+    weeklyFactionWindow,
+    weeklyFactionWindowStart,
+    weeklyFactionPreviousBoundaryStart,
+    FIRST_EST_WEEKLY_BOUNDARY_AT,
+    EST_WEEKLY_TRANSITION_START_AT,
     calculateWeeklyMemberResult,
     rankWeeklyMembers,
   } = require(join(temp, "lib/faction-performance/weekly.js"))
@@ -110,7 +116,7 @@ try {
     "energydrinkused", "refills", "statenhancersused", "networth", "cantaken",
   ]
   const worker = require(join(temp, "worker/index.js")).default
-  const { buildGlobalStarIncomeBuffers, mergeGlobalStarIncomeBuffers, resolveStarIncomeProgress, isExpectedWeeklyStarIncomeSchedule, isBeforeWeeklyStarIncomeScheduleChange } = require(join(temp, "lib/company/star-income-buffers.js"))
+  const { buildGlobalStarIncomeBuffers, mergeGlobalStarIncomeBuffers, resolveStarIncomeProgress } = require(join(temp, "lib/company/star-income-buffers.js"))
   const { assertCompanySnapshotCompleteness, companySnapshotReportingDay, parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } = require(join(temp, "worker/company-snapshot.js"))
   const { dailyReportingDay, dailyCacheTtlSeconds, cacheableDailySnapshotTables, withDailySnapshotReadCache } = require(join(temp, "worker/daily-read-cache.js"))
   const { D1RequestReadMeter, buildFirstRowSql } = require(join(temp, "worker/d1-read-accounting.js"))
@@ -642,12 +648,6 @@ try {
       nextStarRating:null,nextStarIncome:null,nextStarGap:null,nextStarCompanyCount:null,
       previousStarRating:null,previousStarIncome:null,previousStarGap:null,previousStarCompanyCount:null,
     })
-    assert.equal(isExpectedWeeklyStarIncomeSchedule("2026-11-23T00:10:00.000Z"),true,"Monday 00:10 UTC is the approved weekly capture")
-    assert.equal(isExpectedWeeklyStarIncomeSchedule("2026-11-22T18:10:00.000Z"),false,"Sunday 18:10 UTC is not the new weekly capture")
-    assert.equal(isBeforeWeeklyStarIncomeScheduleChange("2026-11-22T18:10:00.000Z"),true,"the November 22 capture predates the November 25 cron transition")
-    assert.equal(isBeforeWeeklyStarIncomeScheduleChange("2026-11-25T02:38:34.909074Z"),false,"the cron transition instant belongs to the new schedule era")
-    assert.equal(isBeforeWeeklyStarIncomeScheduleChange("2026-11-30T00:10:00.000Z"),false,"the November 30 capture is under the new schedule")
-    assert.equal(isExpectedWeeklyStarIncomeSchedule("2026-11-23T00:11:00.000Z"),false,"a late minute is not the scheduled cron timestamp")
   })
 
   await test("faction-wide stats parser excludes deprecated Torn counters and filters legacy snapshots", () => {
@@ -2430,8 +2430,8 @@ try {
     assert.match(workerSource, /https:\/\/api\.torn\.com\/v2\/company\/snapshot/)
     assert.match(workerSource, /rankTrackedCompanySnapshotRows\(companies, trackedIds\)/)
     assert.match(workerSource, /company_type_count, star_rating, weekly_income/)
-    assert.match(scheduled, /isWeeklyStarIncomeBufferWindow\s*\?\s*startScheduledWeeklyFactionDirectoryRefresh\(env, startedAt, runId\)/)
-    assert.match(scheduled, /isWeeklyStarIncomeBufferWindow\s*\?\s*startScheduledWeeklyFactionDirectoryRefresh\(env, startedAt, null\)/)
+    assert.match(scheduled, /isWeeklyFactionCaptureWindow\s*\?\s*startScheduledWeeklyFactionDirectoryRefresh\(env, startedAt, runId\)/)
+    assert.match(scheduled, /isWeeklyFactionCaptureWindow\s*\?\s*startScheduledWeeklyFactionDirectoryRefresh\(env, startedAt, null\)/)
     assert.match(scheduled, /Weekly faction directory refresh continues in paced queue batches/)
     assert.match(workerSource, /WEEKLY_FACTION_DIRECTORY_BATCH_SIZE = 10/)
     assert.match(workerSource, /WEEKLY_FACTION_DIRECTORY_BATCH_DELAY_SECONDS = 60/)
@@ -5602,12 +5602,17 @@ try {
 
   await test("daily star-income buffers publish compact aggregates and retain legacy history", () => {
     const workerSource = readFileSync(join(root, "src/worker/index.ts"), "utf8")
+    const dailyCaptureStart = workerSource.indexOf("async function captureDailyGlobalCompanySnapshot")
+    const dailyCaptureEnd = workerSource.indexOf("async function startGlobalRankingRefresh", dailyCaptureStart)
+    const dailyCaptureBody = workerSource.slice(dailyCaptureStart, dailyCaptureEnd)
     const helperSource = readFileSync(join(root, "src/lib/company/star-income-buffers.ts"), "utf8")
     const floorSource = readFileSync(join(root, "src/components/floor/floor-app.tsx"), "utf8")
     const migration = readFileSync(join(root, "migrations/auth/0040_global_star_income_buffers.sql"), "utf8")
-    const safetyMigration = readFileSync(join(root, "migrations/auth/0041_third_lowest_star_income_buffer.sql"), "utf8")
+    const safetyMigration = readFileSync(join(root, "migrations/auth/0044_third_lowest_star_income_buffer.sql"), "utf8")
     assert.match(workerSource, /INSERT INTO global_star_income_buffers/)
     assert.match(workerSource, /third_lowest_weekly_income/)
+    assert.match(dailyCaptureBody, /row\.thirdLowestWeeklyIncome/)
+    assert.match(dailyCaptureBody, /third_lowest_weekly_income/)
     assert.match(workerSource, /INSERT INTO global_star_income_buffer_snapshots/)
     assert.match(workerSource, /companyIds: pageCompanyIds, buffers: buildGlobalStarIncomeBuffers\(pageInputs\)/)
     assert.match(workerSource, /getLatestGlobalStarIncomeBufferSnapshot/)
@@ -5626,6 +5631,7 @@ try {
     assert.match(migration, /CREATE TABLE IF NOT EXISTS global_star_income_buffers/)
     assert.match(migration, /CREATE TABLE IF NOT EXISTS global_star_income_buffer_snapshots/)
     assert.match(safetyMigration, /ADD COLUMN third_lowest_weekly_income REAL/)
+    assert.doesNotMatch(safetyMigration, /global_company_rank_snapshots/, "sparse tracked-company ranks must not be used to backfill a global third-lowest benchmark")
     assert.doesNotMatch(migration, /DELETE FROM|DROP TABLE/i, "the new migration must preserve existing ranking history")
   })
 

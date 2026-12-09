@@ -2207,7 +2207,7 @@ async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: st
   ])
   const bufferTuples = starIncomeBuffers.map((row) => [
     reportingDay, row.companyTypeId, row.companyType, row.starRating, row.minWeeklyIncome,
-    row.maxWeeklyIncome, row.companyCount, sourceStartedAt, sourceCompletedAt,
+    row.maxWeeklyIncome, row.thirdLowestWeeklyIncome, row.companyCount, sourceStartedAt, sourceCompletedAt,
   ])
   const benchmarkCompanyCount = starIncomeBuffers.reduce((sum, row) => sum + row.companyCount, 0)
   const companyTypeCount = new Set(companies.map((row) => row.companyTypeId)).size
@@ -2219,7 +2219,7 @@ async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: st
       .bind(reportingDay, asJson(Array.from(trackedIds))),
     db.prepare("INSERT INTO global_company_rank_snapshots (reporting_day, company_id, company_name, company_type, company_type_id, global_rank, type_rank, company_type_count, star_rating, weekly_income, daily_income, average_daily_income, director_name, source_fetched_at, captured_at, source) SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), json_extract(value, '$[9]'), json_extract(value, '$[10]'), json_extract(value, '$[11]'), json_extract(value, '$[12]'), json_extract(value, '$[13]'), json_extract(value, '$[14]'), json_extract(value, '$[15]') FROM json_each(?) WHERE 1 ON CONFLICT(reporting_day, company_id) DO UPDATE SET company_name = excluded.company_name, company_type = excluded.company_type, company_type_id = excluded.company_type_id, global_rank = excluded.global_rank, type_rank = excluded.type_rank, company_type_count = excluded.company_type_count, star_rating = excluded.star_rating, weekly_income = excluded.weekly_income, daily_income = excluded.daily_income, average_daily_income = excluded.average_daily_income, director_name = excluded.director_name, source_fetched_at = excluded.source_fetched_at, captured_at = excluded.captured_at, source = excluded.source")
       .bind(asJson(rankingTuples)),
-    db.prepare("INSERT INTO global_star_income_buffers (reporting_day, company_type_id, company_type, star_rating, min_weekly_income, max_weekly_income, company_count, source_started_at, captured_at) SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]') FROM json_each(?) WHERE 1 ON CONFLICT(reporting_day, company_type_id, star_rating) DO UPDATE SET company_type = excluded.company_type, min_weekly_income = excluded.min_weekly_income, max_weekly_income = excluded.max_weekly_income, company_count = excluded.company_count, source_started_at = excluded.source_started_at, captured_at = excluded.captured_at")
+    db.prepare("INSERT INTO global_star_income_buffers (reporting_day, company_type_id, company_type, star_rating, min_weekly_income, max_weekly_income, third_lowest_weekly_income, company_count, source_started_at, captured_at) SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), json_extract(value, '$[9]') FROM json_each(?) WHERE 1 ON CONFLICT(reporting_day, company_type_id, star_rating) DO UPDATE SET company_type = excluded.company_type, min_weekly_income = excluded.min_weekly_income, max_weekly_income = excluded.max_weekly_income, third_lowest_weekly_income = excluded.third_lowest_weekly_income, company_count = excluded.company_count, source_started_at = excluded.source_started_at, captured_at = excluded.captured_at")
       .bind(asJson(bufferTuples)),
     db.prepare("INSERT INTO global_star_income_buffer_snapshots (reporting_day, scheduled_at, source_started_at, source_completed_at, company_count, benchmark_company_count, company_type_count, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(reporting_day) DO UPDATE SET scheduled_at = excluded.scheduled_at, source_started_at = excluded.source_started_at, source_completed_at = excluded.source_completed_at, company_count = excluded.company_count, benchmark_company_count = excluded.benchmark_company_count, company_type_count = excluded.company_type_count, captured_at = excluded.captured_at")
       .bind(reportingDay, scheduledAt, sourceStartedAt, sourceCompletedAt, companies.length, benchmarkCompanyCount, companyTypeCount, sourceCompletedAt),
@@ -5696,7 +5696,7 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   // Torn publishes its global company CSV around midnight TCT; capture just after it.
   const isDailyGlobalCompanySnapshotWindow = controller.cron.trim() === "10 0 * * *"
   // Monday 00:10 UTC is Sunday 19:10 EST (UTC-5), for the faction directory/star-count lock-in.
-  const isWeeklyStarIncomeBufferWindow = controller.cron.trim() === "10 0 * * 1"
+  const isWeeklyFactionCaptureWindow = controller.cron.trim() === "10 0 * * 1"
   const startedAt = new Date(controller.scheduledTime).toISOString()
   const refreshDirectory = () => refreshFactionDirectoryFromServiceKey(env, 35)
   const emptyCompanyRefresh = Promise.resolve({ companiesChecked: 0, companiesFailed: 0, snapshotsAdded: 0, snapshotsSkipped: 0, snapshotsRejected: 0 })
@@ -5704,7 +5704,7 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   try { await ensureAutomationSchema(env) } catch {
     const fallbackTasks: Promise<unknown>[] = [
       isDailyCompanyCaptureWindow ? refreshRankingProfiles(env, true, { cron: controller.cron, scheduledTime: controller.scheduledTime }) : emptyCompanyRefresh,
-      isWeeklyStarIncomeBufferWindow
+      isWeeklyFactionCaptureWindow
         ? startScheduledWeeklyFactionDirectoryRefresh(env, startedAt, null)
         : isDailyGlobalCompanySnapshotWindow ? Promise.resolve(null) : refreshDirectory(),
     ]
@@ -5718,7 +5718,7 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
     .bind(runId, controller.cron || "scheduled", startedAt).run()
   const tasks: Promise<unknown>[] = [
     isDailyCompanyCaptureWindow ? refreshRankingProfiles(env, true, { cron: controller.cron, scheduledTime: controller.scheduledTime }) : emptyCompanyRefresh,
-    isWeeklyStarIncomeBufferWindow
+    isWeeklyFactionCaptureWindow
       ? startScheduledWeeklyFactionDirectoryRefresh(env, startedAt, runId)
       : isDailyGlobalCompanySnapshotWindow ? Promise.resolve(null) : refreshDirectory(),
   ]
@@ -5730,7 +5730,7 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   try { digestFailures = await deliverDailyAutomationDigests(env) } catch { digestFailures = 1 }
   const refresh = results[0]
   const refreshSummary = refresh.status === "fulfilled" ? refresh.value as { companiesChecked?: number; companiesFailed?: number } : { companiesChecked: 0, companiesFailed: 0 }
-  const weeklyQueueResult = isWeeklyStarIncomeBufferWindow && results[1]?.status === "fulfilled" && isRecord(results[1].value)
+  const weeklyQueueResult = isWeeklyFactionCaptureWindow && results[1]?.status === "fulfilled" && isRecord(results[1].value)
     ? results[1].value as { queued?: boolean; pending?: number; failedMemberCount?: number }
     : null
   const weeklyQueued = weeklyQueueResult?.queued === true

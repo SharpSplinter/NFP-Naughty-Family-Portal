@@ -14,9 +14,9 @@ import sys
 from pathlib import Path
 
 
-EXPECTED_MIGRATION_NUMBERS = list(range(13, 44))
+EXPECTED_MIGRATION_NUMBERS = list(range(13, 45))
 EXPECTED_RESTORED_MIGRATION_COUNT = 48
-EXPECTED_PENDING_MIGRATION_NUMBERS = []
+EXPECTED_PENDING_MIGRATION_NUMBERS = [44]
 
 
 def sha256_file(path: Path) -> str:
@@ -110,20 +110,22 @@ def replay_backup(
                 number = int(path.name.split("_", 1)[0])
             except ValueError:
                 continue
-            if 13 <= number <= 43:
+            if 13 <= number <= 44:
                 candidate_files.append(path)
 
         numbers = [int(path.name.split("_", 1)[0]) for path in candidate_files]
         if numbers != EXPECTED_MIGRATION_NUMBERS:
             raise RuntimeError(
-                "The checked-out migration directory must contain exactly one ordered migration for every prefix 0013 through 0043."
+                "The checked-out migration directory must contain exactly one ordered migration for every prefix 0013 through 0044."
             )
 
         # The selected production backup was created after migrations 0042 and
-        # 0043 had already been applied. The release candidate adds no new D1
-        # migrations, so every checked-in migration 0013-0043 must already appear
-        # in the restored production ledger; any pending migration is a mismatch.
-        missing_applied = [path.name for path in candidate_files if path.name not in applied]
+        # 0043 had already been applied. The release candidate adds migration
+        # 0044, so migrations 0013-0043 must be present and 0044 must be pending.
+        missing_applied = [
+            path.name for path in candidate_files
+            if int(path.name.split("_", 1)[0]) <= 43 and path.name not in applied
+        ]
         if missing_applied:
             raise RuntimeError(
                 "The restored production ledger is missing applied migrations: "
@@ -134,7 +136,7 @@ def replay_backup(
         pending_numbers = [int(path.name.split("_", 1)[0]) for path in pending]
         if pending_numbers != EXPECTED_PENDING_MIGRATION_NUMBERS:
             raise RuntimeError(
-                "Expected no pending migrations for this release candidate; "
+                "Expected only migration 0044 to be pending for this release candidate; "
                 f"found {pending_numbers}."
             )
 
