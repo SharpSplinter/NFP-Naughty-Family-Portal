@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const workflow = readFileSync(new URL("../.github/workflows/cleanup-legacy-discord-tables.yml", import.meta.url), "utf8");
+const workflow = readFileSync(new URL("../.github/workflows/cleanup-legacy-discord-tables.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const preflight = readFileSync(new URL("./legacy-discord-cleanup-preflight.mjs", import.meta.url), "utf8");
 const dashboardMigration = readFileSync(new URL("../migrations/auth/0039_retire_discord_poll_telemetry.sql", import.meta.url), "utf8");
 const botMigration = readFileSync(new URL("../bot/migrations/0003_retire_legacy_alert_tables.sql", import.meta.url), "utf8");
