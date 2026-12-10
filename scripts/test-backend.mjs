@@ -5849,6 +5849,7 @@ try {
     let ready = false
     let readinessReads = 0
     let snapshotReads = 0
+    const readinessFactionIds = []
     const database = {
       prepare(sql) {
         let bindings = []
@@ -5857,7 +5858,8 @@ try {
           async first() {
             if (sql.includes("SELECT 1 AS ready FROM faction_company_rank_snapshots")) {
               readinessReads += 1
-              return ready ? { ready: 1 } : null
+              readinessFactionIds.push(String(bindings[1] ?? ""))
+              return ready && String(bindings[1] ?? "") === "8317" ? { ready: 1 } : null
             }
             snapshotReads += 1
             return { companyId: String(bindings[0] ?? "unknown"), weeklyIncome: 123456 }
@@ -5865,7 +5867,8 @@ try {
           async all() {
             if (sql.includes("SELECT 1 AS ready FROM faction_company_rank_snapshots")) {
               readinessReads += 1
-              return { results: ready ? [{ ready: 1 }] : [] }
+              readinessFactionIds.push(String(bindings[1] ?? ""))
+              return { results: ready && String(bindings[1] ?? "") === "8317" ? [{ ready: 1 }] : [] }
             }
             snapshotReads += 1
             return { results: [{ companyId: String(bindings[0] ?? "unknown"), weeklyIncome: 123456 }] }
@@ -5892,13 +5895,20 @@ try {
     assert.equal(readinessReads, 2, "the ready marker should prevent a D1 readiness read on every request")
     assert.deepEqual(fourth.results, third.results)
 
+    // A completed Naughty Souls snapshot must not mark another faction ready.
+    const otherFaction = await readyDb.prepare(sql).bind("2026-11-15", "912345").all()
+    assert.equal(readinessReads, 3, "readiness is probed independently for each faction")
+    assert.equal(readinessFactionIds.at(-1), "912345", "the readiness query must use the requesting faction ID")
+    assert.equal(snapshotReads, 4, "a faction without its own completed lock-in must bypass the cache")
+    assert.equal(otherFaction.results.length, 1)
+
     const differentPlayer = await readyDb.prepare(sql).bind("2026-11-16", "8317").all()
-    assert.equal(snapshotReads, 4, "different bound parameters must never share cached rows")
+    assert.equal(snapshotReads, 5, "different bound parameters must never share cached rows")
     assert.equal(differentPlayer.results[0].companyId, "2026-11-16")
     const firstSql = "SELECT company_id AS companyId FROM faction_company_rank_snapshots WHERE reporting_day = ? AND faction_id = ? AND company_id = ?"
     const firstRead = await readyDb.prepare(firstSql).bind("2026-11-15", "8317", "first-company").first()
     const firstCacheHit = await readyDb.prepare(firstSql).bind("2026-11-15", "8317", "first-company").first()
-    assert.equal(snapshotReads, 5, "first() results are cached as well as all() result sets")
+    assert.equal(snapshotReads, 6, "first() results are cached as well as all() result sets")
     assert.deepEqual(firstCacheHit, firstRead)
 
     const kvValues = new Map()

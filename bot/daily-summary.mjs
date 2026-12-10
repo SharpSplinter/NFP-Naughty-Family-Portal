@@ -140,6 +140,14 @@ export function buildDailySummaryMessage({ reportingDay, companies }) {
       `**${name}**`,
       metricLine("Daily income", "dailyIncome", current.dailyIncome, previous.dailyIncome),
       metricLine("Daily profit", "dailyProfit", current.dailyProfit, previous.dailyProfit),
+      ...(current.dailyProfitSource === "calculated" ? [
+        "  ↳ Source: calculated from saved advertising, wages, and stock-order expenses",
+        ...(isFiniteNumber(current.profitReconciliationDelta) && isFiniteNumber(current.reportedDailyProfit)
+          ? ["  ↳ Torn-reported profit: " + money(current.reportedDailyProfit) + " (difference: " + money(current.profitReconciliationDelta) + ")"]
+          : [])
+      ] : current.dailyProfitSource === "reconstructed"
+        ? ["  ↳ Source: reconstructed from saved daily expenses"]
+        : []),
       metricLine("Star level", "starLevel", current.starLevel, previous.starLevel),
       starGapLine,
       metricLine("Company rank", "companyRank", current.companyRank, previous.companyRank),
@@ -157,7 +165,8 @@ export function buildDailySummaryMessage({ reportingDay, companies }) {
 
 export function summaryMetricValues(point, rankingRows, company, starIncomeBuffers = []) {
   if (!point || typeof point !== "object") return {
-    dailyIncome: null, dailyProfit: null, starLevel: null, starIncomeGap: null, companyRank: null, stockQuantity: null, weeklyIncome: null,
+    dailyIncome: null, dailyProfit: null, dailyProfitSource: "incomplete", reportedDailyProfit: null, profitReconciliationDelta: null,
+    starLevel: null, starIncomeGap: null, companyRank: null, stockQuantity: null, weeklyIncome: null,
   };
   const weeklyIncome = isFiniteNumber(point.weeklyIncome) ? point.weeklyIncome : null;
   const starLevel = isFiniteNumber(point.rating) ? point.rating : null;
@@ -168,9 +177,19 @@ export function summaryMetricValues(point, rankingRows, company, starIncomeBuffe
     weeklyIncome,
     starLevel,
   }, rankingRows, starIncomeBuffers);
+  const reportedDailyProfit = isFiniteNumber(point.dailyProfit) ? point.dailyProfit : null
+  const calculatedDailyProfit = isFiniteNumber(point.calculatedDailyProfit) ? point.calculatedDailyProfit : null
+  const dailyProfit = calculatedDailyProfit ?? reportedDailyProfit
+  const dailyProfitSource = calculatedDailyProfit !== null
+    ? "calculated"
+    : point.dailyProfitSource === "reconstructed" ? "reconstructed"
+      : reportedDailyProfit !== null ? "reported" : "incomplete"
   return {
     dailyIncome: isFiniteNumber(point.dailyIncome) ? point.dailyIncome : null,
-    dailyProfit: isFiniteNumber(point.dailyProfit) ? point.dailyProfit : null,
+    dailyProfit,
+    dailyProfitSource,
+    reportedDailyProfit,
+    profitReconciliationDelta: isFiniteNumber(point.profitReconciliationDelta) ? point.profitReconciliationDelta : null,
     starLevel,
     starIncomeGap: ranking.starIncomeGap,
     companyRank: ranking.companyRank,

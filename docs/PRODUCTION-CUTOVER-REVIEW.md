@@ -1,5 +1,17 @@
 # Production backup, migration, rollback and cutover review
 
+## Current production state (authoritative, 2026-12-09)
+
+This section supersedes older cutover snapshots for current release status. Older sections remain intact as historical audit evidence.
+
+- **Repository:** [SharpSplinter/NFP-Naughty-Family-Portal](https://github.com/SharpSplinter/NFP-Naughty-Family-Portal), production branch `main`.
+- **Current main commit:** `b6d14d77cb00101c806e26b416c45675500ad6f1` (PR #237).
+- **Production Pages:** [https://naughtyfamily.pages.dev](https://naughtyfamily.pages.dev). The PR #237 Pages release workflow [#48441002107](https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/48441002107) completed successfully, including post-deployment checks.
+- **Production Worker:** [https://naughtyfamily-api.kboone801.workers.dev](https://naughtyfamily-api.kboone801.workers.dev). The PR #237 Worker release workflow [#48439844830](https://github.com/SharpSplinter/NFP-Naughty-Family-Portal/actions/runs/48439844830) completed successfully. The release included the already-merged Dyhr built-in global-admin authorization change from PR #236; Dyhr's real-account sign-in acceptance remains a separate manual verification.
+- **D1 migration ledger:** read-only production verification on 2026-12-09 returned `0045_tornstats_battle_stats.sql` as the newest applied migration. The query did not write rows or apply migrations.
+- **Cloudflare topology:** production-only workflow remains in effect. Retired staging/acceptance resources are not part of the release path.
+- **Remaining acceptance/migration work:** the first multi-faction audit and migration plan are documented; the remaining legacy Worker paths still need staged tenant-generic refactoring and two-organization isolation tests. Real-account acceptance (including Dyhr's admin login) remains a manual gate. Discord profit reconciliation and feature/documentation corrections are included in the current PR workstream. See [the multi-faction tenant-isolation audit](MULTI-FACTION-TENANT-ISOLATION-AUDIT.md).
+
 ## Current production Worker state (authoritative, 2026-11-19 00:57 UTC)
 
 The quota-safe Worker changes from PR #161 are now deployed to production. This section supersedes the historical "production source has not been deployed" and "NO-GO" statements above for the Worker release only. The separate production Pages publication remains outstanding.
