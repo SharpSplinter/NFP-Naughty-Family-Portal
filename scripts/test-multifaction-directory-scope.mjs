@@ -20,7 +20,7 @@ const stars = worker.slice(starStart, starEnd);
 assert.match(stars, /WHERE faction_id = \?/);
 assert.match(stars, /DELETE FROM faction_star_weekly_counts WHERE faction_id = \? AND week_key = \?/);
 assert.match(stars, /INSERT INTO faction_star_weekly_counts \(faction_id, week_key, star_rating, company_count, captured_at\)/);
-assert.match(stars, /getWeeklyFactionStarCounts\(env, factionId = NAUGHTY_SOULS_FACTION_ID\)/);
+assert.match(stars, /getWeeklyFactionStarCounts\(env: WorkerEnv, factionId = NAUGHTY_SOULS_FACTION_ID\)/);
 
 const directoryRouteStart = worker.indexOf('if (url.pathname === "/api/faction/directors"');
 const compareRouteStart = worker.indexOf('if (url.pathname === "/api/faction/compare"', directoryRouteStart);
