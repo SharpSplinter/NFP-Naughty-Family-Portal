@@ -176,8 +176,10 @@ assert.match(worker, /inheritedFromFactionId/,
   "organization credential metadata must identify an inherited Main Faction Donor Key without exposing it")
 assert.match(worker, /TornStats Donor Key cannot access this faction/,
   "an inherited key must be verified against the requested sister faction roster")
-assert.match(worker, /await loadOrganizationCredential\(env, NAUGHTY_SOULS_FACTION_ID, "tornstats"\)/,
-  "the original Naughty Souls weekly boundary must use its portal-stored Donor Key before the legacy Worker fallback")
+assert.match(worker, /await loadOrganizationCredential\(env, factionId, "tornstats"\)/,
+  "each faction's weekly boundary must use its organization-scoped Donor Key")
+assert.match(worker, /factionId === NAUGHTY_SOULS_FACTION_ID \? env\.TORNSTATS_API_KEY\?\.trim\(\) : ""/,
+  "the legacy TornStats Worker fallback must remain restricted to Naughty Souls")
 assert.match(worker, /for \(const factionId of factionIds\)/)
 assert.match(worker, /tenantFeatureGate: true/)
 assert.match(worker, /this portal module is still limited to the original Naughty Souls tenant/i)
