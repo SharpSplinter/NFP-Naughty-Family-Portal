@@ -18,8 +18,8 @@ with tempfile.TemporaryDirectory() as temp:
     migrations.mkdir()
     sql = root / "restored.sql"
 
-    # Model production after migration 0043 has also been applied:
-    # 17 historical ledger entries + migrations 0013-0043 = 48 entries.
+    # Model the current production backup after migration 0045:
+    # 17 historical ledger entries + migrations 0013-0045 = 50 entries.
     statements = [
         "PRAGMA defer_foreign_keys=TRUE;",
         "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);",
@@ -36,12 +36,18 @@ with tempfile.TemporaryDirectory() as temp:
         "INSERT INTO global_star_income_buffer_snapshots VALUES ('2026-11-22', '2026-11-22T00:10:00.000Z', '2026-11-22T00:10:00.000Z', '2026-11-22T00:20:00.000Z', 12000, 3, 28, '2026-11-22T00:20:00.000Z');",
         "CREATE TABLE migration_child (id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, FOREIGN KEY(company_id) REFERENCES companies(id));",
         "CREATE TABLE faction_weekly_boundary_runs (faction_id TEXT NOT NULL, boundary_at TEXT NOT NULL, stats_run_id TEXT, gym_energy_run_id TEXT, created_at TEXT NOT NULL, PRIMARY KEY(faction_id, boundary_at));",
+        "CREATE TABLE faction_member_cache (player_id TEXT NOT NULL, company_id TEXT, faction_id TEXT NOT NULL, is_director INTEGER NOT NULL);",
+        "INSERT INTO faction_member_cache VALUES ('9101', '601', '100', 1), ('9102', '602', '200', 1), ('9103', '603', '100', 1), ('9103', '603', '200', 1);",
+        "CREATE TABLE faction_director_snapshots (player_id TEXT NOT NULL, company_id TEXT NOT NULL, snapshot_day TEXT NOT NULL, profile_json TEXT NOT NULL, stock_json TEXT, fetched_at TEXT);",
+        "INSERT INTO faction_director_snapshots VALUES ('9101', '601', '2026-11-01', '{}', NULL, '2026-11-01T00:00:00Z'), ('9102', '602', '2026-11-01', '{}', NULL, '2026-11-01T00:00:00Z'), ('9103', '603', '2026-11-01', '{}', NULL, '2026-11-01T00:00:00Z');",
+        "CREATE TABLE faction_star_weekly_counts (week_key TEXT NOT NULL, star_rating INTEGER NOT NULL, company_count INTEGER NOT NULL, captured_at TEXT NOT NULL, PRIMARY KEY(week_key, star_rating));",
+        "INSERT INTO faction_star_weekly_counts VALUES ('2026-11-29', 10, 2, '2026-12-01T00:00:00Z');",
     ]
     for index in range(17):
         statements.append("INSERT INTO d1_migrations (name) VALUES ('base_migration_%02d.sql');" % index)
     sql.write_text("\n".join(statements) + "\n", encoding="utf-8")
 
-    for number in range(13, 46):
+    for number in range(13, 47):
         if number == 13:
             body = "ALTER TABLE companies ADD COLUMN notes TEXT;"
         elif number == 14:
@@ -64,11 +70,13 @@ with tempfile.TemporaryDirectory() as temp:
             body = "ALTER TABLE global_star_income_buffers ADD COLUMN third_lowest_weekly_income REAL;"
         elif number == 45:
             body = "CREATE TABLE faction_ranked_war_cache_fixture (faction_id TEXT PRIMARY KEY, captured_at TEXT NOT NULL);"
+        elif number == 46:
+            body = "ALTER TABLE companies ADD COLUMN tenant_fixture TEXT;"
         else:
             body = f"CREATE TABLE migration_test_{number} (id INTEGER PRIMARY KEY);"
         filename = f"{number:04d}_fixture.sql"
         (migrations / filename).write_text(body + "\n", encoding="utf-8")
-        if number < 44:
+        if number < 46:
             with sql.open("a", encoding="utf-8") as stream:
                 stream.write("INSERT INTO d1_migrations (name) VALUES ('" + filename + "');\n")
 
@@ -77,9 +85,9 @@ with tempfile.TemporaryDirectory() as temp:
 
     result = module.replay_backup(sql, migrations, sql_hash)
     assert result["result"] == "success"
-    assert result["starting_migration_count"] == 48
-    assert result["final_migration_count"] == 50
-    assert result["replayed_migrations"] == ["0044_fixture.sql", "0045_fixture.sql"]
+    assert result["starting_migration_count"] == 50
+    assert result["final_migration_count"] == 51
+    assert result["replayed_migrations"] == ["0046_fixture.sql"]
     assert result["preserved_existing_tables"] == result["starting_application_table_count"]
     assert result["row_count_decreases"] == 0
     assert result["foreign_key_violations"] == 0
@@ -92,8 +100,10 @@ with tempfile.TemporaryDirectory() as temp:
         migrations_root = Path(__file__).resolve().parents[1] / "migrations" / "auth"
         migration_0044 = (migrations_root / "0044_third_lowest_star_income_buffer.sql").read_text(encoding="utf-8")
         migration_0045 = (migrations_root / "0045_tornstats_battle_stats.sql").read_text(encoding="utf-8")
+        migration_0046 = (migrations_root / "0046_faction_director_tenant_lineage.sql").read_text(encoding="utf-8")
         verification.executescript(migration_0044)
         verification.executescript(migration_0045)
+        verification.executescript(migration_0046)
         income_rows = verification.execute(
             "SELECT star_rating, company_count, min_weekly_income, max_weekly_income, third_lowest_weekly_income "
             "FROM global_star_income_buffers WHERE reporting_day='2026-11-22'"
@@ -103,6 +113,15 @@ with tempfile.TemporaryDirectory() as temp:
             "SELECT benchmark_company_count FROM global_star_income_buffer_snapshots WHERE reporting_day='2026-11-22'"
         ).fetchone()[0]
         assert benchmark_count == 3
+        lineage = dict(verification.execute("SELECT player_id, faction_id FROM faction_director_snapshots").fetchall())
+        assert lineage == {"9101": "100", "9102": "200", "9103": None}, lineage
+        star_rows = verification.execute(
+            "SELECT faction_id, week_key, star_rating, company_count FROM faction_star_weekly_counts"
+        ).fetchall()
+        assert star_rows == [("8317", "2026-11-29", 10, 2)], star_rows
+        assert verification.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='faction_star_weekly_counts_legacy'"
+        ).fetchone() is None
         boundary_columns = {
             row[1] for row in verification.execute("PRAGMA table_info('faction_weekly_boundary_runs')").fetchall()
         }
@@ -114,9 +133,9 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         verification.close()
 
-    # Every previously applied migration through 0043 must be present.
+    # Every previously applied migration through 0045 must be present.
     missing_prior_sql = original_sql.replace(
-        "INSERT INTO d1_migrations (name) VALUES ('0043_fixture.sql');\n", ""
+        "INSERT INTO d1_migrations (name) VALUES ('0045_fixture.sql');\n", ""
     )
     sql.write_text(missing_prior_sql, encoding="utf-8")
     missing_prior_hash = hashlib.sha256(sql.read_bytes()).hexdigest()
@@ -126,11 +145,10 @@ with tempfile.TemporaryDirectory() as temp:
     except RuntimeError as error:
         assert "missing applied migrations" in str(error)
 
-    # Both release-candidate migrations must remain pending on the 0043 backup.
+    # The release-candidate migration must remain pending on the 0045 backup.
     sql.write_text(
         original_sql
-        + "INSERT INTO d1_migrations (name) VALUES ('0044_fixture.sql');\n"
-        + "INSERT INTO d1_migrations (name) VALUES ('0045_fixture.sql');\n",
+        + "INSERT INTO d1_migrations (name) VALUES ('0046_fixture.sql');\n",
         encoding="utf-8",
     )
     already_applied_hash = hashlib.sha256(sql.read_bytes()).hexdigest()
@@ -138,15 +156,15 @@ with tempfile.TemporaryDirectory() as temp:
         module.replay_backup(sql, migrations, already_applied_hash)
         raise AssertionError("Expected an already-applied migration to be rejected.")
     except RuntimeError as error:
-        assert "Expected only migrations 0044 and 0045 to be pending" in str(error)
+        assert "Expected only migration 0046 to be pending" in str(error)
 
     # The additive migration may not reduce rows in a retained table.
     sql.write_text(original_sql, encoding="utf-8")
-    target = migrations / "0044_fixture.sql"
+    target = migrations / "0046_fixture.sql"
     original_target = target.read_text(encoding="utf-8")
     target.write_text(
         "DELETE FROM companies;\n"
-        "ALTER TABLE global_star_income_buffers ADD COLUMN third_lowest_weekly_income REAL;\n",
+        "ALTER TABLE companies ADD COLUMN tenant_fixture TEXT;\n",
         encoding="utf-8",
     )
     try:
@@ -159,7 +177,7 @@ with tempfile.TemporaryDirectory() as temp:
     sql.write_text(original_sql, encoding="utf-8")
     target.write_text(
         "DROP TABLE companies;\n"
-        "ALTER TABLE global_star_income_buffers ADD COLUMN third_lowest_weekly_income REAL;\n",
+        "ALTER TABLE companies ADD COLUMN tenant_fixture TEXT;\n",
         encoding="utf-8",
     )
     try:
@@ -177,6 +195,6 @@ with tempfile.TemporaryDirectory() as temp:
         assert "SHA-256 did not match" in str(error)
 
 print(
-    "PASS local production-backup migration replay harness: 48-entry current ledger through 0043, "
-    "0044-0045 pending, additive schema preservation, integrity, foreign keys, and checksum guard."
+    "PASS local production-backup migration replay harness: 50-entry current ledger through 0045, "
+    "0046 pending, ambiguous director lineage quarantined, additive schema preservation, integrity, and checksum guard."
 )
