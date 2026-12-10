@@ -170,7 +170,7 @@ jobs:
           NODE
       - name: Authenticate with repository Torn API secret and validate live API
         env:
-          TORN_API_KEY: ${{ secrets.TORN_API_KEY_SERVICE }}
+          TORN_API_KEY: ${{ secrets.TORN_API_KEY }}
         shell: bash
         run: |
           node --input-type=module <<'NODE'
