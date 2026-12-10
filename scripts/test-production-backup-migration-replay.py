@@ -151,18 +151,21 @@ with tempfile.TemporaryDirectory() as temp:
     except RuntimeError as error:
         assert "missing applied migrations" in str(error)
 
-    # The release-candidate migration must remain pending on the 0046 backup.
+    # A code-only release is valid when the latest candidate migration is
+    # already present in the production backup: the replay is a no-op.
     sql.write_text(
         original_sql
         + "INSERT INTO d1_migrations (name) VALUES ('0047_fixture.sql');\n",
         encoding="utf-8",
     )
     already_applied_hash = hashlib.sha256(sql.read_bytes()).hexdigest()
-    try:
-        module.replay_backup(sql, migrations, already_applied_hash)
-        raise AssertionError("Expected an already-applied migration to be rejected.")
-    except RuntimeError as error:
-        assert "Expected only migration 0047 to be pending" in str(error)
+    already_applied = module.replay_backup(sql, migrations, already_applied_hash)
+    assert already_applied["result"] == "success"
+    assert already_applied["starting_migration_count"] == 52
+    assert already_applied["final_migration_count"] == 52
+    assert already_applied["replayed_migrations"] == []
+    assert already_applied["row_count_decreases"] == 0
+    assert already_applied["foreign_key_violations"] == 0
 
     # The additive migration may not reduce rows in a retained table.
     sql.write_text(original_sql, encoding="utf-8")
@@ -259,6 +262,24 @@ with tempfile.TemporaryDirectory() as temp:
     assert release_49["replayed_migrations"] == ["0049_fixture.sql"]
     assert release_49["row_count_decreases"] == 0
     assert release_49["foreign_key_violations"] == 0
+
+    # A migration-free release after 0049 has already been applied must pass
+    # with an empty pending list and preserve the complete 0049 ledger.
+    snapshot_49_applied = root / "restored-through-0049.sql"
+    snapshot_49_applied.write_text(
+        snapshot_49.read_text(encoding="utf-8")
+        + "\n" + migration_0049.read_text(encoding="utf-8")
+        + "\nINSERT INTO d1_migrations (name) VALUES ('0049_fixture.sql');\n",
+        encoding="utf-8",
+    )
+    snapshot_49_applied_hash = hashlib.sha256(snapshot_49_applied.read_bytes()).hexdigest()
+    release_49_noop = module.replay_backup(snapshot_49_applied, migrations_49, snapshot_49_applied_hash)
+    assert release_49_noop["result"] == "success"
+    assert release_49_noop["starting_migration_count"] == 54
+    assert release_49_noop["final_migration_count"] == 54
+    assert release_49_noop["replayed_migrations"] == []
+    assert release_49_noop["row_count_decreases"] == 0
+    assert release_49_noop["foreign_key_violations"] == 0
 
 print(
     "PASS local production-backup migration replay harness: 51-entry current ledger through 0046, "
