@@ -241,14 +241,14 @@ with tempfile.TemporaryDirectory() as temp:
         "faction_id TEXT PRIMARY KEY, captured_at TEXT, "
         "member_count INTEGER NOT NULL DEFAULT 0 CHECK (member_count >= 0), "
         "members_json TEXT NOT NULL DEFAULT '[]', last_attempt_at TEXT, "
-        "last_error TEXT, updated_at TEXT NOT NULL);\\n",
+        "last_error TEXT, updated_at TEXT NOT NULL);\n",
         encoding="utf-8",
     )
     snapshot_49 = root / "restored-through-0048.sql"
     snapshot_49.write_text(
         snapshot_48.read_text(encoding="utf-8")
-        + "\\n" + migration_0048.read_text(encoding="utf-8")
-        + "\\nINSERT INTO d1_migrations (name) VALUES ('0048_fixture.sql');\\n",
+        + "\n" + migration_0048.read_text(encoding="utf-8")
+        + "\nINSERT INTO d1_migrations (name) VALUES ('0048_fixture.sql');\n",
         encoding="utf-8",
     )
     snapshot_49_hash = hashlib.sha256(snapshot_49.read_bytes()).hexdigest()
