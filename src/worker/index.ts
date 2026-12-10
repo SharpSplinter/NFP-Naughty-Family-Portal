@@ -51,7 +51,7 @@ import { calculateHalloweenEventMetrics, calculateHalloweenRevitalizeMetrics, em
 import { calculateHalloweenExchangeMarketValue, type HalloweenExchangeMarketPriceRecord, type HalloweenExchangeMarketValue } from "../lib/halloween/market-value"
 import { applyChristmasTownMarketPrices, calculateChristmasTownMetrics, type ChristmasTownEventLogRow } from "../lib/christmas-town/metrics"
 import { isGymTrainingLog } from "../lib/gym-training/logs"
-import { buildIncrementalGymLogUrl, hasBattleStatsChangedSinceLatestGymLogs, parseTornUserBattleStats } from "../lib/gym-training/battle-stats-refresh"
+import { buildIncrementalGymLogUrl, hasBattleStatsChangedSinceLatestGymLogs, parseTornUserBattleStats } from "../lib/gym-training/battle-stats-refresh.js"
 import { parsePrivateLiveBars, parsePrivateLiveCooldowns, parsePrivateLiveNetworth } from "../lib/faction-performance/private-live"
 import { officialSnapshotSourceTime, manualRecoverySnapshotSourceTime } from "./snapshot-provenance"
 import { weeklyFactionReportingDay } from "./weekly-faction-snapshot"
@@ -8258,6 +8258,9 @@ async function handleAdminRequest(
 async function runUserBattleStatsRefresh(env: WorkerEnv, playerId: string): Promise<void> {
   const db = requireDb(env)
   const now = new Date().toISOString()
+  const memberStatus = await db.prepare("SELECT disabled_at AS disabledAt FROM dashboard_member_status WHERE player_id = ?")
+    .bind(playerId).first<{ disabledAt: string | null }>()
+  if (memberStatus?.disabledAt) return
   const consent = await db.prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
     .bind(playerId).first<PortalConsentRecord>()
   if (!(await portalConsentIsCurrent(env, playerId, consent))) {
@@ -8299,14 +8302,14 @@ async function runUserBattleStatsRefresh(env: WorkerEnv, playerId: string): Prom
   const isOlder = previousSource !== null && (sourceTimestamp === null || sourceTimestamp < previousSource)
   if (!isOlder) {
     await db.prepare("INSERT INTO member_battle_stats_snapshots (player_id, captured_at, source_timestamp, stats_json, last_attempt_at, last_error, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?) ON CONFLICT(player_id) DO UPDATE SET captured_at = excluded.captured_at, source_timestamp = excluded.source_timestamp, stats_json = excluded.stats_json, last_attempt_at = excluded.last_attempt_at, last_error = NULL, updated_at = excluded.updated_at WHERE member_battle_stats_snapshots.source_timestamp IS NULL OR (excluded.source_timestamp IS NOT NULL AND excluded.source_timestamp >= member_battle_stats_snapshots.source_timestamp)")
-      .bind(playerId, now, sourceTimestamp, asJson(stats), now, now).run()
+      .bind(playerId, now, sourceTimestamp, asJson(isRecord(root.battlestats) ? root.battlestats : stats), now, now).run()
   }
   if (isOlder) return
 
   const [historyConsent, historyKey, latestLogs] = await Promise.all([
     db.prepare("SELECT historical_collection_enabled AS enabled FROM portal_user_consents WHERE player_id = ?").bind(playerId).first<{ enabled: number }>(),
     db.prepare("SELECT player_id FROM gym_training_historical_keys WHERE player_id = ?").bind(playerId).first<{ player_id: string }>(),
-    db.prepare("SELECT event_timestamp AS timestamp, log_json AS logJson FROM gym_training_event_logs WHERE player_id = ? ORDER BY event_timestamp DESC, log_id DESC LIMIT 100").bind(playerId).all<{ timestamp: number; logJson: string }>(),
+    db.prepare("SELECT event_timestamp AS timestamp, log_json AS logJson FROM gym_training_event_logs WHERE player_id = ? ORDER BY event_timestamp DESC, log_id DESC LIMIT 500").bind(playerId).all<{ timestamp: number; logJson: string }>(),
   ])
   const logRows = latestLogs.results ?? []
   if (Number(historyConsent?.enabled) !== 1 || !historyKey || !logRows.length || !hasBattleStatsChangedSinceLatestGymLogs(stats, logRows.map((row) => row.logJson))) return
@@ -9249,8 +9252,8 @@ export default {
       const battleStatsSnapshot = await requireDb(env).prepare("SELECT captured_at AS capturedAt, source_timestamp AS sourceTimestamp, stats_json AS statsJson FROM member_battle_stats_snapshots WHERE player_id = ?")
         .bind(session.player_id).first<{ capturedAt: string | null; sourceTimestamp: number | null; statsJson: string | null }>()
       const parsedBattleStatsSnapshot = battleStatsSnapshot?.statsJson ? parseStoredJson(battleStatsSnapshot.statsJson) : null
-      const battleStatsSnapshotPayload = isRecord(parsedBattleStatsSnapshot) && ["strength", "defense", "speed", "dexterity"].every((key) => typeof parsedBattleStatsSnapshot[key] === "number" && Number.isFinite(parsedBattleStatsSnapshot[key]))
-        ? { battlestats: Object.fromEntries(["strength", "defense", "speed", "dexterity"].map((key) => [key, { value: parsedBattleStatsSnapshot[key] }])), timestamp: battleStatsSnapshot?.sourceTimestamp ?? undefined }
+      const battleStatsSnapshotPayload = isRecord(parsedBattleStatsSnapshot) && parseTornUserBattleStats({ battlestats: parsedBattleStatsSnapshot })
+        ? { battlestats: parsedBattleStatsSnapshot, timestamp: battleStatsSnapshot?.sourceTimestamp ?? undefined }
         : null
       const snapshotAgeMs = battleStatsSnapshot?.capturedAt ? Date.now() - Date.parse(battleStatsSnapshot.capturedAt) : Number.POSITIVE_INFINITY
       const battleStatsSnapshotFresh = Boolean(battleStatsSnapshotPayload && Number.isFinite(snapshotAgeMs) && snapshotAgeMs >= 0 && snapshotAgeMs < 3600000)

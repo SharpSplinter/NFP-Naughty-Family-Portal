@@ -1,6 +1,6 @@
 PRAGMA foreign_keys = ON;
 
--- The member's current private Battle Stats snapshot is refreshed hourly from
+-- The member's current private Battle Stats response is refreshed hourly from
 -- the member-owned Portal key. No API credential material is stored here.
 CREATE TABLE IF NOT EXISTS member_battle_stats_snapshots (
   player_id TEXT PRIMARY KEY REFERENCES players(player_id) ON DELETE CASCADE,
