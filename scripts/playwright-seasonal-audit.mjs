@@ -840,10 +840,10 @@ async function auditTrainingCalculatorEntry(browser) {
   const { context, page } = await createPage(browser, { width: 1440, height: 1000 });
   try {
     await page.goto(baseUrl + "/", { waitUntil: "networkidle" });
-    const card = page.getByRole("button", { name: /Training Calculator/ });
+    const card = page.getByRole("link", { name: /Training/ });
     await card.waitFor({ state: "visible", timeout: 20000 });
     await card.click();
-    await page.getByRole("heading", { name: /Train with a plan/ }).waitFor({ state: "visible", timeout: 20000 });
+    await page.getByRole("heading", { name: /^Training$/ }).waitFor({ state: "visible", timeout: 20000 });
     const currentPath = new URL(page.url()).pathname;
     recordAssertion("Training Calculator: sixth workspace card opens the calculator route", currentPath === "/training-calculator", currentPath);
   } finally {
@@ -876,8 +876,8 @@ async function main() {
     ]) {
       for (const pageCase of [
         { name: "Christmas Town", path: "/christmas-town", selector: "christmas-town-year", heading: /Christmas Town/i },
-        { name: "Halloween", path: "/halloween", selector: "halloween-year-scope", heading: /Halloween Dashboard/i },
-        { name: "Training Calculator", path: "/training-calculator", selector: "training-tab-session", heading: /Train with a plan/i },
+        { name: "Halloween", path: "/halloween", selector: "halloween-year-scope", heading: /^Halloween$/i },
+        { name: "Training Calculator", path: "/training-calculator", selector: "training-tab-session", heading: /^Training$/i },
       ]) {
         const { context, page, state } = await createPage(browser, viewportCase.viewport);
         try {

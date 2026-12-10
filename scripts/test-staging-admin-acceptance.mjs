@@ -340,7 +340,7 @@ try {
 
   // The Company Dashboard must not expose a second Administration entry or a duplicate Member Activity page.
   await adminPage.goto(pagesUrl, { waitUntil: "networkidle", timeout: 30000 });
-  const companyCard = adminPage.getByRole("button", { name: /Company Dashboard/ });
+  const companyCard = adminPage.getByRole("link", { name: /^Company/ });
   await companyCard.waitFor({ state: "visible", timeout: 15000 });
   await companyCard.click();
   await adminPage.locator(".company-module").waitFor({ state: "visible", timeout: 15000 });

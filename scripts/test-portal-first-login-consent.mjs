@@ -70,7 +70,7 @@ assert.ok(worker.includes("428, origin"), "member API requests must be gated unt
 assert.ok(floor.includes("portalSetupIsRequired"))
 assert.ok(floor.includes("setSetupToken(payload.token)"))
 assert.ok(floor.includes("setSetupToken(token)"))
-assert.ok(floor.includes('placeholder="Input Torn Custom API Key"'))
+assert.ok(floor.includes('placeholder="Paste your custom key"'), "sign-in must ask for a Custom key")
 assert.ok(!floor.includes("Full Access"), "sign-in must not mention Full Access keys")
 
 assert.ok(worker.includes("function workerServiceTornApiKey(env: WorkerEnv): string"))
