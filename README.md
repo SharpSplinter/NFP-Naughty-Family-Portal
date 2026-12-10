@@ -1,6 +1,6 @@
 # Naughty Family Portal
 
-A React + Vite multi-workspace portal for Naughty Souls faction members in Torn. The portal brings the existing Company Dashboard together with Halloween event intelligence, a faction workspace, shared account settings, and role-protected administration.
+A React + Vite multi-tenant portal for Torn faction and alliance workspaces. The portal brings company operations, faction intelligence, seasonal workspaces, training tools, account privacy controls, and role-protected administration together under one authenticated member session.
 
 ## Workspaces
 
@@ -11,11 +11,11 @@ A React + Vite multi-workspace portal for Naughty Souls faction members in Torn.
 - `/settings` — personal API connections and account settings
 - `/admin` — administrator workspace
 
-All workspaces use the same authenticated member session and one member-owned Torn API key. Sign-in verifies the key's Torn identity and Naughty Souls membership; the saved encrypted credential is reused for company data, private live status and optional Halloween log collection wherever its selections and the member's permissions allow.
+All workspaces use the same authenticated member session and a member-owned Torn API key for identity and personal data. Sign-in verifies the key owner and the member's current faction membership against the registered organization. Faction and alliance integrations use separately managed, encrypted per-faction credentials; organization roles do not grant access to member-private company, training, Halloween, or Christmas Town records.
 
 ## Faction performance roadmap
 
-The full product specification, verified API contract, data model, implementation phases and acceptance tests are maintained in [docs/FACTION-PERFORMANCE-DASHBOARD-PLAN.md](docs/FACTION-PERFORMANCE-DASHBOARD-PLAN.md). The branch implements scheduled public roster/stat/gym-energy collection, Sunday UTC rankings, immutable completed-week reports and comparisons, faction-wide totals, public live member status, a bounded activity feed, and audited administrator-only Sunday-boundary recovery. Weekly rankings include sortable columns, status/participation/anomaly filters and current/archived member drilldowns with metric deltas and capture provenance. The portal uses one owner-verified primary sign-in key for identity and owner-only features, with optional encrypted secondary company keys scoped by the company profile returned by Torn. Staging real-key company refresh acceptance is confirmed for primary and secondary Custom API keys; adding and removing secondary keys also passed. Private-live and Halloween feature permissions still require their own acceptance. Private-live refresh remains member-triggered and is protected by a shared 30-second per-member request throttle.
+The product specification, verified API contract, data model, and historical implementation evidence are maintained in [docs/FACTION-PERFORMANCE-DASHBOARD-PLAN.md](docs/FACTION-PERFORMANCE-DASHBOARD-PLAN.md). The deployed platform includes scheduled faction roster, public-stat, gym-energy and TornStats collection; Sunday 00:00 UTC weekly reporting; immutable completed-week reports; faction company rankings; Cyberdeck leaderboards; Ranked War hit matrices; public member status; a bounded activity feed; and audited weekly-boundary recovery. Additional registered factions remain gated where legacy data paths have not yet been migrated to complete organization isolation; see [the multi-faction tenant-isolation audit](docs/MULTI-FACTION-TENANT-ISOLATION-AUDIT.md). Member-owned company keys and private seasonal/training records remain separate from faction credentials and faction sharing.
 
 ## Discord bot installation
 
@@ -55,6 +55,10 @@ Never submit another player's key, Torn password, session token, or other authen
 
 ## Backend and deployment
 
-The production API Worker is now `naughtyfamily-api` at `https://naughtyfamily-api.kboone801.workers.dev`, using the existing `naughty-company-dashboard` D1 database. The synchronized portal branch carries migrations through `0031_torn_event_calendar_windows.sql`; production has not yet applied the portal migration chain.
+Production is hosted on Cloudflare Pages at [naughtyfamily.pages.dev](https://naughtyfamily.pages.dev) and backed by the [naughtyfamily-api Worker](https://naughtyfamily-api.kboone801.workers.dev). The production branch is `main`. This is a production-only Cloudflare stack: routine staging/preview builds and retired acceptance resources are not part of the release workflow.
 
-Production Worker deployment is manual-only on the PR branch and requires the confirmed `naughty-company-api` target plus an operator-supplied reference to an externally stored, verified D1 backup. The workflow does not create or validate the backup. The legacy Pages rollback site's automatic deployments are disabled, and the new `naughtyfamily` target remains paused. Do not run production migrations, deploy the Worker, or publish Pages until the backup, migration, admin/non-admin, rollback and cutover gates in [the production cutover review](docs/PRODUCTION-CUTOVER-REVIEW.md) are completed and explicitly approved.
+Production releases are performed through the repository's protected GitHub Actions workflows. Worker and Pages releases have separate approval gates. D1 migrations, Queue reconciliation, Worker deployment, and Pages publication must be reviewed and explicitly authorized when a release requires them. Do not use a routine frontend-only change as authorization to run migrations or alter production bindings.
+
+The production D1 migration ledger was verified on 2026-12-09 and currently ends at `0045_tornstats_battle_stats.sql`. The live ledger, not this documentation, remains the authoritative source for migration state.
+
+See [the production cutover review](docs/PRODUCTION-CUTOVER-REVIEW.md) for the current deployment record and historical backup, migration, rollback, and acceptance evidence.
