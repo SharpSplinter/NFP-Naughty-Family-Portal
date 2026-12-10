@@ -177,7 +177,7 @@ with tempfile.TemporaryDirectory() as temp:
     sql.write_text(original_sql, encoding="utf-8")
     target.write_text(
         "DROP TABLE companies;\n"
-        "ALTER TABLE companies ADD COLUMN tenant_fixture TEXT;\n",
+        "ALTER TABLE global_star_income_buffers ADD COLUMN test_extra TEXT;\n",
         encoding="utf-8",
     )
     try:
