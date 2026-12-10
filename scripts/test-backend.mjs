@@ -2734,7 +2734,8 @@ try {
     const directorSyncStart = workerSource.indexOf("async function syncFactionDirectorDirectory")
     const directorSyncEnd = workerSource.indexOf("async function captureWeeklyFactionStarCounts", directorSyncStart)
     const directorSync = workerSource.slice(directorSyncStart, directorSyncEnd)
-    assert.match(directorSync, /SELECT player_id, checked_at FROM faction_member_cache WHERE faction_id = '8317'/)
+    assert.match(directorSync, /SELECT player_id, checked_at FROM faction_member_cache WHERE faction_id = \?/)
+    assert.match(directorSync, /\.bind\(factionId\)/, "directory refresh must read its own faction-scoped cache")
     assert.match(directorSync, /members\.sort\(\(left, right\) => checkedAtForPlayer\(left\.id\) - checkedAtForPlayer\(right\.id\)\)/,
       "faction directory batches must prioritize never-checked and oldest-checked members")
     assert.match(directorSync, /forceRefresh \? 15 \* 60 \* 1000 : 12 \* 60 \* 60 \* 1000/,
