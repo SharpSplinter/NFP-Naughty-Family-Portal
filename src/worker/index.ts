@@ -8281,9 +8281,9 @@ export default {
     const organizationResponse = await handleOrganizationRequest(request, env, origin, consentSessionForRequest)
     if (organizationResponse) return organizationResponse
 
-    // Faction modules still have legacy Naughty Souls data surfaces. Do not let
-    // a newly onboarded tenant read those shared legacy endpoints until each
-    // module has been migrated to its organization/faction scope.
+    // Only explicitly migrated faction modules may bypass the tenant gate.
+    // Every allowlisted route must derive its scope from the authenticated
+    // faction and require an active organization registration.
     const tenantSession = consentSessionForRequest === undefined
       ? await authenticate(request, env)
       : consentSessionForRequest
