@@ -603,7 +603,7 @@ try {
     assert.equal(isGlobalRankSnapshotCurrent("2026-11-24", null), true)
   })
 
-  await test("weekly star-income buffers use the third-lowest eligible income and exclude nonzero-star zero-income companies", () => {
+  await test("legacy star-income pages merge safely while progress uses exact rank-band boundaries", () => {
     const pageA = buildGlobalStarIncomeBuffers([
       {companyTypeId:28,companyType:"Oil Rig",starRating:0,weeklyIncome:0},
       {companyTypeId:28,companyType:"Oil Rig",starRating:0,weeklyIncome:0},
@@ -639,12 +639,12 @@ try {
       [28,12,350,500,450,4,[350,400,450]],
     ])
     assert.deepEqual(resolveStarIncomeProgress(merged,28,"Oil Rig",10,150),{
-      nextStarRating:12,nextStarIncome:450,nextStarGap:300,nextStarCompanyCount:4,
+      nextStarRating:12,nextStarIncome:350,nextStarGap:200,nextStarCompanyCount:4,
       previousStarRating:8,previousStarIncome:120,previousStarGap:30,previousStarCompanyCount:3,
     })
     assert.deepEqual(resolveStarIncomeProgress(merged,28,"Oil Rig",12,500),{
       nextStarRating:null,nextStarIncome:null,nextStarGap:null,nextStarCompanyCount:null,
-      previousStarRating:10,previousStarIncome:220,previousStarGap:280,previousStarCompanyCount:5,
+      previousStarRating:10,previousStarIncome:250,previousStarGap:250,previousStarCompanyCount:5,
     })
     assert.deepEqual(resolveStarIncomeProgress(merged,5,"Television Network",8,100),{
       nextStarRating:9,nextStarIncome:null,nextStarGap:null,nextStarCompanyCount:1,
