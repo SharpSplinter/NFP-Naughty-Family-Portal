@@ -2917,7 +2917,23 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
       if (!response.ok) throw new Error(payload.error || "Could not update your faction login key.")
       setLoginKey("")
       props.onLoginKeyChanged(true)
-      setAccountNotice("Your faction login key was validated and replaced. Review the permissions available to the updated key before continuing.")
+      let companyNotice = ""
+      try {
+        const companyResponse = await fetch(props.apiBase + "/api/auth/company-key", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + props.sessionToken, "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        })
+        if (companyResponse.ok) {
+          const company = await companyResponse.json() as { companyName?: string }
+          await refreshCompanies()
+          companyNotice = " " + (company.companyName || "Your company") + " was also connected using your updated portal key."
+        } else {
+          // Company scopes are optional; preserve the successful portal-key update.
+          await refreshCompanies().catch(() => undefined)
+        }
+      } catch { /* Company access must not undo or block a valid portal-key update. */ }
+      setAccountNotice("Your faction login key was validated and replaced. Review the permissions available to the updated key before continuing." + companyNotice)
       props.onNavigate("/setup")
     } catch (caught) { setAccountError(caught instanceof Error ? caught.message : "Could not update your faction login key.") }
     finally { setLoginBusy(false) }

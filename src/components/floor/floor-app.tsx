@@ -71,6 +71,24 @@ const transferPages: { key: TransferPageKey; title: string; description: string 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "")
   || "https://naughtyfamily-api.kboone801.workers.dev"
 
+async function connectPrimaryCompanyKey(apiBase: string, token: string): Promise<SavedCompany[]> {
+  // Company access is optional for portal membership. Always attempt the saved
+  // primary key, then reload existing connections even when Torn denies access.
+  try {
+    await fetch(apiBase + "/api/auth/company-key", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    })
+  } catch { /* Company access must never block faction portal login. */ }
+  try {
+    const response = await fetch(apiBase + "/api/me/companies", { headers: { Authorization: "Bearer " + token } })
+    if (!response.ok) return []
+    const payload = await response.json() as { companies?: SavedCompany[] }
+    return payload.companies || []
+  } catch { return [] }
+}
+
 async function portalSetupIsRequired(apiBase: string, token: string, reportedBySession = false): Promise<boolean> {
   if (reportedBySession) return true
   try {
@@ -285,13 +303,12 @@ export function FloorApp() {
           setRoutePath("/admin")
         }
 
-        const listResponse = await fetch(API_BASE + "/api/me/companies", { headers: { Authorization: "Bearer " + token } })
-        if (!listResponse.ok) return
-        const list = await listResponse.json() as { companies: SavedCompany[] }
+        const companies = await connectPrimaryCompanyKey(API_BASE, token)
         if (cancelled) return
-        setSavedCompanies(list.companies || [])
-        if (list.companies?.length) {
-          const company = list.companies[0]
+        setSavedCompanies(companies)
+        setCompanyKeySaved(companies.some(company => company.has_api_key))
+        if (companies.length) {
+          const company = companies[0]
           setSelectedCompanyId(company.company_id)
           let dataResponse = await fetch(`${API_BASE}/api/me/companies/${company.company_id}`, { headers: { Authorization: `Bearer ${token}` } })
           
@@ -922,15 +939,11 @@ export function FloorApp() {
       setSetupToken("")
       setSessionToken(payload.token)
 
-      const listResponse = await fetch(`${API_BASE}/api/me/companies`, { headers: { Authorization: `Bearer ${payload.token}` } })
-      if (listResponse.ok) {
-        const list = await listResponse.json() as { companies: SavedCompany[] }
-        const companies = list.companies || []
-        setSavedCompanies(companies)
-        setCompanyKeySaved(companies.length > 0)
-      }
-      // A successful faction sign-in always lands on the portal. Company data
-      // is not requested until the member explicitly opens /company.
+      const companies = await connectPrimaryCompanyKey(API_BASE, payload.token)
+      setSavedCompanies(companies)
+      setCompanyKeySaved(companies.some(company => company.has_api_key))
+      // Company access is connected opportunistically; missing Company scopes
+      // never block a successful faction sign-in.
       const nextRoute = !payload.isAdmin && (payload.canManageOrganization || payload.organizationSetupRequired)
         ? "/admin"
         : "/"
@@ -1051,15 +1064,11 @@ export function FloorApp() {
             window.history.replaceState({}, "", "/")
             setRoutePath("/")
           })
-        void fetch(API_BASE + "/api/me/companies", { headers: { Authorization: "Bearer " + token } })
-          .then(async response => response.ok ? await response.json() as { companies?: SavedCompany[] } : { companies: [] })
-          .then(payload => {
-            const companies = payload.companies || []
-            setSavedCompanies(companies)
-            setCompanyKeySaved(companies.some(company => company.has_api_key))
-            if (companies.length) setSelectedCompanyId(companies[0].company_id)
-          })
-          .catch(() => undefined)
+        void connectPrimaryCompanyKey(API_BASE, token).then(companies => {
+          setSavedCompanies(companies)
+          setCompanyKeySaved(companies.some(company => company.has_api_key))
+          if (companies.length) setSelectedCompanyId(companies[0].company_id)
+        })
       }}
       onSignOut={() => signOut()}
     />
