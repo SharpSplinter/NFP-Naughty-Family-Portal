@@ -5868,7 +5868,7 @@ try {
             if (sql.includes("SELECT 1 AS ready FROM faction_company_rank_snapshots")) {
               readinessReads += 1
               readinessFactionIds.push(String(bindings[1] ?? ""))
-              return ready && String(bindings[1] ?? "") === "8317" ? { results: [{ ready: 1 }] } : []
+              return { results: ready && String(bindings[1] ?? "") === "8317" ? [{ ready: 1 }] : [] }
             }
             snapshotReads += 1
             return { results: [{ companyId: String(bindings[0] ?? "unknown"), weeklyIncome: 123456 }] }
