@@ -3835,7 +3835,7 @@ try {
             if (lower.startsWith("select 1 as active from organization_factions f join organizations o")) return { active: 1 }
             if (lower.includes("from sessions s join players p")) {
               return values[0] === tokenHash && Number(values[1]) < Math.floor(Date.now() / 1000) + 60
-                ? { player_id: "777", player_name: "Test Director", faction_id: "8317" }
+                ? { player_id: "777", player_name: "Test Director", faction_id: "8317", faction_verified_at: new Date().toISOString() }
                 : null
             }
             if (lower.includes("from faction_member_cache")) return {
