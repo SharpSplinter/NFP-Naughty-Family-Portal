@@ -357,7 +357,7 @@ async function loadActiveOrganizationFactionIds(env: WorkerEnv): Promise<string[
   const rows = await requireDb(env).prepare(
     "SELECT f.faction_id AS factionId FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id WHERE f.status = 'active' AND o.status = 'active' ORDER BY f.faction_id",
   ).all<{ factionId: string }>()
-  return Array.from(new Set((rows.results ?? []).map((row) => String(row.factionId)).filter((id) => /^[1-9]\\d*$/.test(id))))
+  return Array.from(new Set((rows.results ?? []).map((row) => String(row.factionId)).filter((id) => /^[1-9]\d*$/.test(id))))
 }
 
 async function loadFactionDirectoryApiKey(env: WorkerEnv, factionId: string): Promise<string | null> {
