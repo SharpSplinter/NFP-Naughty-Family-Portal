@@ -1540,6 +1540,16 @@ async function runFactionStatsCollection(env: WorkerEnv, runId: string): Promise
   await db.batch([snapshot, finishRun, updateState])
 }
 
+async function getActiveOrganizationFactionIds(env: WorkerEnv): Promise<string[]> {
+  if (!env.DB) return []
+  const rows = await requireDb(env).prepare(
+    "SELECT f.faction_id AS factionId FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id WHERE f.status = 'active' AND o.status = 'active' ORDER BY f.faction_id",
+  ).all<{ factionId: string }>()
+  const factionIds = new Set((rows.results ?? []).map(row => String(row.factionId)).filter(id => /^[1-9]\\d*$/.test(id)))
+  if (workerServiceTornApiKey(env)) factionIds.add(NAUGHTY_SOULS_FACTION_ID)
+  return Array.from(factionIds)
+}
+
 async function enqueueFactionPerformanceCollections(env: WorkerEnv, scheduledTime: number): Promise<number> {
   if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return 0
   const db = requireDb(env)
@@ -1575,7 +1585,7 @@ async function enqueueFactionPerformanceCollections(env: WorkerEnv, scheduledTim
 async function enqueueFactionWeeklyBoundaryRun(env: WorkerEnv, scheduledTime: number, boundaryAtOverride?: number, factionId = NAUGHTY_SOULS_FACTION_ID): Promise<boolean> {
   if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return false
   const apiKey = await loadOrganizationCredential(env, factionId, "torn")
-    ?? (factionId === factionId ? workerServiceTornApiKey(env) : null)
+    ?? (factionId === NAUGHTY_SOULS_FACTION_ID ? workerServiceTornApiKey(env) : null)
   if (!apiKey) return false
   const db = requireDb(env)
   const boundaryMs = boundaryAtOverride ?? weeklyFactionBoundaryStart(scheduledTime)
@@ -8183,13 +8193,20 @@ async function runFiveMinuteScheduledJobs(env: WorkerEnv, scheduledTime: number)
   }
   try { await enqueueFactionPerformanceCollections(env, scheduledTime) } catch { /* Idempotent schedule buckets retry on a later tick. */ }
   if (scheduledTime >= FIRST_EST_WEEKLY_BOUNDARY_AT && (weeklyRetryTick || scheduledTime === weeklyBoundaryMs)) {
-    try { await enqueueFactionWeeklyBoundaryRun(env, scheduledTime) } catch { /* Retry the unique weekly boundary on the next reconciliation tick. */ }
-    try { await enqueueFactionBattleStatsBoundaryRun(env, scheduledTime) } catch { /* Retry the TornStats weekly boundary on the next reconciliation tick. */ }
+    const factionIds = await getActiveOrganizationFactionIds(env)
+    for (const factionId of factionIds) {
+      try { await enqueueFactionWeeklyBoundaryRun(env, scheduledTime, undefined, factionId) } catch { /* Retry this faction's unique weekly boundary on the next reconciliation tick. */ }
+      try { await enqueueFactionBattleStatsBoundaryRun(env, scheduledTime, factionId) } catch { /* Retry this faction's TornStats weekly boundary on the next reconciliation tick. */ }
+    }
   }
-  if (weeklyRetryTick && scheduledTime >= FIRST_EST_WEEKLY_BOUNDARY_AT) {
-    try { await finalizeFactionWeeklyReport(env, weeklyFactionPreviousBoundaryStart(weeklyBoundaryMs)) } catch { /* Finalization retries after ending captures become terminal. */ }
-  } else if (weeklyRetryTick && scheduledTime < FIRST_EST_WEEKLY_BOUNDARY_AT) {
-    try { await finalizeFactionWeeklyReport(env, weeklyFactionPreviousBoundaryStart(weeklyFactionWindowStart(scheduledTime))) } catch { /* Finish any legacy Sunday-UTC report still awaiting captures. */ }
+  if (weeklyRetryTick) {
+    const factionIds = await getActiveOrganizationFactionIds(env)
+    const reportWeekStart = scheduledTime >= FIRST_EST_WEEKLY_BOUNDARY_AT
+      ? weeklyFactionPreviousBoundaryStart(weeklyBoundaryMs)
+      : weeklyFactionPreviousBoundaryStart(weeklyFactionWindowStart(scheduledTime))
+    for (const factionId of factionIds) {
+      try { await finalizeFactionWeeklyReport(env, reportWeekStart, factionId) } catch { /* Finalization retries after this faction's ending captures become terminal. */ }
+    }
   }
   try { await enqueueScheduledHalloweenSnapshots(env, scheduledTime) } catch { /* Retry the next event sweep. */ }
 }
