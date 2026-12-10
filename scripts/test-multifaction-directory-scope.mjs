@@ -36,9 +36,40 @@ assert.doesNotMatch(directoryRoutes, /faction_id = '8317'/);
 const gateStart = worker.indexOf("// Faction modules still have legacy Naughty Souls data surfaces");
 const gateEnd = worker.indexOf("// The portal consent gate already performed full session/authz validation.", gateStart);
 const gate = worker.slice(gateStart, gateEnd);
-assert.match(gate, /tenantScopedDirectoryPath/);
-assert.match(gate, /url\.pathname === "\/api\/faction\/directors"/);
-assert.match(gate, /url\.pathname === "\/api\/faction\/compare"/);
+assert.match(gate, /tenantScopedFactionPaths/);
+for (const path of [
+  "/api/faction/activity",
+  "/api/faction/weekly-history",
+  "/api/faction/weekly-rankings",
+  "/api/faction/rw-rankings",
+  "/api/faction/weekly-battle-stats",
+  "/api/faction/performance",
+  "/api/faction/stats",
+  "/api/faction/directors",
+  "/api/faction/compare",
+]) assert.ok(gate.includes(path), `${path} must be explicitly allowlisted only after tenant scoping`);
+assert.doesNotMatch(gate, /\/api\/dashboard-members|\/api\/admin\/faction\/weekly-boundaries/);
+
+for (const path of [
+  "/api/faction/activity",
+  "/api/faction/weekly-history",
+  "/api/faction/weekly-rankings",
+  "/api/faction/rw-rankings",
+  "/api/faction/weekly-battle-stats",
+  "/api/faction/performance",
+  "/api/faction/stats",
+  "/api/faction/directors",
+  "/api/faction/compare",
+]) {
+  const routeStart = worker.indexOf(`if (url.pathname === "${path}"`);
+  assert.ok(routeStart >= 0, `${path} handler must exist`);
+  const routeEnd = worker.indexOf('if (url.pathname === "/api/', routeStart + 1);
+  const route = worker.slice(routeStart, routeEnd < 0 ? worker.length : routeEnd);
+  assert.match(route, /authenticate\(request, env\)/, `${path} must authenticate its member`);
+  assert.match(route, /const factionId = String\(session\.faction_id \?\? ""\)/, `${path} must derive faction scope from the session`);
+  assert.match(route, /isActiveOrganizationFaction\(env, factionId\)/, `${path} must reject inactive or unregistered factions`);
+  assert.match(route, /\.bind\(factionId/, `${path} queries must bind the authenticated faction ID`);
+}
 
 const cleanupStart = worker.indexOf("async function cleanupDepartedOrganizationFactionAccess");
 const cleanupEnd = worker.indexOf("async function applyConfirmedFactionDeparture", cleanupStart);
