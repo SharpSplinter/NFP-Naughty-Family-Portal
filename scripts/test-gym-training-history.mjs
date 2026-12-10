@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseGymHistoryLog } from "../src/lib/gym-training/history.js";
+import { parseTornUserBattleStats } from "../src/lib/gym-training/battle-stats-refresh.js";
 import { estimateEnergyEquivalentGain } from "../src/lib/gym-training/gains.js";
 import { createGymGainCalibrationSample, estimateLoggedGymGain, getGymGainCalibrationSummary } from "../src/lib/gym-training/calibration.js";
 import { calculateDailyTrainingSupply, getWeeklyStockEnergyBonus } from "../src/lib/gym-training/supply.js";
@@ -10,6 +11,7 @@ const read = path => readFileSync(resolve(process.cwd(), path), "utf8");
 const worker = read("src/worker/index.ts");
 const migration = read("migrations/auth/0033_gym_training_history.sql");
 const incrementalMigration = read("migrations/auth/0047_gym_training_incremental_reconciliation.sql");
+const hourlyBattleStatsMigration = read("migrations/auth/0048_user_battle_stats_hourly.sql");
 const workspace = read("src/components/portal/workspaces.tsx");
 const classifier = read("src/lib/gym-training/logs.ts");
 const calculator = read("src/components/portal/training-calculator.tsx");
@@ -135,6 +137,20 @@ assert.ok(worker.includes('getJson("/user/profile", memberKey, "training-calcula
 assert.ok(worker.includes('getJson("/user/battlestats", memberKey, "training-calculator-battle-stats", "battleStats")'));
 assert.ok(worker.includes('"X-Http-Status-Codes": "true"'));
 assert.ok(worker.includes("enqueueGymTrainingHistoryAfterBattleStatsChange(env, session.player_id, battleStats)"));
+const parsedBattleStats = parseTornUserBattleStats({ battlestats: {
+  strength: { value: 101.25 }, defense: { value: 202.5 }, speed: { value: 303.75 }, dexterity: { value: 404.125 },
+} });
+assert.deepEqual(parsedBattleStats, { strength: 101.25, defense: 202.5, speed: 303.75, dexterity: 404.125 });
+assert.equal(parseTornUserBattleStats({ battlestats: { strength: 1, defense: 2, speed: 3 } }), null,
+  "incomplete Battle Stats responses must never replace a known snapshot");
+assert.ok(worker.includes('import { parseTornUserBattleStats } from "../lib/gym-training/battle-stats-refresh.js"'));
+assert.ok(worker.includes("enqueueHourlyUserBattleStatsRefresh(env, scheduledTime)"));
+assert.ok(worker.includes('kind: "hourly-user-battle-stats-refresh"'));
+assert.ok(worker.includes("battleStatsSnapshotFresh"));
+assert.match(hourlyBattleStatsMigration, /CREATE TABLE IF NOT EXISTS member_battle_stats_snapshots/);
+assert.ok(hourlyBattleStatsMigration.includes("ON member_battle_stats_snapshots(last_attempt_at, player_id)"));
+
+
 assert.ok(worker.includes("last_battle_stats_signature = ?"));
 assert.ok(worker.includes("stop_before_timestamp = ?"));
 assert.ok(worker.includes("Number(raw.timestamp) < Number(job.stop_before_timestamp)"));
