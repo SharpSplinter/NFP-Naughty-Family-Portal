@@ -18,7 +18,7 @@ def extract_sql(marker: str, prefix: str = r'\.prepare\(\s*"') -> str:
 
 active_sql = extract_sql("async function isActiveOrganizationFaction")
 active_ids_sql = extract_sql("async function loadActiveOrganizationFactionIds")
-credential_sql = extract_sql("SELECT c.ciphertext, c.iv FROM organization_credentials", prefix=r\'"\')
+credential_sql = extract_sql("SELECT c.ciphertext, c.iv FROM organization_credentials", prefix=r'"')
 director_list_sql = extract_sql("const rows = await db.prepare(\"SELECT player_id AS playerId, player_name AS directorName")
 star_counts_sql = extract_sql("const counts = await db.prepare(\"SELECT company_rating AS starRating")
 director_history_sql = extract_sql("const snapshots = await db.prepare(\"SELECT snapshot_day AS day")
