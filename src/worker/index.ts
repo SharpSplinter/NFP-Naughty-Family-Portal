@@ -4143,17 +4143,13 @@ async function enqueueGymTrainingHistoryAfterBattleStatsChange(
 ): Promise<void> {
   if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return
   const db = requireDb(env)
-  const [consent, historicalKey, memberStatus, recentLogs] = await Promise.all([
-    db.prepare("SELECT historical_collection_enabled AS enabled FROM portal_user_consents WHERE player_id = ?")
-      .bind(playerId).first<{ enabled: number }>(),
-    db.prepare("SELECT player_id FROM gym_training_historical_keys WHERE player_id = ?")
-      .bind(playerId).first<{ player_id: string }>(),
-    db.prepare("SELECT disabled_at FROM dashboard_member_status WHERE player_id = ?")
-      .bind(playerId).first<{ disabled_at: string | null }>(),
-    db.prepare("SELECT log_id AS logId, event_timestamp AS eventTimestamp, title, log_json AS logJson FROM gym_training_event_logs WHERE player_id = ? ORDER BY event_timestamp DESC, log_id DESC LIMIT 250")
-      .bind(playerId).all<{ logId: string; eventTimestamp: number; title: string | null; logJson: string }>(),
-  ])
-  if (Number(consent?.enabled) !== 1 || !historicalKey || memberStatus?.disabled_at) return
+  const eligibility = await db.prepare(
+    "SELECT c.historical_collection_enabled AS enabled, k.player_id AS historicalKeyPlayerId, s.disabled_at AS disabledAt FROM portal_user_consents c LEFT JOIN gym_training_historical_keys k ON k.player_id = c.player_id LEFT JOIN dashboard_member_status s ON s.player_id = c.player_id WHERE c.player_id = ?",
+  ).bind(playerId).first<{ enabled: number; historicalKeyPlayerId: string | null; disabledAt: string | null }>()
+  if (Number(eligibility?.enabled) !== 1 || !eligibility?.historicalKeyPlayerId || eligibility.disabledAt) return
+  const recentLogs = await db.prepare(
+    "SELECT log_id AS logId, event_timestamp AS eventTimestamp, title, log_json AS logJson FROM gym_training_event_logs WHERE player_id = ? ORDER BY event_timestamp DESC, log_id DESC LIMIT 250",
+  ).bind(playerId).all<{ logId: string; eventTimestamp: number; title: string | null; logJson: string }>()
   const rows = recentLogs.results ?? []
   if (!rows.length) return
 
