@@ -51,6 +51,7 @@ assert.equal(reportedOnly.dailyProfitSource, "reported");
 const reconstructed = summaryMetricValues({
   dailyIncome: 1000,
   dailyProfit: 650,
+  calculatedDailyProfit: 650,
   dailyProfitSource: "reconstructed",
 }, [], { companyId: "10001", companyType: "Test Company", companyTypeId: 1 });
 assert.equal(reconstructed.dailyProfit, 650);
