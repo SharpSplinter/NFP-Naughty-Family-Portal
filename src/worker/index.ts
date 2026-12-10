@@ -346,7 +346,7 @@ async function loadOrganizationCredential(
 }
 
 async function isActiveOrganizationFaction(env: WorkerEnv, factionId: string): Promise<boolean> {
-  if (!/^[1-9]\\d*$/.test(factionId)) return false
+  if (!/^[1-9]\d*$/.test(factionId)) return false
   const row = await requireDb(env).prepare(
     "SELECT 1 AS active FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id WHERE f.faction_id = ? AND f.status = 'active' AND o.status = 'active' LIMIT 1",
   ).bind(factionId).first<{ active: number }>()
@@ -1545,7 +1545,7 @@ async function getActiveOrganizationFactionIds(env: WorkerEnv): Promise<string[]
   const rows = await requireDb(env).prepare(
     "SELECT f.faction_id AS factionId FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id WHERE f.status = 'active' AND o.status = 'active' ORDER BY f.faction_id",
   ).all<{ factionId: string }>()
-  const factionIds = new Set((rows.results ?? []).map(row => String(row.factionId)).filter(id => /^[1-9]\\d*$/.test(id)))
+  const factionIds = new Set((rows.results ?? []).map(row => String(row.factionId)).filter(id => /^[1-9]\d*$/.test(id)))
   if (workerServiceTornApiKey(env)) factionIds.add(NAUGHTY_SOULS_FACTION_ID)
   return Array.from(factionIds)
 }
@@ -5004,7 +5004,7 @@ async function persistFactionDirectorSnapshot(
   const currentFaction = options.factionId
     ? { factionId: options.factionId }
     : await db.prepare("SELECT faction_id AS factionId FROM players WHERE player_id = ?").bind(playerId).first<{ factionId: string | null }>()
-  const factionId = currentFaction?.factionId && /^[1-9]\\d*$/.test(String(currentFaction.factionId))
+  const factionId = currentFaction?.factionId && /^[1-9]\d*$/.test(String(currentFaction.factionId))
     ? String(currentFaction.factionId) : null
 
   // Live directory fields reflect processing time, while historical rows retain
