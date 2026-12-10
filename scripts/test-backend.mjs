@@ -2356,7 +2356,7 @@ try {
     assert.match(rankedRoute, /getFactionRankedWarReport\(war\.warId\)/)
     assert.match(rankedRoute, /faction_ranked_war_cache/)
     assert.match(rankedRoute, /forceRefresh/)
-    assert.match(workerSource, /enqueueFactionBattleStatsBoundaryRun\(env, scheduledTime\)/)
+    assert.match(workerSource, /enqueueFactionBattleStatsBoundaryRun\(env, scheduledTime, factionId\)/)
     assert.match(workerSource, /runFactionBattleStatsCollection\(env, runId\)/)
     assert.match(workerSource, /target_user_ids_json = CASE WHEN \? IN \('completed', 'partial'\) THEN '\[\]'/)
     assert.match(workerSource, /faction_personal_stats_json = CASE WHEN \? IN \('completed', 'partial'\) THEN NULL/)
