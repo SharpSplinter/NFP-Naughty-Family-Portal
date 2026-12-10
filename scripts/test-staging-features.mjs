@@ -246,7 +246,7 @@ if (featureSuite !== "consent") {
     
       const home = await page.goto(baseUrl, { waitUntil: "networkidle", timeout: 30000 });
       assert.ok(home?.ok(), "Staging portal shell should load.");
-      await page.getByRole("heading", { name: /One faction/ }).waitFor({ state: "visible", timeout: 15000 });
+      await page.getByRole("heading", { name: /Welcome back/ }).waitFor({ state: "visible", timeout: 15000 });
 }
 
 if (featureSuite === "halloween") {

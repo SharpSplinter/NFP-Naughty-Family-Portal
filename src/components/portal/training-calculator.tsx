@@ -326,11 +326,11 @@ function PriceField({ label, value, autoValue, onChange, hint, testId }: {
 function Metric({ label, value, detail, tone = "violet" }: { label: string; value: string; detail?: string; tone?: string }) {
   return <article className={"tc-metric tc-metric-" + tone}><span>{label}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</article>
 }
-function Panel({ title, eyebrow, description, children }: { title: string; eyebrow?: string; description?: string; children: ReactNode }) {
+function Panel({ title, description, children }: { title: string; eyebrow?: string; description?: string; children: ReactNode }) {
   return (
     <section className="tc-panel">
-      {(eyebrow || title || description) && <header className="tc-panel-heading">
-        {eyebrow && <span>{eyebrow}</span>}<h2>{title}</h2>{description && <p>{description}</p>}
+      {(title || description) && <header className="tc-panel-heading">
+        <h2>{title}</h2>{description && <p>{description}</p>}
       </header>}
       {children}
     </section>
@@ -1231,14 +1231,13 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
   return (
     <div className="training-calculator-page">
       <div className="tc-topbar">
-        <button className="tc-back-link" onClick={() => onNavigate("/")}>← Back to Naughty Family Portal</button>
+        <button className="tc-back-link" onClick={() => onNavigate("/")}>← Portal</button>
         <div className="tc-user"><span className="tc-user-avatar">{playerName.slice(0, 1).toUpperCase()}</span><span>{playerName}</span></div>
       </div>
       <header className="tc-hero">
         <div className="tc-hero-copy">
-          <span className="tc-eyebrow">TORN TRAINING INTELLIGENCE</span>
-          <h1>Train with a <em>plan.</em></h1>
-          <p>Live battle stats, gym and perk modifiers, energy timing, consumable prices and historical training activity in one place. Estimates only. Nothing is used in-game on your behalf.</p>
+          <h1>Training</h1>
+          <p>Plan gains from your live stats. Estimates only.</p>
         </div>
         <div className="tc-hero-stats">
           <span>LIVE TORN CONNECTION</span>

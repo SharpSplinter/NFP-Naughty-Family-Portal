@@ -331,9 +331,8 @@ export function ChristmasTownWorkspace({
       <WorkspaceHeader brandSubtitle="EVENT ARCHIVE" onNavigate={onNavigate} />
 
       <section className="module-heading christmas-town-heading">
-        <div className="portal-eyebrow"><span /> NAUGHTY SOULS · CHRISTMAS TOWN</div>
-        <h1>Christmas <em>Town</em></h1>
-        <p>Your personal Christmas Town history, rewards, chest openings, minigames and item values across the event seasons recorded by Torn.</p>
+        <h1>Christmas Town</h1>
+        <p>Your rewards, chests and minigames by season.</p>
       </section>
 
       <section className="season-year-filter christmas-town-year-filter" aria-label="Christmas Town historical scope">
@@ -365,7 +364,7 @@ export function ChristmasTownWorkspace({
 
       <section className="christmas-town-collection">
         <div>
-          <div className="christmas-town-section-kicker">EVENT SEASON COVERAGE</div>
+          
           <h2>Historical collection</h2>
           <p>Past seasons use the full December window when their exact historical calendar times are unavailable. The current season becomes collectible after it closes; its exact window is detected from Torn's event calendar and your personal TCT start time.</p>
           {archive && <SeasonCollectionStatus fromDate={appliedFromDate} toDate={appliedToDate} jobs={archive.collection} />}
@@ -404,7 +403,7 @@ export function ChristmasTownWorkspace({
           <p className="christmas-town-provenance">{marketFreshness}. This estimate uses Torn's globally cached item-market average prices, not live player listings. Missing prices are excluded rather than treated as zero.</p>
 
           <section className="christmas-town-panel">
-            <div className="christmas-town-panel-heading"><div><div className="christmas-town-section-kicker">ALL SEASON GAMES</div><h2>Minigames</h2></div><span>{formatCount(metrics.minigames.reduce((sum, game) => sum + game.count, 0))} recorded plays</span></div>
+            <div className="christmas-town-panel-heading"><div><h2>Minigames</h2></div><span>{formatCount(metrics.minigames.reduce((sum, game) => sum + game.count, 0))} recorded plays</span></div>
             <div className="christmas-town-game-grid">
               {metrics.minigames.map(game => (
                 <article className={"christmas-town-game-tile christmas-town-game-" + game.key} key={game.key}>
@@ -417,14 +416,14 @@ export function ChristmasTownWorkspace({
 
           <section className="christmas-town-overview-grid">
             <article className="christmas-town-panel">
-              <div className="christmas-town-section-kicker">HAT COLLECTION</div><h2>Hats</h2>
+              <h2>Hats</h2>
               <div className="christmas-town-big-number"><strong>{formatCount(metrics.hatsAdded)}</strong><span>hats added</span></div>
               {Object.entries(metrics.hatNames).length
                 ? <div className="christmas-town-name-list">{Object.entries(metrics.hatNames).sort((a,b)=>b[1]-a[1]).map(([name,count])=><div key={name}><span>{name}</span><strong>{count}</strong></div>)}</div>
                 : <p className="christmas-town-muted">No named hat additions were identified in the selected logs.</p>}
             </article>
             <article className="christmas-town-panel">
-              <div className="christmas-town-section-kicker">SANTA'S GROTTO</div><h2>Santa visits</h2>
+              <h2>Santa visits</h2>
               <div className="christmas-town-big-number"><strong>{formatCount(metrics.santaVisits)}</strong><span>visits</span></div>
               <p className="christmas-town-muted">Gift / present events: {formatCount(metrics.gifts)} · Other item finds: {formatCount(metrics.itemFinds)}</p>
             </article>
@@ -434,7 +433,7 @@ export function ChristmasTownWorkspace({
           <section className="christmas-town-collectibles-grid">
             <article className="christmas-town-panel christmas-town-ornament-panel">
               <div className="christmas-town-panel-heading">
-                <div><div className="christmas-town-section-kicker">ORNAMENT COLLECTION</div><h2>Decorations</h2></div>
+                <div><h2>Decorations</h2></div>
                 <span>{formatCount(metrics.ornamentsAdded)} added</span>
               </div>
               <div className="christmas-town-ornament-summary">
@@ -456,7 +455,7 @@ export function ChristmasTownWorkspace({
           </section>
 
           <section className="christmas-town-panel christmas-town-tier-panel">
-              <div className="christmas-town-panel-heading"><div><div className="christmas-town-section-kicker">MATCHED BY TIER</div><h2>Keys & chests</h2></div><span>{formatCount(metrics.keysFound.bronze + metrics.keysFound.silver + metrics.keysFound.gold)} keys · {formatCount(metrics.chests.reduce((sum,chest)=>sum+chest.opened,0))} chests</span></div>
+              <div className="christmas-town-panel-heading"><div><h2>Keys & chests</h2></div><span>{formatCount(metrics.keysFound.bronze + metrics.keysFound.silver + metrics.keysFound.gold)} keys · {formatCount(metrics.chests.reduce((sum,chest)=>sum+chest.opened,0))} chests</span></div>
               <div className="christmas-town-tier-table" role="table" aria-label="Keys found and chests opened by tier">
                 <div className="christmas-town-tier-row christmas-town-tier-head" role="row">
                   <span role="columnheader">Tier</span><span role="columnheader">Keys found</span><span role="columnheader">Chests opened</span><span role="columnheader">Items</span><span role="columnheader">Estimated value</span>
@@ -480,12 +479,12 @@ export function ChristmasTownWorkspace({
               <div className="christmas-town-tier-best-worst">
                 {metrics.chests.map(chest => <div key={chest.key}><strong>{chest.label}</strong><span>Best: {chest.best ? formatMoney(chest.best.estimatedValue) + " · " + formatStamp(chest.best.timestamp) : "—"}</span><span>Worst: {chest.worst ? formatMoney(chest.worst.estimatedValue) + " · " + formatStamp(chest.worst.timestamp) : "—"}</span></div>)}
               </div>
-              <p className="christmas-town-footnote">Estimated values include only rewards with usable market averages. Ornament and Christmas Buck rewards are tallied separately.</p>
+              <details className="fine-print"><summary>About these estimates</summary><p>Estimated values include only rewards with usable market averages. Ornament and Christmas Buck rewards are tallied separately.</p></details>
           </section>
 
           <section className="christmas-town-overview-grid christmas-town-currency-grid">
             <article className="christmas-town-panel">
-              <div className="christmas-town-section-kicker">CHRISTMAS BUCKS</div><h2>Season currency</h2>
+              <h2>Season currency</h2>
               <div className="christmas-town-currency-pair">
                 <div><small>GAINED</small><strong>{formatCount(metrics.christmasBucksGained)}</strong></div>
                 <div><small>SPENT</small><strong>{formatCount(metrics.christmasBucksSpent)}</strong></div>
@@ -494,7 +493,7 @@ export function ChristmasTownWorkspace({
               {!Object.keys(metrics.christmasBucksSpentByItem).length && <p className="christmas-town-muted">No item purchases were identified in the selected log records.</p>}
             </article>
             <article className="christmas-town-panel">
-              <div className="christmas-town-section-kicker">PRIZE COUPONS</div><h2>Coupon exchanges</h2>
+              <h2>Coupon exchanges</h2>
               <div className="christmas-town-coupon-summary">
                 <div><small>GAINED</small><strong>{formatCount(metrics.prizeCouponsGained)}</strong></div>
                 <div><small>EXCHANGED</small><strong>{formatCount(metrics.prizeCouponsSpent)}</strong></div>
@@ -506,7 +505,7 @@ export function ChristmasTownWorkspace({
           </section>
 
           <section className="christmas-town-panel">
-            <div className="christmas-town-panel-heading"><div><div className="christmas-town-section-kicker">CHRISTMAS TOWN POT</div><h2>Pot activity</h2></div><span>{formatCount(metrics.pot.roundsWon)} rounds won</span></div>
+            <div className="christmas-town-panel-heading"><div><h2>Pot activity</h2></div><span>{formatCount(metrics.pot.roundsWon)} rounds won</span></div>
             <div className="christmas-town-pot-grid">
               <div><small>ITEMS DEPOSITED</small><strong>{formatCount(metrics.pot.itemsDeposited)}</strong><span>{formatMoney(metrics.pot.depositValue)} estimated deposited value</span></div>
               <div><small>ITEMS WON</small><strong>{formatCount(metrics.pot.itemsWon)}</strong><span>{formatMoney(metrics.pot.wonValue)} estimated won value</span></div>
@@ -518,7 +517,7 @@ export function ChristmasTownWorkspace({
           </section>
 
           <section className="christmas-town-panel">
-            <div className="christmas-town-panel-heading"><div><div className="christmas-town-section-kicker">ITEM INVENTORY</div><h2>Received items</h2></div><span>{formatCount(metrics.totalItems)} recorded</span></div>
+            <div className="christmas-town-panel-heading"><div><h2>Received items</h2></div><span>{formatCount(metrics.totalItems)} recorded</span></div>
             {groupedItems.length ? <div className="christmas-town-item-groups">
               {groupedItems.map(group => (
                 <div className="christmas-town-item-group" key={group.key}>
@@ -532,7 +531,7 @@ export function ChristmasTownWorkspace({
                 </div>
               ))}
             </div> : <p className="christmas-town-muted">No received item IDs were identified in this date range.</p>}
-            <p className="christmas-town-footnote">Market estimates cover item IDs identified in the stored logs. Missing item IDs, ornaments, Christmas Bucks and rewards without a usable market average are not assigned invented prices.</p>
+            <details className="fine-print"><summary>About these estimates</summary><p>Market estimates cover item IDs identified in the stored logs. Missing item IDs, ornaments, Christmas Bucks and rewards without a usable market average are not assigned invented prices.</p></details>
           </section>
         </>
       ) : (
@@ -541,8 +540,7 @@ export function ChristmasTownWorkspace({
           <p>Enable your personal history permission, then collect the seasonal logs that overlap the selected dates. A true zero will be shown only after collection coverage is complete.</p>
         </section>
       )}
-
-      <footer className="module-footer"><span>CHRISTMAS TOWN · PERSONAL ARCHIVE</span><span>Signed in as {playerName} · {archive?.metrics.logCount.toLocaleString() ?? "0"} stored relevant logs</span></footer>
+      <footer className="module-footer"><span>Signed in as {playerName} · {archive?.metrics.logCount.toLocaleString() ?? "0"} stored relevant logs</span></footer>
     </main>
   )
 }

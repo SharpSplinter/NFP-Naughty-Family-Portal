@@ -73,8 +73,7 @@ export function WorkspaceHeader({
       >
         <span className="portal-brand-mark">NF</span>
         <span>
-          <strong>NAUGHTY FAMILY</strong>
-          <small>{brandSubtitle}</small>
+          <strong>Naughty Family</strong>
         </span>
       </a>
       {rightContent ?? (

@@ -271,11 +271,11 @@ export function AlertsPanel({ apiBase, sessionToken, companies, selectedCompanyI
     }
   }, [events, preferences])
 
-  if (demoMode || !sessionToken) return <div className="automation-workspace"><section className="panel automation-intro"><div className="automation-eyebrow">AUTOMATION CENTER</div><h2>Let the dashboard watch the numbers.</h2><p>Sign in to create private alerts for your connected companies. Demo data is never monitored, and alert rules are not active in demo mode.</p></section><div className="empty-state">Automation requires an authenticated dashboard session.</div></div>
+  if (demoMode || !sessionToken) return <div className="automation-workspace"><section className="panel automation-intro"><h2>Let the dashboard watch the numbers.</h2><p>Sign in to create private alerts for your connected companies. Demo data is never monitored, and alert rules are not active in demo mode.</p></section><div className="empty-state">Automation requires an authenticated dashboard session.</div></div>
 
   return <div className="automation-workspace">
     <section className="panel automation-intro">
-      <div className="automation-intro-copy"><div className="automation-eyebrow">AUTOMATION CENTER</div><h2>Catch important changes without babysitting the dashboard.</h2><p>Private, in-app alerts evaluate your own saved company snapshots. Rules use successful refreshes, cooldowns, and duplicate protection. They never change who can see your data.</p></div>
+      <div className="automation-intro-copy"><h2>Catch important changes without babysitting the dashboard.</h2><p>Private, in-app alerts evaluate your own saved company snapshots. Rules use successful refreshes, cooldowns, and duplicate protection. They never change who can see your data.</p></div>
       <div className="automation-intro-stats"><div><small>UNREAD ALERTS</small><strong>{unreadCount}</strong></div><div><small>ACTIVE RULES</small><strong>{rules.filter((rule) => Boolean(rule.enabled)).length}</strong></div></div>
     </section>
     {error && <div className="error-banner" role="alert">{error}</div>}{notice && <div className="automation-notice" role="status">{notice}</div>}

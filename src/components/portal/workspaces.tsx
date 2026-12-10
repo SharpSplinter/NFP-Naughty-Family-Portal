@@ -113,68 +113,58 @@ type WorkspaceProps = {
 }
 
 const workspaces = [
-  { path: "/faction", icon: "♜", title: "Faction Dashboard", description: "Faction activity, member intelligence, company leadership, and shared performance.", label: "FACTION WORKSPACE" },
-  { path: "/company", icon: "▦", title: "Company Dashboard", description: "Company performance, employees, income, rankings, and operational intelligence.", label: "COMPANY OPERATIONS" },
-  { path: "/halloween", icon: "♧", title: "Halloween Dashboard", description: "Current event standings alongside the faction's growing historical event archive.", label: "HALLOWEEN EVENTS" },
-  { path: "/christmas-town", icon: "❄", title: "Christmas Town", description: "Your personal minigame, chest, ornament, currency and market-value history.", label: "CHRISTMAS EVENTS" },
-  { path: "/training-calculator", icon: "⌁", title: "Training Calculator", description: "Plan gym gains, 99K happy jumps, energy cans, Xanax, refills and Stat Enhancers.", label: "TRAINING PLANNER" },
-  { path: "/settings", icon: "⚙", title: "Account Settings", description: "Your API connections, permissions, account security, and preferences.", label: "YOUR ACCOUNT" },
+  { path: "/faction", title: "Faction", description: "Members, activity and weekly rankings" },
+  { path: "/company", title: "Company", description: "Income, employees and rankings" },
+  { path: "/halloween", title: "Halloween", description: "Event standings and history" },
+  { path: "/christmas-town", title: "Christmas Town", description: "Your minigames, chests and rewards" },
+  { path: "/training-calculator", title: "Training", description: "Plan gym gains and energy use" },
+  { path: "/settings", title: "Settings", description: "API keys and privacy" },
 ]
 
 export function PortalHome(props: WorkspaceProps) {
-  const visibleModuleCount = workspaces.length + Number(props.isAdmin)
   return (
     <main className="portal-page">
       <header className="portal-topbar">
         <a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); props.onNavigate("/") }}>
           <span className="portal-brand-mark">NF</span>
-          <span><strong>NAUGHTY FAMILY</strong><small>FACTION PORTAL</small></span>
+          <span><strong>Naughty Family</strong></span>
         </a>
         <div className="portal-user">
-          <span className="portal-user-avatar">{props.playerName.slice(0, 2).toUpperCase() || "NS"}</span>
-          <span><strong>{props.playerName || "Faction member"}</strong><small>TORN ID {props.playerId || "—"}</small></span>
+          <span className="portal-user-name">{props.playerName || "Faction member"}</span>
           <button type="button" onClick={props.onSignOut}>Sign out</button>
         </div>
       </header>
 
       <section className="portal-hero">
-        <div className="portal-eyebrow"><span /> NAUGHTY SOULS · MEMBER PORTAL</div>
-        <h1>One faction.<br /><em>Every workspace.</em></h1>
-        <p>Your home for company operations, seasonal intelligence, and personal training plans that keep Naughty Souls growing.</p>
-        <div className="portal-session"><i /> Authenticated faction member <span>·</span> Your session is shared across workspaces</div>
+        <h1>{props.playerName ? `Welcome back, ${props.playerName}` : "Welcome back"}</h1>
+        <p className="portal-status">
+          <span>Torn ID {props.playerId || "—"}</span>
+          <span><i className={props.loginKeySaved ? "is-connected" : ""} />Login key {props.loginKeySaved ? "connected" : "not saved"}</span>
+          <span>Company keys {props.companies.length || (props.companyKeySaved ? 1 : 0)}</span>
+          <button type="button" className="portal-inline-link" onClick={() => props.onNavigate("/settings")}>Manage account</button>
+        </p>
       </section>
 
-      <section className="portal-workspaces" aria-label="Available workspaces">
-        <div className="portal-section-heading"><div><span>YOUR WORKSPACES</span><h2>Choose where to go</h2></div><small>{String(visibleModuleCount).padStart(2, "0")} MODULES</small></div>
-        <div className="portal-card-grid">
-          {workspaces.map((workspace, index) => (
-            <button type="button" key={workspace.path} className={`portal-card portal-card-${workspace.path.slice(1)}`} onClick={() => props.onNavigate(workspace.path)}>
-              <div className="portal-card-top"><span className="portal-card-icon">{workspace.icon}</span><span className="portal-card-arrow">↗</span></div>
-              <span className="portal-card-label">{workspace.label}</span>
-              <strong>{workspace.title}</strong>
-              <p>{workspace.description}</p>
-              <span className="portal-card-open">Open workspace <b>→</b></span>
-            </button>
+      <nav className="portal-workspaces" aria-label="Workspaces">
+        <ul className="portal-list">
+          {workspaces.map((workspace) => (
+            <li key={workspace.path}>
+              <a href={workspace.path} onClick={(event) => { event.preventDefault(); props.onNavigate(workspace.path) }}>
+                <strong>{workspace.title}</strong>
+                <span>{workspace.description}</span>
+              </a>
+            </li>
           ))}
           {props.isAdmin && (
-            <button type="button" className="portal-card portal-card-admin" onClick={() => props.onNavigate("/admin")}>
-              <div className="portal-card-top"><span className="portal-card-icon">♛</span><span className="portal-card-arrow">↗</span></div>
-              <span className="portal-card-label">RESTRICTED ACCESS</span>
-              <strong>Administration</strong>
-              <p>Faction setup, sister factions, encrypted Torn/TornStats integrations, organization roles, and global platform controls where authorized.</p>
-              <span className="portal-card-open">Open administration <b>→</b></span>
-            </button>
+            <li>
+              <a href="/admin" className="portal-card-admin" onClick={(event) => { event.preventDefault(); props.onNavigate("/admin") }}>
+                <strong>Administration</strong>
+                <span>Faction setup and integrations</span>
+              </a>
+            </li>
           )}
-        </div>
-      </section>
-
-      <section className="portal-account-strip">
-        <div><span className="portal-account-icon">◉</span><span><strong>Connected member account</strong><small>Your personal Torn credentials stay attached to your own account.</small></span></div>
-        <div className="portal-connection-status"><i className={props.loginKeySaved ? "is-connected" : ""} /> Login key {props.loginKeySaved ? "connected" : "not saved"} <span>·</span> Company keys {props.companies.length || (props.companyKeySaved ? 1 : 0)}</div>
-        <button type="button" onClick={() => props.onNavigate("/settings")}>Manage account <b>→</b></button>
-      </section>
-
-      <footer className="portal-footer"><span>NAUGHTY FAMILY PORTAL</span><span>NAUGHTY SOULS · PRIVATE MEMBER ACCESS</span></footer>
+        </ul>
+      </nav>
     </main>
   )
 }
@@ -361,6 +351,7 @@ const factionWeeklyMetricOptions: Array<{ value: FactionWeeklyRankingMetric; lab
 
 
 type FactionReferenceCategory = "CORE" | "COMBAT" | "PHARMA" | "TRAVEL/CRIME/OTHER" | "RW"
+const factionReferenceCategoryLabels: Record<FactionReferenceCategory, string> = { CORE: "Core", COMBAT: "Combat", PHARMA: "Pharma", "TRAVEL/CRIME/OTHER": "Travel, crime and other", RW: "Ranked wars" }
 type FactionReferenceMetric = {
   id: string
   label: string
@@ -422,36 +413,36 @@ type FactionReferenceWarPayload = {
 
 const factionReferenceCategories: Record<Exclude<FactionReferenceCategory, "RW">, FactionReferenceMetric[]> = {
   CORE: [
-    { id: "battleTotal", label: "BATTLE STATS GAINED", source: "battleTotal", format: "number" },
-    { id: "battlePercent", label: "% BATTLE STAT CHANGE", source: "battlePercent", format: "percent" },
-    { id: "networth", label: "NETWORTH GAINED", source: "weekly", weeklyKey: "networth", format: "money" },
-    { id: "networthPercent", label: "% NETWORTH GAINED", source: "networthPercent", format: "percent" },
-    { id: "activityHours", label: "ACTIVITY (HRS)", source: "personal", aliases: ["activityhrs", "activityhours", "hoursofactivity", "hoursactive", "activitytime"], format: "hours" },
-    { id: "activeDays", label: "ACTIVE DAYS STREAK", source: "personal", aliases: ["activedaysstreak", "consecutivedaysactive", "activedays"], format: "days" },
+    { id: "battleTotal", label: "Battle stats gained", source: "battleTotal", format: "number" },
+    { id: "battlePercent", label: "Battle stats change (%)", source: "battlePercent", format: "percent" },
+    { id: "networth", label: "Networth gained", source: "weekly", weeklyKey: "networth", format: "money" },
+    { id: "networthPercent", label: "Networth change (%)", source: "networthPercent", format: "percent" },
+    { id: "activityHours", label: "Hours active", source: "personal", aliases: ["activityhrs", "activityhours", "hoursofactivity", "hoursactive", "activitytime"], format: "hours" },
+    { id: "activeDays", label: "Active day streak", source: "personal", aliases: ["activedaysstreak", "consecutivedaysactive", "activedays"], format: "days" },
   ],
   COMBAT: [
-    { id: "attacksWon", label: "ATTACKS WON", source: "personal", aliases: ["attackswon", "attacksvictories"] },
-    { id: "defendsWon", label: "DEFENDS WON", source: "personal", aliases: ["defendswon", "defenceswon", "defenseswon", "defends"] },
-    { id: "respectGained", label: "RESPECT GAINED", source: "personal", aliases: ["respectgained", "respectearned", "respectforfaction", "attacksrespect"] },
-    { id: "rankedWarHits", label: "RANKED WAR HITS", source: "personal", aliases: ["rankedwarhits", "rankedwarattacks", "rankedhits"] },
-    { id: "mugged", label: "MUGGED", source: "personal", aliases: ["attacksmug", "mugged", "mugs", "muggings"] },
+    { id: "attacksWon", label: "Attacks won", source: "personal", aliases: ["attackswon", "attacksvictories"] },
+    { id: "defendsWon", label: "Defends won", source: "personal", aliases: ["defendswon", "defenceswon", "defenseswon", "defends"] },
+    { id: "respectGained", label: "Respect gained", source: "personal", aliases: ["respectgained", "respectearned", "respectforfaction", "attacksrespect"] },
+    { id: "rankedWarHits", label: "Ranked war hits", source: "personal", aliases: ["rankedwarhits", "rankedwarattacks", "rankedhits"] },
+    { id: "mugged", label: "Mugs", source: "personal", aliases: ["attacksmug", "mugged", "mugs", "muggings"] },
   ],
   PHARMA: [
-    { id: "xanax", label: "XANAX", source: "weekly", weeklyKey: "xantaken" },
+    { id: "xanax", label: "Xanax", source: "weekly", weeklyKey: "xantaken" },
     { id: "lsd", label: "LSD", source: "weekly", weeklyKey: "lsdtaken" },
-    { id: "overdoses", label: "OVERDOSES", source: "weekly", weeklyKey: "overdosed" },
-    { id: "alcohol", label: "ALCOHOL", source: "weekly", weeklyKey: "alcoholused" },
-    { id: "boosters", label: "BOOSTERS", source: "weekly", weeklyKey: "boostersused" },
-    { id: "ecans", label: "E-CANS", source: "weekly", weeklyKey: "energydrinkused" },
-    { id: "statEnhancers", label: "STAT ENHANCERS", source: "weekly", weeklyKey: "statenhancersused" },
+    { id: "overdoses", label: "Overdoses", source: "weekly", weeklyKey: "overdosed" },
+    { id: "alcohol", label: "Alcohol", source: "weekly", weeklyKey: "alcoholused" },
+    { id: "boosters", label: "Boosters", source: "weekly", weeklyKey: "boostersused" },
+    { id: "ecans", label: "Energy cans", source: "weekly", weeklyKey: "energydrinkused" },
+    { id: "statEnhancers", label: "Stat enhancers", source: "weekly", weeklyKey: "statenhancersused" },
   ],
   "TRAVEL/CRIME/OTHER": [
-    { id: "travelHours", label: "TRAVEL (HRS)", source: "personal", aliases: ["traveltime", "traveltimehours", "travelhours", "hourswhiletraveling"], format: "hours" },
-    { id: "bloodBags", label: "BLOOD BAGS", source: "personal", aliases: ["bloodbags", "bloodbagsused", "bloodbagssent"] },
-    { id: "crimes", label: "CRIMES", source: "personal", aliases: ["criminaloffences", "crimes", "totalcrimes"] },
-    { id: "ocs", label: "OCS", source: "personal", aliases: ["organisedcrimes", "organizedcrimes", "organisedcrimescompleted", "ocsuccess", "organisedcrimesuccess"] },
-    { id: "busts", label: "BUSTS", source: "personal", aliases: ["busts", "membersbusted", "bustssuccessful"] },
-    { id: "racesWon", label: "RACES WON", source: "personal", aliases: ["raceswon", "racewins", "racesvictories"] },
+    { id: "travelHours", label: "Hours travelled", source: "personal", aliases: ["traveltime", "traveltimehours", "travelhours", "hourswhiletraveling"], format: "hours" },
+    { id: "bloodBags", label: "Blood bags", source: "personal", aliases: ["bloodbags", "bloodbagsused", "bloodbagssent"] },
+    { id: "crimes", label: "Crimes", source: "personal", aliases: ["criminaloffences", "crimes", "totalcrimes"] },
+    { id: "ocs", label: "Organized crimes", source: "personal", aliases: ["organisedcrimes", "organizedcrimes", "organisedcrimescompleted", "ocsuccess", "organisedcrimesuccess"] },
+    { id: "busts", label: "Busts", source: "personal", aliases: ["busts", "membersbusted", "bustssuccessful"] },
+    { id: "racesWon", label: "Races won", source: "personal", aliases: ["raceswon", "racewins", "racesvictories"] },
   ],
 }
 
@@ -622,7 +613,7 @@ function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToke
     rows: rankRows(metric),
     known: allMembers.filter(member => metricValue(member, metric) !== null).length,
   }))
-  const periodLabel = weekly ? formatUtc(weekly.week.startAt) + " — " + formatUtc(weekly.week.endAt) : "Sunday 7:10 PM fixed EST — following Sunday 7:10 PM fixed EST"
+  const periodLabel = weekly ? formatUtc(weekly.week.startAt) + " to " + formatUtc(weekly.week.endAt) : "This week"
   const coverage = battle?.summary?.completeBattleStatsMembers ?? 0
   const coverageTotal = battle?.summary?.memberCount ?? weekly?.totalMembers ?? 0
 
@@ -631,41 +622,38 @@ function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToke
   return (
     <main className="module-page faction-module faction-reference-module">
       <section className="module-heading faction-reference-heading">
-        <div className="portal-eyebrow"><span /> NAUGHTY SOULS · FACTION PERFORMANCE</div>
-        <h1>Faction <em>Weekly Rankings</em></h1>
-        <p>Sunday 7:10 PM fixed EST (Monday 00:10 UTC) to the following Sunday boundary. Rank changes use captured snapshots; unavailable values remain unranked.</p>
+        <h1>Weekly rankings</h1>
+        <p>Resets every Sunday at 7:10 PM EST.</p>
       </section>
       <section className="faction-reference-toolbar">
         <div className="faction-reference-period">
-          <small>REPORTING WINDOW · UTC</small>
           <strong>{periodLabel}</strong>
-          <span>{weekly ? "Exact seven-day reporting interval" : "Waiting for weekly report data"}</span>
+          {!weekly && <span>Waiting for this week's data</span>}
         </div>
         <div className="faction-reference-actions">
-          <button type="button" onClick={() => setShowDetailed(true)}>Detailed Analysis</button>
-          <button type="button" onClick={() => { setRefreshBusy(true); void load(true).finally(() => setRefreshBusy(false)) }} disabled={busy || refreshBusy}>{busy || refreshBusy ? "Refreshing…" : "Refresh ↻"}</button>
+          <button type="button" onClick={() => setShowDetailed(true)}>Detailed analysis</button>
+          <button type="button" onClick={() => { setRefreshBusy(true); void load(true).finally(() => setRefreshBusy(false)) }} disabled={busy || refreshBusy}>{busy || refreshBusy ? "Refreshing…" : "Refresh"}</button>
         </div>
       </section>
       <section className="faction-reference-status">
-        <span>MEMBERS <strong>{weekly?.totalMembers ?? battle?.summary?.memberCount ?? "—"}</strong></span>
-        <span>BATTLE STATS COVERAGE <strong>{coverageTotal ? coverage + " / " + coverageTotal : "—"}</strong></span>
-        <span>STALE SPY SOURCES <strong>{battle?.summary?.staleSpyMembers ?? "—"}</strong></span>
-        <span>STALE PERSONAL DATA <strong>{battle?.summary?.stalePersonalStatsMembers ?? "—"}</strong></span>
-        <span>RANKED WARS <strong>{rw?.summary?.warCount ?? rw?.wars?.length ?? "—"}</strong></span>
-        <span>UPDATED <strong>{weekly ? formatUtc(weekly.week.generatedAt) : "—"}</strong></span>
+        <span>Members<strong>{weekly?.totalMembers ?? battle?.summary?.memberCount ?? "—"}</strong></span>
+        <span>Battle stats known<strong>{coverageTotal ? coverage + " / " + coverageTotal : "—"}</strong></span>
+        <span>Stale spy sources<strong>{battle?.summary?.staleSpyMembers ?? "—"}</strong></span>
+        <span>Stale personal data<strong>{battle?.summary?.stalePersonalStatsMembers ?? "—"}</strong></span>
+        <span>Ranked wars<strong>{rw?.summary?.warCount ?? rw?.wars?.length ?? "—"}</strong></span>
+        <span>Updated<strong>{weekly ? formatUtc(weekly.week.generatedAt) : "—"}</strong></span>
       </section>
       {error && <p className="faction-reference-error" role="alert">{error}</p>}
-      {category !== "RW" && <p className="faction-reference-warning">NETWORTH ESTIMATES MAY SHIFT WHEN FACTION VAULT DEPOSITS OR WITHDRAWALS OCCUR. Battle-stat and personal-stat values are timestamp-checked; stale or unavailable source data is left unranked.</p>}
       <nav className="faction-reference-tabs" aria-label="Faction weekly ranking categories">
         {(["CORE", "COMBAT", "PHARMA", "TRAVEL/CRIME/OTHER", "RW"] as FactionReferenceCategory[]).map(item => (
-          <button type="button" key={item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>{item === "RW" ? "[RW]" : "[" + item + "]"}</button>
+          <button type="button" key={item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>{factionReferenceCategoryLabels[item]}</button>
         ))}
       </nav>
       {category === "RW" ? (
         <section className="faction-reference-rw">
           <div className="faction-reference-category-heading">
-            <div><small>HISTORICAL WAR PERFORMANCE</small><h2>RANKED WAR HIT MATRIX</h2><p>Member attack totals across the latest 20 available Ranked War reports.</p></div>
-            <span>{rw?.summary?.status === "partial" ? "PARTIAL HISTORY" : rw ? "HISTORY CACHED" : "AWAITING DATA"}</span>
+            <div><h2>Ranked war hits</h2><p>Hits per member across the last 20 wars.</p></div>
+            <span>{rw?.summary?.status === "partial" ? "Partial history" : rw ? "History cached" : "Awaiting data"}</span>
           </div>
           {rwError && <p className="faction-reference-error" role="alert">{rwError}</p>}
           {rw?.cache?.warning && <p className="faction-reference-warning">{rw.cache.warning}</p>}
@@ -673,7 +661,7 @@ function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToke
             <div className="faction-reference-table-wrap faction-reference-rw-wrap">
               <table className="faction-reference-table faction-reference-rw-table">
                 <thead><tr>
-                  <th>MEMBER ID</th><th>NAME</th><th>HITS LAST 5</th><th>HITS LAST 10</th>
+                  <th>Member ID</th><th>Name</th><th>Last 5</th><th>Last 10</th>
                   {rw.wars.map(war => <th key={war.warId} title={war.label}>{war.warId}</th>)}
                 </tr></thead>
                 <tbody>{rw.members.filter(member => !search.trim() || member.name.toLowerCase().includes(search.trim().toLowerCase()) || member.userId.includes(search.trim())).map(member => (
@@ -692,33 +680,33 @@ function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToke
       ) : (
         <section className="faction-reference-leaderboards">
           <div className="faction-reference-category-heading">
-            <div><small>WEEKLY MEMBER LEADERBOARDS</small><h2>{category}</h2><p>Ranked by current reporting-period change. Previous rank is shown when an archived comparison is available.</p></div>
-            <span>{currentRows.length} LEADERBOARDS</span>
+            <div><h2>{factionReferenceCategoryLabels[category]}</h2></div>
+            <details className="fine-print"><summary>About these numbers</summary><p>Ranked by change since the weekly reset. Networth can shift with faction vault deposits or withdrawals. Stale or missing data is left unranked.</p></details>
           </div>
-          {battleError && <p className="faction-reference-warning">TornStats is not ready: {battleError} Battle-stat and TornStats personal-stat rows remain unavailable until the faction Donor Key is configured in Organization → API Connections and the required migration is applied.</p>}
-          <label className="faction-reference-search">SEARCH MEMBERS<input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search member name or Torn ID…" /></label>
+          {battleError && <p className="faction-reference-warning">TornStats is not ready: {battleError} Battle stats stay unavailable until the faction Donor Key is set in Organization → API Connections.</p>}
+          <label className="faction-reference-search"><span className="visually-hidden">Search members</span><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search by name or Torn ID" /></label>
           {currentRows.map(({ metric, rows, known }, index) => (
             <details className="faction-reference-board" key={metric.id} open={index === 0}>
-              <summary><span className="faction-reference-expand">[+]</span><strong>{metric.label}</strong><span className="faction-reference-board-coverage">{known}/{allMembers.length} KNOWN</span></summary>
+              <summary><strong>{metric.label}</strong><span className="faction-reference-board-coverage">{known} of {allMembers.length} known</span></summary>
               <div className="faction-reference-table-wrap">
                 <table className="faction-reference-table">
-                  <thead><tr><th>RANK</th><th>PREV</th><th>NAME</th><th>{metric.label}</th></tr></thead>
+                  <thead><tr><th>#</th><th>Last week</th><th>Member</th><th className="faction-reference-number">Change</th></tr></thead>
                   <tbody>{rows.map(row => (
                     <tr key={row.userId} className={row.userId === "0" ? "faction-reference-self" : ""}>
-                      <td className="faction-reference-rank">{row.rank === null ? "999" : String(row.rank).padStart(3, "0")}</td>
-                      <td>{row.previousRank === null ? "—" : String(row.previousRank).padStart(3, "0")}</td>
+                      <td className="faction-reference-rank">{row.rank ?? "—"}</td>
+                      <td>{row.previousRank ?? "—"}</td>
                       <td><a href={"https://www.torn.com/profiles.php?XID=" + encodeURIComponent(row.userId)} target="_blank" rel="noreferrer">{row.name}</a></td>
                       <td className="faction-reference-number">{formatValue(row.value, metric.format)}</td>
                     </tr>
                   ))}</tbody>
                 </table>
-                {!known && <p className="faction-reference-board-note">No valid samples are available for this metric in the selected reporting window.</p>}
+                {!known && <p className="faction-reference-board-note">No data for this week yet.</p>}
               </div>
             </details>
           ))}
         </section>
       )}
-      <footer className="faction-reference-footer"><span>NAUGHTY FAMILY · FACTION CYBERDECK</span><span>{busy ? "COLLECTING" : "READ-ONLY REPORT"}</span></footer>
+      <footer className="module-footer"><span>{busy ? "Collecting…" : "Read-only report"}</span></footer>
     </main>
   )
 }
@@ -881,8 +869,8 @@ function FactionStatsOverview({ onNavigate, apiBase, sessionToken }: FactionWork
 
   return (
     <main className="module-page faction-module faction-stats-module">
-      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>NAUGHTY FAMILY</strong><small>FACTION WORKSPACE</small></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
-      <section className="module-heading"><div className="portal-eyebrow"><span /> NAUGHTY SOULS · FACTION INTELLIGENCE</div><h1>Faction <em>Lifetime Totals</em></h1><p>Faction-wide counters returned by Torn's /faction/stats endpoint. These aggregate totals are separate from individual members' personal statistics and weekly rankings.</p></section>
+      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
+      <section className="module-heading"><h1>Lifetime totals</h1><p>Faction-wide counters from Torn.</p></section>
       {error && <p className="settings-feedback error" role="alert">{error}</p>}
       <section className="faction-stats-toolbar">
         <div><small>FACTION STATS SNAPSHOT</small><strong>{capturedAt}</strong><span>{payload?.snapshot ? payload.snapshot.returnedStatCount + " recognized counters captured" : "No saved snapshot yet"}{missingStatNames.length ? " · " + missingStatNames.length + " fields not returned" : ""}</span></div>
@@ -908,7 +896,7 @@ function FactionStatsOverview({ onNavigate, apiBase, sessionToken }: FactionWork
       ) : (
         <section className="historical-empty"><strong>No faction totals have been captured yet.</strong><span>The scheduled faction collector saves a timestamped snapshot every 15 minutes. Totals will appear after its first successful run.</span></section>
       )}
-      <footer className="module-footer"><span>NAUGHTY FAMILY · FACTION TOTALS</span><span>{payload?.generatedAt ? "Read " + new Date(payload.generatedAt).toLocaleTimeString() : "Collection status unavailable"}</span></footer>
+      <footer className="module-footer"><span>{payload?.generatedAt ? "Read " + new Date(payload.generatedAt).toLocaleTimeString() : "Collection status unavailable"}</span></footer>
     </main>
   )
 }
@@ -1062,8 +1050,8 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
 
   return (
     <main className="module-page faction-module faction-weekly-module">
-      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>NAUGHTY FAMILY</strong><small>FACTION WORKSPACE</small></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
-      <section className="module-heading"><div className="portal-eyebrow"><span /> NAUGHTY SOULS · WEEKLY PERFORMANCE</div><h1>Faction <em>Weekly Rankings</em></h1><p>Lifetime counters are compared with this week's Sunday 7:10 PM EST baseline. Xanax and LSD remain independent rankings. Missing or anomalous samples are never treated as zero.</p></section>
+      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
+      <section className="module-heading"><h1>Weekly rankings</h1><p>Progress since Sunday 7:10 PM EST.</p></section>
       {error && <p className="settings-feedback error" role="alert">{error}</p>}
       <section className="faction-weekly-toolbar">
         <div><small>REPORTING WINDOW · FIXED EST</small><strong>{payload ? formatEst(payload.week.startAt) + " – " + formatEst(payload.week.endAt) : "Sunday 7:10 PM EST – following Sunday 7:10 PM EST"}</strong><span>{payload ? remaining(payload.week.secondsRemaining) : "Weekly 168-hour reporting window"}</span></div>
@@ -1283,7 +1271,7 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
           </>
         ) : <div className="historical-empty"><strong>No completed weekly reports yet.</strong><span>The first archived report is created after the following Sunday boundary collections finish. The current week remains provisional until then.</span></div>}
       </section>
-      <footer className="module-footer"><span>FACTION WEEKLY RANKINGS</span><span>Signed in as {playerName} · Public faction-key snapshots only</span></footer>
+      <footer className="module-footer"><span>Signed in as {playerName} · Public faction-key snapshots only</span></footer>
     </main>
   )
 }
@@ -1500,8 +1488,8 @@ function FactionLiveStatus({ playerName, onNavigate, apiBase, sessionToken }: Fa
 
   return (
     <main className="module-page faction-module faction-live-module">
-      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>NAUGHTY FAMILY</strong><small>FACTION WORKSPACE</small></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
-      <section className="module-heading"><div className="portal-eyebrow"><span /> NAUGHTY SOULS · MEMBER ACTIVITY</div><h1>Live <em>Member Status</em></h1><p>Public faction roster activity, hospital state, wall/OC flags and revive information. The configured revive setting and the API key's current revivability are shown separately.</p></section>
+      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
+      <section className="module-heading"><h1>Member status</h1><p>Who is online, in hospital, or available to revive.</p></section>
       {error && <p className="settings-feedback error" role="alert">{error}</p>}
       <section className={"faction-live-freshness " + (rosterStale ? "stale" : "")}>
         <span>Roster snapshot: <strong>{payload?.roster ? formatRosterCapture(payload.roster.capturedAt) : "—"}</strong></span>
@@ -1564,7 +1552,7 @@ function FactionLiveStatus({ playerName, onNavigate, apiBase, sessionToken }: Fa
           </DataTableFrame>
         ) : <EmptyState className="historical-empty" title={allMembers.length ? "No members match that filter." : "No completed faction roster is available."} description={allMembers.length ? "Change the activity filter or search term." : "The scheduled roster collector will populate this view when its first full run succeeds."} />}
       </section>
-      <footer className="module-footer"><span>LIVE FACTION MEMBER STATUS</span><span>Signed in as {playerName} · Public faction roster fields only</span></footer>
+      <footer className="module-footer"><span>Signed in as {playerName} · Public faction roster fields only</span></footer>
     </main>
   )
 }
@@ -1742,8 +1730,8 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
 
   return (
     <main className="module-page faction-module faction-activity-module">
-      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>NAUGHTY FAMILY</strong><small>FACTION WORKSPACE</small></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
-      <section className="module-heading"><div className="portal-eyebrow"><span /> NAUGHTY SOULS · MEMBER ACTIVITY HISTORY</div><h1>Faction <em>Activity</em></h1><p>Changes observed across completed public faction rosters. Events are dated when the collector first observed a change, not when it necessarily happened. Inactivity is calculated from Torn's public last-action timestamp.</p></section>
+      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
+      <section className="module-heading"><h1>Activity</h1><p>Roster changes and inactivity over time.</p></section>
       {error && <p className="settings-feedback error" role="alert">{error}</p>}
       <section className="faction-activity-freshness">
         <div><small>LATEST COMPLETED ROSTER</small><strong>{payload?.latestRoster ? formatAt(payload.latestRoster.capturedAt) : "—"}</strong></div>
@@ -1837,7 +1825,7 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
         ) : <div className="historical-empty"><strong>{payload?.comparisonStatus === "compared" ? (payload.events.length ? "No changes match this filter." : "No changes observed in this sampled range.") : "Activity comparison is preparing."}</strong><span>{payload?.comparisonStatus === "compared" ? "The feed includes changes visible between sampled completed roster snapshots." : "A second completed roster is required before snapshot-to-snapshot changes can be reported."}</span></div>}
         {payload?.eventsTruncated && <p className="faction-inactivity-footnote">The timeline reached a response or change-scan cap. Narrow the range or filter by member to focus the view.</p>}
       </section>
-      <footer className="module-footer"><span>FACTION ACTIVITY TIMELINE</span><span>Signed in as {playerName} · Public roster history only</span></footer>
+      <footer className="module-footer"><span>Signed in as {playerName} · Public roster history only</span></footer>
     </main>
   )
 }
@@ -1918,8 +1906,8 @@ function FactionCompanyDirectory({ playerName, onNavigate, apiBase, sessionToken
 
   return (
     <main className="module-page faction-module">
-      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>NAUGHTY FAMILY</strong><small>FACTION WORKSPACE</small></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
-      <section className="module-heading"><div className="portal-eyebrow"><span /> NAUGHTY SOULS · SHARED INTELLIGENCE</div><h1>Faction <em>Dashboard</em></h1><p>Company leadership, operating income, and faction-wide business visibility. Private company details remain governed by each director's sharing permissions.</p></section>
+      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
+      <section className="module-heading"><h1>Faction</h1><p>Directors, companies and income across the faction.</p></section>
       {error && <p className="settings-feedback error" role="alert">{error}</p>}
       <section className="faction-toolbar">
         <div><small>FACTION COMPANY DIRECTORY</small><strong>{directory?.directors.length ?? 0} confirmed director accounts</strong><span>{directory?.source || "Loading directory source…"}</span></div>
@@ -1985,7 +1973,7 @@ function FactionCompanyDirectory({ playerName, onNavigate, apiBase, sessionToken
           {!directory?.weeklyStarCounts.length && <span className="settings-form-hint">Weekly star-rating data will appear after the Sunday snapshot.</span>}
         </div>
       </section>
-      <footer className="module-footer"><span>FACTION WORKSPACE</span><span>Signed in as {playerName} · {directory?.generatedAt ? "Updated " + new Date(directory.generatedAt).toLocaleString() : "Waiting for directory data"}</span></footer>
+      <footer className="module-footer"><span>Signed in as {playerName} · {directory?.generatedAt ? "Updated " + new Date(directory.generatedAt).toLocaleString() : "Waiting for directory data"}</span></footer>
     </main>
   )
 }
@@ -2336,7 +2324,7 @@ export function HalloweenWorkspace({ playerName, onNavigate, apiBase, sessionTok
   return (
     <main className="module-page halloween-module">
       <WorkspaceHeader brandSubtitle="HALLOWEEN INTELLIGENCE" onNavigate={onNavigate} />
-      <section className="module-heading"><div className="portal-eyebrow"><span /> SHARED FACTION EVENT DATA</div><h1>Halloween <em>Dashboard</em></h1><p>One faction leaderboard and event archive, built from members' own authorized Torn data.</p></section>
+      <section className="module-heading"><h1>Halloween</h1><p>Faction leaderboard and event history.</p></section>
       <section className="season-year-filter halloween-year-filter" aria-label="Halloween event year selection">
         <div><small>EVENT SCOPE</small><strong>{tab === "live" ? "Current event · " + eventYear : historicalYear === "all" ? "All recorded years" : "Event year " + historicalYear}</strong><span>{availableEventYearsBusy ? "Loading recorded years…" : availableEventYears.length + " archived years available"}</span></div>
         <label htmlFor="halloween-year-scope">Year
@@ -2660,7 +2648,7 @@ export function HalloweenWorkspace({ playerName, onNavigate, apiBase, sessionTok
           <div className="coverage-grid"><div><small>LEADERBOARD</small><strong>Faction-wide</strong><span>Shared historical totals and member profiles</span></div><div><small>LOG DETAIL</small><strong>By event year</strong><span>All-time detail preserves each recorded year and collection timestamp</span></div><div><small>KEY REQUIREMENT</small><strong>Full or eligible Custom</strong><span>Each member controls their own collection key</span></div></div>
         </section>
       )}
-      <footer className="module-footer"><span>HALLOWEEN EVENT ARCHIVE</span><span>Signed in as {playerName}</span></footer>
+      <footer className="module-footer"><span>Signed in as {playerName}</span></footer>
     </main>
   )
 }
@@ -2973,14 +2961,14 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
   const connectedCompanies = props.companies.filter(company => company.has_api_key === true)
   return (
     <main className="module-page settings-module">
-      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); props.onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>NAUGHTY FAMILY</strong><small>ACCOUNT SETTINGS</small></span></a><button type="button" onClick={() => props.onNavigate("/")}>← Return to portal</button></header>
-      <section className="module-heading"><div className="portal-eyebrow"><span /> PERSONAL ACCOUNT</div><h1>Account <em>Settings</em></h1><p>Manage the connections and security settings attached to your own Torn account. Credentials remain private to your player ID.</p></section>
+      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); props.onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => props.onNavigate("/")}>← Return to portal</button></header>
+      <section className="module-heading"><h1>Settings</h1><p>Your API keys, sharing and privacy.</p></section>
       <section className="settings-member-card"><span className="portal-user-avatar">{props.playerName.slice(0, 2).toUpperCase() || "NS"}</span><div><strong>{props.playerName}</strong><small>Torn ID {props.playerId} · Naughty Souls member</small></div><span className="settings-badge">AUTHENTICATED</span></section>
       {accountError && <p className="settings-feedback error" role="alert">{accountError}</p>}
       {accountNotice && <p className="settings-feedback success" role="status">{accountNotice}</p>}
       <section className="settings-grid">
         <article className="settings-card settings-card-wide">
-          <div className="settings-card-icon">⌘</div><small>IDENTITY & MEMBERSHIP</small><h2>Portal API key</h2>
+          <h2>Portal API key</h2>
           <p>Your single Torn key verifies your identity and is used for member-specific data only where your own Torn permissions are required. Shared faction and market requests use the Worker service key. Replacements must belong to this same Torn player.</p>
           <span className={props.loginKeySaved ? "settings-connection good" : "settings-connection"}><i /> {props.loginKeySaved ? "Saved securely" : "Not saved"}</span>
           <form className="settings-inline-form" onSubmit={replaceLoginKey}>
@@ -2991,7 +2979,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
           </form>
         </article>
         <article className="settings-card settings-card-wide">
-          <div className="settings-card-icon">▦</div><small>COMPANY WORKSPACE</small><h2>Company API connections</h2>
+          <h2>Company API connections</h2>
           <p>Your primary portal key is tried first for your company. When you own multiple companies or need different access, add a secondary key for each additional company. Secondary keys are encrypted, checked against your Torn account owner ID, and used only for the matching company.</p>
           <div className="settings-connection good"><i /> {connectedCompanies.length} company connection{connectedCompanies.length === 1 ? "" : "s"} saved</div>
           <form className="settings-inline-form" onSubmit={addCompanyKey}>
@@ -3014,7 +3002,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
           <button type="button" className="settings-link-button" onClick={() => props.onNavigate("/company")}>Open Company Dashboard →</button>
         </article>
         <article className="settings-card settings-card-wide">
-          <div className="settings-card-icon">◈</div><small>PRIVACY, DATA & API KEY CONSENTS</small><h2>Central data preferences</h2>
+          <h2>Central data preferences</h2>
           <p>This is the consent record that controls portal access, primary-key use, historical collection, and optional sharing. Your primary key must belong to your Torn account. Replacing that key requires fresh authorization.</p>
           <span className={portalConsentStatus && !portalConsentStatus.required ? "settings-connection good" : "settings-connection"}><i /> {!portalConsentStatus ? "Loading privacy consents…" : portalConsentStatus.required ? "Consent or primary-key authorization required" : "Current policy and primary API key authorized"}</span>
           <div className="settings-private-live-disclosure">
@@ -3030,7 +3018,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
           <button type="button" onClick={() => props.onNavigate("/setup")}>Review privacy policy, API-key consent & data selections →</button>
         </article>
         <article className="settings-card settings-card-wide settings-private-live-card">
-          <div className="settings-card-icon">◉</div><small>FACTION LIVE MEMBER STATUS</small><h2>Private live Torn connection</h2>
+          <h2>Private live Torn connection</h2>
           <p>Use your saved portal API key to read your own bars and cooldowns. Its owner is verified against your signed-in Torn ID. The key itself is never shared; only your latest live snapshot is shared with authenticated Naughty Souls members.</p>
           <span className={privateLiveStatus?.connected ? "settings-connection good" : "settings-connection"}><i /> {privateLiveStatus?.connected ? "Connected securely · •••• " + (privateLiveStatus.key?.lastFour || "••••") : privateLiveStatus ? "Not connected" : "Checking connection…"}</span>
           {privateLiveStatus?.connected && <div className="settings-private-live-meta">
@@ -3057,7 +3045,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
           </div>}
         </article>
         <article className="settings-card settings-card-wide">
-          <div className="settings-card-icon">♧</div><small>HALLOWEEN ARCHIVE</small><h2>Halloween historical collection</h2>
+          <h2>Halloween historical collection</h2>
           <p>Manage the member-key connection used for personal event logs and detailed attack outcomes. Collection starts automatically after policy and key authorization. Halloween history visibility follows your central Self / Faction Leaders-Staff-Council / All Members setting; your key is encrypted and used only for your own Torn account.</p>
           <span className={halloweenHistoryStatus?.connected && halloweenHistoryStatus.key ? "settings-connection good" : "settings-connection"}><i /> {!halloweenHistoryStatus ? "Checking key connection…" : halloweenHistoryStatus.connected && halloweenHistoryStatus.key ? "Enabled securely · •••• " + (halloweenHistoryStatus.key.lastFour || "••••") : halloweenHistoryStatus.previouslyConsented ? "Previously authorized · currently disabled or updated consent required" : "Initial consent not yet given"}</span>
           {!halloweenHistoryStatus ? <p className="settings-form-hint">Loading your Halloween collection settings…</p> : halloweenHistoryStatus.connected && halloweenHistoryStatus.key ? (
@@ -3067,7 +3055,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
           )}
         </article>
         <article className="settings-card settings-card-wide">
-          <div className="settings-card-icon">❄</div><small>CHRISTMAS TOWN ARCHIVE</small><h2>Christmas Town personal history</h2>
+          <h2>Christmas Town personal history</h2>
           <p>Manage the member-key connection used for your own Christmas Town User → Log history. Collection permission is controlled in central data preferences. Records remain private to your account and are not shared in faction reports.</p>
           <span className={christmasTownHistoryStatus?.connected && christmasTownHistoryStatus.key ? "settings-connection good" : "settings-connection"}><i /> {!christmasTownHistoryStatus ? "Checking key connection…" : christmasTownHistoryStatus.connected && christmasTownHistoryStatus.key ? "Enabled securely · •••• " + (christmasTownHistoryStatus.key.lastFour || "••••") : christmasTownHistoryStatus.previouslyConsented ? "Previously authorized · currently disabled" : "Initial consent not yet given"}</span>
           {!christmasTownHistoryStatus ? <p className="settings-form-hint">Loading your Christmas Town collection settings…</p> : christmasTownHistoryStatus.connected && christmasTownHistoryStatus.key ? (
@@ -3077,7 +3065,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
           )}
         </article>
         <article className="settings-card settings-card-wide gym-training-history">
-          <div className="settings-card-icon">⌁</div><small>PERSONAL HISTORY</small><h2>Gym training history</h2>
+          <h2>Gym training history</h2>
           <p>Your own gym-training activity is imported from your Torn User → Log records. It remains private to your account and is never included in faction reports.</p>
           <span className={gymTrainingHistory?.connected && gymTrainingHistory.collectionEnabled ? "settings-connection good" : "settings-connection"}><i /> {!gymTrainingHistory ? "Checking history connection…" : !gymTrainingHistory.collectionEnabled ? "Historical collection is disabled" : gymTrainingHistory.connected ? "Connected securely · •••• " + (gymTrainingHistory.key?.lastFour || "••••") : "User → Log connection required"}</span>
           {gymTrainingHistory?.job && <div className="settings-form-hint">
@@ -3101,13 +3089,13 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
           ) : null}
         </article>
         <article className="settings-card">
-          <div className="settings-card-icon">◈</div><small>ACCOUNT SECURITY</small><h2>Sessions & access</h2>
+          <h2>Sessions & access</h2>
           <p>Revoke all active sessions when you suspect another device may still have access. You will be signed out here as well.</p>
           <span className="settings-connection good"><i /> Member session active</span>
           <button type="button" disabled={sessionBusy} onClick={() => void signOutEverywhere()}>{sessionBusy ? "Revoking sessions…" : "Sign out on all devices"}</button>
         </article>
       </section>
-      <footer className="module-footer"><span>ACCOUNT SETTINGS</span><button type="button" onClick={props.onSignOut}>Sign out</button></footer>
+      <footer className="module-footer"><button type="button" onClick={props.onSignOut}>Sign out</button></footer>
     </main>
   )
 }
@@ -3332,7 +3320,7 @@ export function PortalSetupWorkspace(props: PortalSetupWorkspaceProps) {
       <header className="portal-topbar">
         <a className="portal-brand" href="/" onClick={event => event.preventDefault()}>
           <span className="portal-brand-mark">NF</span>
-          <span><strong>NAUGHTY FAMILY</strong><small>FIRST-TIME SETUP</small></span>
+          <span><strong>Naughty Family</strong></span>
         </a>
         <div className="portal-user">
           <span className="portal-user-avatar">{props.playerName.slice(0, 2).toUpperCase() || "NS"}</span>
@@ -3343,7 +3331,6 @@ export function PortalSetupWorkspace(props: PortalSetupWorkspaceProps) {
 
       <section className="portal-setup-shell">
         <div className="portal-setup-heading">
-          <div className="portal-eyebrow"><span /> YOUR ACCOUNT · PRIVACY & DATA</div>
           <h1>{props.isEdit ? <>Your data, <em>your preferences.</em></> : <>Welcome to the <em>Naughty Family.</em></>}</h1>
           <p>{props.isEdit ? "Review and update your central collection and sharing permissions. Changes take effect when you save." : "Before entering the portal, review how your data is used and choose which optional collections and sharing features to enable. You can change these preferences later in Account Settings."}</p>
         </div>
@@ -3434,7 +3421,6 @@ export function PortalSetupWorkspace(props: PortalSetupWorkspaceProps) {
           )}
         </form>
       </section>
-      <footer className="portal-footer"><span>NAUGHTY FAMILY PORTAL</span><span>YOUR DATA · YOUR CHOICES</span></footer>
     </main>
   )
 }
