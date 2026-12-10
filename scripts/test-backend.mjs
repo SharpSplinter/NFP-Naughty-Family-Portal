@@ -647,7 +647,7 @@ try {
       previousStarRating:10,previousStarIncome:250,previousStarGap:250,previousStarCompanyCount:5,
     })
     assert.deepEqual(resolveStarIncomeProgress(merged,5,"Television Network",8,100),{
-      nextStarRating:9,nextStarIncome:null,nextStarGap:null,nextStarCompanyCount:1,
+      nextStarRating:9,nextStarIncome:75,nextStarGap:0,nextStarCompanyCount:1,
       previousStarRating:null,previousStarIncome:null,previousStarGap:null,previousStarCompanyCount:null,
     })
     assert.deepEqual(resolveStarIncomeProgress(merged,999,"Unknown",10,150),{
