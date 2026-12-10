@@ -8301,8 +8301,12 @@ export default {
         url.pathname.startsWith("/api/organization/")
       // The director directory and comparison module has its own faction-keyed
       // storage and consent checks after migration 0046.
-      const tenantScopedDirectoryPath = url.pathname === "/api/faction/directors" || url.pathname === "/api/faction/compare"
-      if (!personalPath && !tenantScopedDirectoryPath) {
+      const tenantScopedFactionPaths = new Set([
+        "/api/faction/activity", "/api/faction/weekly-history", "/api/faction/weekly-rankings",
+        "/api/faction/rw-rankings", "/api/faction/weekly-battle-stats", "/api/faction/performance",
+        "/api/faction/stats", "/api/faction/directors", "/api/faction/compare",
+      ])
+      if (!personalPath && !tenantScopedFactionPaths.has(url.pathname)) {
         return jsonResponse({
           error: "This organization is configured, but this portal module is still limited to the original Naughty Souls tenant. Your organization's keys, factions, roles, and supported CORE rankings are available in the Administration Portal.",
           tenantFeatureGate: true,
@@ -10220,9 +10224,8 @@ export default {
     if (url.pathname === "/api/faction/activity" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
-      if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID) {
-        return jsonResponse({ error: "Faction activity is available only to current Naughty Souls members." }, 403, origin)
-      }
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const db = requireDb(env)
       try {
         type RosterRun = { runId: string; capturedAt: string; scheduledAt: string; memberCount: number }
@@ -10254,7 +10257,7 @@ export default {
         const rangeStartAt = new Date(Date.now() - rangeDays * DAY * 1000).toISOString()
         const sampledRunRows = await db.prepare(
           "SELECT runId, capturedAt, scheduledAt, memberCount FROM (SELECT s.run_id AS runId, s.captured_at AS capturedAt, s.scheduled_at AS scheduledAt, s.member_count AS memberCount, ROW_NUMBER() OVER (PARTITION BY CAST(strftime('%s', s.captured_at) AS INTEGER) / ? ORDER BY s.captured_at DESC, s.run_id DESC) AS sampleRank FROM faction_roster_snapshots s JOIN faction_performance_collection_runs c ON c.run_id = s.run_id AND c.status = 'completed' WHERE s.faction_id = ? AND s.captured_at >= ?) WHERE sampleRank = 1 ORDER BY capturedAt DESC, runId DESC LIMIT 181"
-        ).bind(samplingIntervalSeconds, NAUGHTY_SOULS_FACTION_ID, rangeStartAt).all<RosterRun>()
+        ).bind(samplingIntervalSeconds, factionId, rangeStartAt).all<RosterRun>()
         const allSampledRuns = sampledRunRows.results ?? []
         const historyTruncated = allSampledRuns.length > 180
         const runs = allSampledRuns.slice(0, 180)
@@ -10263,7 +10266,7 @@ export default {
         const samplingIntervalHours = samplingIntervalSeconds / 3600
         if (!latest) {
           return jsonResponse({
-            factionId: NAUGHTY_SOULS_FACTION_ID, generatedAt, comparisonStatus: "waiting_for_roster",
+            factionId: factionId, generatedAt, comparisonStatus: "waiting_for_roster",
             latestRoster: null, previousRoster: null, historyRangeDays: rangeDays,
             samplingIntervalHours, sampledSnapshotCount: 0, oldestSampledAt: null, historyTruncated: false,
             eventCount: 0, totalObservedEventCount: 0, eventsTruncated: false, eventCounts: {}, events: [],
@@ -10323,10 +10326,10 @@ export default {
           " hasEarlyDischarge IS NOT previousHasEarlyDischarge OR position IS NOT previousPosition)" +
           " ORDER BY capturedAt DESC, userId LIMIT 4000"
         const [changeRows, intervalRows] = await Promise.all([
-          db.prepare(changeSql).bind(samplingIntervalSeconds, NAUGHTY_SOULS_FACTION_ID, rangeStartAt).all<ActivityChangeRow>(),
+          db.prepare(changeSql).bind(samplingIntervalSeconds, factionId, rangeStartAt).all<ActivityChangeRow>(),
           db.prepare(
             "SELECT user_id AS userId, member_name AS memberName, first_seen_at AS firstSeenAt, left_observed_at AS leftObservedAt FROM faction_membership_intervals WHERE faction_id = ? AND ((first_seen_at > ? AND first_seen_at <= ?) OR (left_observed_at > ? AND left_observed_at <= ?)) ORDER BY COALESCE(left_observed_at, first_seen_at) DESC, user_id"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, rangeStartAt, latest.capturedAt, rangeStartAt, latest.capturedAt).all<MembershipChange>(),
+          ).bind(factionId, rangeStartAt, latest.capturedAt, rangeStartAt, latest.capturedAt).all<MembershipChange>(),
         ])
 
         const events: ActivityEvent[] = []
@@ -10449,7 +10452,7 @@ export default {
             " SELECT r.capturedAt AS capturedAt, m.last_action_timestamp AS lastActionTimestamp, m.last_action_status AS lastActionStatus" +
             " FROM selected_runs r JOIN faction_member_roster_snapshots m ON m.run_id = r.runId" +
             " WHERE m.user_id = ? ORDER BY r.capturedAt ASC, r.runId ASC"
-          ).bind(samplingIntervalSeconds, NAUGHTY_SOULS_FACTION_ID, rangeStartAt, selectedMember.userId).all<{
+          ).bind(samplingIntervalSeconds, factionId, rangeStartAt, selectedMember.userId).all<{
             capturedAt: string; lastActionTimestamp: number | null; lastActionStatus: string | null
           }>()
           const points = (trendRows.results ?? []).map((row) => {
@@ -10475,7 +10478,7 @@ export default {
         const memberEventsTruncated = allSelectedMemberEvents.length > memberEvents.length || eventScanTruncated
         const memberInterval = selectedMember ? await db.prepare(
           "SELECT estimated_joined_at AS estimatedJoinedAt, first_seen_at AS firstSeenAt, left_observed_at AS leftObservedAt FROM faction_membership_intervals WHERE faction_id = ? AND user_id = ? ORDER BY first_seen_at DESC LIMIT 1"
-        ).bind(NAUGHTY_SOULS_FACTION_ID, selectedMember.userId).first<Record<string, unknown>>() : null
+        ).bind(factionId, selectedMember.userId).first<Record<string, unknown>>() : null
         const memberProfile = selectedMember ? {
           ...selectedMember,
           rosterCapturedAt: latest.capturedAt,
@@ -10487,7 +10490,7 @@ export default {
           memberEventsTruncated,
         } : null
         return jsonResponse({
-          factionId: NAUGHTY_SOULS_FACTION_ID, generatedAt,
+          factionId: factionId, generatedAt,
           comparisonStatus: previous ? "compared" : "waiting_for_previous_roster",
           latestRoster: latest, previousRoster: previous,
           historyRangeDays: rangeDays, samplingIntervalHours, sampledSnapshotCount: runs.length,
@@ -10505,16 +10508,15 @@ export default {
     if (url.pathname === "/api/faction/weekly-history" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
-      if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID) {
-        return jsonResponse({ error: "Faction weekly history is available only to current Naughty Souls members." }, 403, origin)
-      }
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const db = requireDb(env)
       try {
         const weeks = url.searchParams.get("weekStart")
         if (!weeks) {
           const reports = await db.prepare(
             "SELECT week_start_at AS weekStartAt, week_end_at AS weekEndAt, report_status AS status, member_count AS memberCount, complete_member_count AS completeMemberCount, stats_start_captured_at AS statsStartCapturedAt, stats_end_captured_at AS statsEndCapturedAt, gym_start_captured_at AS gymStartCapturedAt, gym_end_captured_at AS gymEndCapturedAt, summary_json AS summaryJson, finalized_at AS finalizedAt FROM faction_weekly_reports WHERE faction_id = ? ORDER BY week_start_at DESC LIMIT 26"
-          ).bind(NAUGHTY_SOULS_FACTION_ID).all<Record<string, unknown>>()
+          ).bind(factionId).all<Record<string, unknown>>()
           return jsonResponse({
             reports: (reports.results ?? []).map((row) => ({
               weekStartAt: row.weekStartAt,
@@ -10541,7 +10543,7 @@ export default {
         const metric: FactionWeeklyRankingMetric = allowedMetrics.includes(metricParam) ? metricParam as FactionWeeklyRankingMetric : "xantaken"
         const currentReport = await db.prepare(
           "SELECT week_start_at AS weekStartAt, week_end_at AS weekEndAt, report_status AS status, member_count AS memberCount, complete_member_count AS completeMemberCount, summary_json AS summaryJson, finalized_at AS finalizedAt FROM faction_weekly_reports WHERE faction_id = ? AND week_start_at = ?"
-        ).bind(NAUGHTY_SOULS_FACTION_ID, weeks).first<Record<string, unknown>>()
+        ).bind(factionId, weeks).first<Record<string, unknown>>()
         if (!currentReport) return jsonResponse({ error: "That completed weekly report is not available." }, 404, origin)
         const snapshotMetricColumns = WEEKLY_METRIC_NAMES.flatMap((name) => [
           "b." + name + " AS starting_" + name,
@@ -10555,7 +10557,7 @@ export default {
           "LEFT JOIN faction_gym_energy_snapshots gb ON gb.snapshot_id = (SELECT g.snapshot_id FROM faction_gym_energy_snapshots g WHERE g.faction_id = r.faction_id AND g.user_id = r.user_id AND g.captured_at = r.gym_baseline_captured_at AND g.collection_status != 'failed' ORDER BY g.snapshot_id DESC LIMIT 1) " +
           "LEFT JOIN faction_gym_energy_snapshots ge ON ge.snapshot_id = (SELECT g.snapshot_id FROM faction_gym_energy_snapshots g WHERE g.faction_id = r.faction_id AND g.user_id = r.user_id AND g.captured_at = r.gym_ending_captured_at AND g.collection_status != 'failed' ORDER BY g.snapshot_id DESC LIMIT 1) " +
           "WHERE r.faction_id = ? AND r.week_start_at = ? ORDER BY r.member_name COLLATE NOCASE, r.user_id"
-        ).bind(NAUGHTY_SOULS_FACTION_ID, weekStartAt).all<Record<string, unknown>>()
+        ).bind(factionId, weekStartAt).all<Record<string, unknown>>()
 
         const mapStoredMember = (row: Record<string, unknown>): WeeklyMemberResult => {
           const rawMetrics = parseStoredJson(row.metricsJson)
@@ -10600,7 +10602,7 @@ export default {
         const loadTornStatsSnapshots = async (weekStartAt: string, weekEndAt: string): Promise<TornStatsCollectionSnapshot[]> => {
           const rows = await db.prepare(
             "SELECT run_id AS runId, scheduled_at AS scheduledAt, captured_at AS capturedAt, members_json AS membersJson FROM faction_tornstats_snapshots WHERE faction_id = ? AND status = 'completed' AND scheduled_at >= ? AND scheduled_at <= ? ORDER BY scheduled_at, captured_at",
-          ).bind(NAUGHTY_SOULS_FACTION_ID, weekStartAt, weekEndAt).all<{ runId: string; scheduledAt: string; capturedAt: string; membersJson: string }>()
+          ).bind(factionId, weekStartAt, weekEndAt).all<{ runId: string; scheduledAt: string; capturedAt: string; membersJson: string }>()
           return parseTornStatsCollectionSnapshots(rows.results ?? [])
         }
         const currentRows = await loadRows(weeks)
@@ -10623,7 +10625,7 @@ export default {
           }
           priorReport = await db.prepare(
             "SELECT week_start_at AS weekStartAt, week_end_at AS weekEndAt, report_status AS status, finalized_at AS finalizedAt FROM faction_weekly_reports WHERE faction_id = ? AND week_start_at = ?"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, compareTo).first<Record<string, unknown>>()
+          ).bind(factionId, compareTo).first<Record<string, unknown>>()
           if (!priorReport) return jsonResponse({ error: "The comparison report is not available." }, 404, origin)
           const previousRows = await loadRows(compareTo)
           const previousTornStatsSnapshots = await loadTornStatsSnapshots(compareTo, String(priorReport.weekEndAt))
@@ -10673,9 +10675,8 @@ export default {
     if (url.pathname === "/api/faction/weekly-rankings" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
-      if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID) {
-        return jsonResponse({ error: "Faction weekly rankings are available only to current Naughty Souls members." }, 403, origin)
-      }
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const db = requireDb(env)
       try {
         const nowMs = Date.now()
@@ -10689,22 +10690,22 @@ export default {
         const [membersRows, boundary, statRows, gymRows, tornStatsRows, previousResultRows] = await Promise.all([
           db.prepare(
             "SELECT user_id AS userId, member_name AS name, position, level, estimated_joined_at AS estimatedJoinedAt, first_seen_at AS firstSeenAt, left_observed_at AS leftObservedAt FROM faction_membership_intervals WHERE faction_id = ? AND first_seen_at < ? AND (left_observed_at IS NULL OR left_observed_at > ?) ORDER BY member_name COLLATE NOCASE, user_id"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, week.endAt, week.startAt).all<WeeklyMembership>(),
+          ).bind(factionId, week.endAt, week.startAt).all<WeeklyMembership>(),
           db.prepare(
             "SELECT b.stats_run_id AS statsRunId, b.gym_energy_run_id AS gymEnergyRunId, sr.status AS statsStatus, gr.status AS gymEnergyStatus, sr.completed_at AS statsCompletedAt, gr.completed_at AS gymEnergyCompletedAt, (SELECT MIN(s.captured_at) FROM faction_member_stat_snapshots s WHERE s.run_id = b.stats_run_id) AS statsCapturedAt, (SELECT MIN(g.captured_at) FROM faction_gym_energy_snapshots g WHERE g.run_id = b.gym_energy_run_id) AS gymEnergyCapturedAt FROM faction_weekly_boundary_runs b LEFT JOIN faction_performance_collection_runs sr ON sr.run_id = b.stats_run_id LEFT JOIN faction_performance_collection_runs gr ON gr.run_id = b.gym_energy_run_id WHERE b.faction_id = ? AND b.boundary_at = ?"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, week.startAt).first<Record<string, unknown>>(),
+          ).bind(factionId, week.startAt).first<Record<string, unknown>>(),
           db.prepare(
             "SELECT snapshot_id AS snapshotId, run_id AS runId, user_id AS userId, captured_at AS capturedAt, scheduled_at AS scheduledAt, collection_status AS collectionStatus, xantaken, lsdtaken, drugsused, overdosed, alcoholused, boostersused, energydrinkused, refills, statenhancersused, networth, cantaken, exttaken, kettaken, opitaken, shrtaken, spetaken, pcptaken, victaken FROM faction_member_stat_snapshots WHERE faction_id = ? AND captured_at >= ? AND captured_at <= ? ORDER BY user_id, captured_at, snapshot_id"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, week.startAt, week.generatedAt).all<WeeklySnapshot>(),
+          ).bind(factionId, week.startAt, week.generatedAt).all<WeeklySnapshot>(),
           db.prepare(
             "SELECT snapshot_id AS snapshotId, run_id AS runId, user_id AS userId, captured_at AS capturedAt, gym_energy_total AS gymEnergyTotal, collection_status AS collectionStatus FROM faction_gym_energy_snapshots WHERE faction_id = ? AND captured_at >= ? AND captured_at <= ? ORDER BY user_id, captured_at, snapshot_id"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, week.startAt, week.generatedAt).all<WeeklySnapshot>(),
+          ).bind(factionId, week.startAt, week.generatedAt).all<WeeklySnapshot>(),
           db.prepare(
             "SELECT run_id AS runId, scheduled_at AS scheduledAt, captured_at AS capturedAt, status, members_json AS membersJson, member_count AS memberCount, battle_stats_member_count AS battleStatsMemberCount, fresh_battle_stats_member_count AS freshBattleStatsMemberCount, personal_stats_fallback_count AS personalStatsFallbackCount, missing_personal_stats_count AS missingPersonalStatsCount FROM faction_tornstats_snapshots WHERE faction_id = ? AND scheduled_at >= ? AND scheduled_at <= ? ORDER BY scheduled_at, captured_at"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, week.startAt, week.endAt).all<Record<string, unknown>>(),
+          ).bind(factionId, week.startAt, week.endAt).all<Record<string, unknown>>(),
           db.prepare(
             "SELECT user_id AS userId, metrics_json AS metricsJson, starting_networth AS startingNetworth, gym_energy AS gymEnergy FROM faction_weekly_member_results WHERE faction_id = ? AND week_start_at = ? AND result_status NOT IN ('incomplete', 'waiting_for_baseline', 'waiting_for_update', 'anomaly')"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, previousWeekStartAt).all<Record<string, unknown>>(),
+          ).bind(factionId, previousWeekStartAt).all<Record<string, unknown>>(),
         ])
         const statSnapshots = statRows.results ?? []
         const gymSnapshots = gymRows.results ?? []
@@ -10803,7 +10804,7 @@ export default {
           },
         }
         return jsonResponse({
-          factionId: NAUGHTY_SOULS_FACTION_ID,
+          factionId: factionId,
           generatedAt: week.generatedAt,
           week,
           selectedMetric,
@@ -10827,7 +10828,7 @@ export default {
             }
           })() : { scheduledAt: week.startAt, statsStatus: "not_scheduled", gymEnergyStatus: "not_scheduled", statsCompletedAt: null, gymEnergyCompletedAt: null, statsCapturedAt: null, gymEnergyCapturedAt: null, statsTimingDeviationSeconds: null, gymEnergyTimingDeviationSeconds: null, statsLate: null, gymEnergyLate: null },
           tornStatsCollection: {
-            status: !(await loadOrganizationCredential(env, NAUGHTY_SOULS_FACTION_ID, "tornstats").catch(() => null)
+            status: !(await loadOrganizationCredential(env, factionId, "tornstats").catch(() => null)
               || env.TORNSTATS_API_KEY?.trim())
               ? "not_configured"
               : latestTornStatsRow
@@ -10854,15 +10855,14 @@ export default {
     if (url.pathname === "/api/faction/rw-rankings" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
-      if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID) {
-        return jsonResponse({ error: "Ranked War rankings are available only to current Naughty Souls members." }, 403, origin)
-      }
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const db = requireDb(env)
       const now = Date.now()
       const forceRefresh = url.searchParams.get("refresh") === "1"
       const cached = await db.prepare(
         "SELECT wars_json AS warsJson, member_count AS memberCount, war_count AS warCount, captured_at AS capturedAt, cache_status AS cacheStatus, last_error AS lastError FROM faction_ranked_war_cache WHERE faction_id = ?"
-      ).bind(NAUGHTY_SOULS_FACTION_ID).first<Record<string, unknown>>()
+      ).bind(factionId).first<Record<string, unknown>>()
       const cachedAt = cached?.capturedAt == null ? NaN : Date.parse(String(cached.capturedAt))
       const cacheAgeMs = Number.isFinite(cachedAt) ? now - cachedAt : Number.POSITIVE_INFINITY
       const cacheFresh = cacheAgeMs < 6 * 60 * 60 * 1000
@@ -10876,18 +10876,19 @@ export default {
         }, 200, origin, { "cache-control": "private, max-age=300" })
       }
 
-      const apiKey = workerServiceTornApiKey(env)
+      const apiKey = await loadOrganizationCredential(env, factionId, "tornstats")
+        ?? (factionId === NAUGHTY_SOULS_FACTION_ID ? env.TORNSTATS_API_KEY?.trim() : "")
       if (!apiKey) {
         if (isRecord(cachedData)) return jsonResponse({
           ...cachedData,
-          cache: { status: "stale", capturedAt: cached?.capturedAt ?? null, warning: "Torn service key is unavailable; showing the last cached war matrix." },
+          cache: { status: "stale", capturedAt: cached?.capturedAt ?? null, warning: "Faction TornStats credential is unavailable; showing the last cached war matrix." },
         }, 200, origin, { "cache-control": "private, max-age=60" })
-        return jsonResponse({ error: "The shared Torn service key is not configured for Ranked War collection." }, 503, origin)
+        return jsonResponse({ error: "A TornStats credential is not configured for this faction." }, 503, origin)
       }
 
       try {
         const client = createTornApiClient(env, apiKey, "faction-ranked-war-rankings")
-        const history = await client.getFactionRankedWars(NAUGHTY_SOULS_FACTION_ID, 20, 0)
+        const history = await client.getFactionRankedWars(factionId, 20, 0)
         const warSummaries = parseRankedWarHistory(history, 20)
         if (!warSummaries.length) throw new Error("Torn returned no ranked-war history for this faction.")
         const reports = []
@@ -10896,7 +10897,7 @@ export default {
           const war = warSummaries[index]
           try {
             const payload = await client.getFactionRankedWarReport(war.warId)
-            const report = parseRankedWarReport(payload, NAUGHTY_SOULS_FACTION_ID, war)
+            const report = parseRankedWarReport(payload, factionId, war)
             if (report) reports.push(report)
             else failedWarIds.push(war.warId)
           } catch {
@@ -10908,7 +10909,7 @@ export default {
         const matrix = buildRankedWarMatrix(reports)
         const capturedAt = new Date().toISOString()
         const result = {
-          factionId: NAUGHTY_SOULS_FACTION_ID,
+          factionId: factionId,
           generatedAt: capturedAt,
           source: "Torn API v2 faction rankedwars + rankedwarreport",
           wars: matrix.wars,
@@ -10924,7 +10925,7 @@ export default {
         const serialized = asJson(result)
         await db.prepare(
           "INSERT INTO faction_ranked_war_cache (faction_id, wars_json, member_count, war_count, captured_at, cache_status, last_error) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(faction_id) DO UPDATE SET wars_json = excluded.wars_json, member_count = excluded.member_count, war_count = excluded.war_count, captured_at = excluded.captured_at, cache_status = excluded.cache_status, last_error = excluded.last_error"
-        ).bind(NAUGHTY_SOULS_FACTION_ID, serialized, matrix.members.length, matrix.wars.length, capturedAt, failedWarIds.length ? "partial" : "complete",
+        ).bind(factionId, serialized, matrix.members.length, matrix.wars.length, capturedAt, failedWarIds.length ? "partial" : "complete",
           failedWarIds.length ? "One or more ranked-war reports could not be collected." : null).run()
         return jsonResponse({
           ...result,
@@ -10941,9 +10942,8 @@ export default {
     if (url.pathname === "/api/faction/weekly-battle-stats" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
-      if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID) {
-        return jsonResponse({ error: "Faction battle-stat rankings are available only to current Naughty Souls members." }, 403, origin)
-      }
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const db = requireDb(env)
       try {
         const now = Date.now()
@@ -10958,13 +10958,13 @@ export default {
         const [memberRows, snapshotRows, runRows] = await Promise.all([
           db.prepare(
             "SELECT user_id AS userId, MAX(member_name) AS name, MAX(position) AS position, MAX(level) AS level FROM faction_membership_intervals WHERE faction_id = ? AND first_seen_at < ? AND (left_observed_at IS NULL OR left_observed_at > ?) GROUP BY user_id ORDER BY name COLLATE NOCASE, user_id"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, weekEndAt, weekStartAt).all<{ userId: string; name: string | null; position: string | null; level: number | null }>(),
+          ).bind(factionId, weekEndAt, weekStartAt).all<{ userId: string; name: string | null; position: string | null; level: number | null }>(),
           db.prepare(
             "SELECT user_id AS userId, boundary_at AS boundaryAt, member_name AS memberName, strength, defense, speed, dexterity, total, spy_type AS spyType, spy_difference AS spyDifference, spy_timestamp_seconds AS spyTimestampSeconds, spy_age_seconds AS spyAgeSeconds, personal_stats_json AS personalStatsJson, personal_stats_timestamp_seconds AS personalStatsTimestampSeconds, personal_stats_count AS personalStatsCount, collected_at AS collectedAt, collection_status AS collectionStatus FROM faction_battle_stat_snapshots WHERE faction_id = ? AND boundary_at >= ? AND boundary_at <= ? ORDER BY boundary_at, user_id"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, previousWeekStartAt, weekEndAt).all<Record<string, unknown>>(),
+          ).bind(factionId, previousWeekStartAt, weekEndAt).all<Record<string, unknown>>(),
           db.prepare(
             "SELECT boundary_at AS boundaryAt, status, available_count AS availableCount, partial_count AS partialCount, unavailable_count AS unavailableCount, next_index AS nextIndex, json_array_length(target_user_ids_json) AS targetCount, completed_at AS completedAt, last_error AS lastError FROM faction_battle_stats_collection_runs WHERE faction_id = ? AND boundary_at IN (?, ?) ORDER BY boundary_at"
-          ).bind(NAUGHTY_SOULS_FACTION_ID, weekStartAt, weekEndAt).all<Record<string, unknown>>(),
+          ).bind(factionId, weekStartAt, weekEndAt).all<Record<string, unknown>>(),
         ])
         const snapshotsByUser = new Map<string, Record<string, unknown>[]>()
         for (const row of snapshotRows.results ?? []) {
@@ -11144,7 +11144,7 @@ export default {
           if (stat.weeklyChange !== null) labelCoverage.set(stat.label, (labelCoverage.get(stat.label) ?? 0) + 1)
         }
         return jsonResponse({
-          factionId: NAUGHTY_SOULS_FACTION_ID,
+          factionId: factionId,
           generatedAt: new Date(now).toISOString(),
           week: {
             startAt: weekStartAt,
@@ -11181,30 +11181,29 @@ export default {
     if (url.pathname === "/api/faction/performance" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
-      if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID) {
-        return jsonResponse({ error: "Faction performance is available only to current Naughty Souls members." }, 403, origin)
-      }
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const db = requireDb(env)
       try {
         const [collectionRows, rosterHeader, rosterRows, statRows, gymRows, privateLiveRows] = await Promise.all([
           db.prepare(
             "SELECT collection_kind AS collectionKind, last_success_at AS lastSuccessAt, last_run_id AS lastRunId, last_error AS lastError, updated_at AS updatedAt FROM faction_performance_collection_state WHERE faction_id = ? ORDER BY collection_kind",
-          ).bind(NAUGHTY_SOULS_FACTION_ID).all<Record<string, unknown>>(),
+          ).bind(factionId).all<Record<string, unknown>>(),
           db.prepare(
             "SELECT s.run_id AS runId, s.captured_at AS capturedAt, s.scheduled_at AS scheduledAt, s.member_count AS memberCount FROM faction_roster_snapshots s JOIN faction_performance_collection_runs c ON c.run_id = s.run_id AND c.status = 'completed' WHERE s.faction_id = ? ORDER BY s.captured_at DESC LIMIT 1",
-          ).bind(NAUGHTY_SOULS_FACTION_ID).first<Record<string, unknown>>(),
+          ).bind(factionId).first<Record<string, unknown>>(),
           db.prepare(
             "SELECT m.user_id AS userId, m.name, m.position, m.level, m.days_in_faction AS daysInFaction, m.captured_at AS rosterCapturedAt, m.last_action_status AS lastActionStatus, m.last_action_timestamp AS lastActionTimestamp, m.last_action_relative AS lastActionRelative, m.status_description AS statusDescription, m.status_details AS statusDetails, m.status_state AS statusState, m.status_until AS statusUntil, m.status_color AS statusColor, m.is_revivable AS isRevivable, m.revive_setting AS reviveSetting, m.is_on_wall AS isOnWall, m.is_in_oc AS isInOc, m.has_early_discharge AS hasEarlyDischarge FROM faction_member_roster_snapshots m JOIN faction_roster_snapshots r ON r.run_id = m.run_id JOIN faction_performance_collection_runs c ON c.run_id = r.run_id AND c.status = 'completed' WHERE r.faction_id = ? AND r.run_id = (SELECT s.run_id FROM faction_roster_snapshots s JOIN faction_performance_collection_runs cr ON cr.run_id = s.run_id AND cr.status = 'completed' WHERE s.faction_id = ? ORDER BY s.captured_at DESC LIMIT 1) ORDER BY m.name COLLATE NOCASE, m.user_id",
-          ).bind(NAUGHTY_SOULS_FACTION_ID, NAUGHTY_SOULS_FACTION_ID).all<Record<string, unknown>>(),
+          ).bind(factionId, factionId).all<Record<string, unknown>>(),
           db.prepare(
             "SELECT s.user_id AS userId, s.captured_at AS statsCapturedAt, s.collection_status AS statsCollectionStatus, s.xantaken, s.lsdtaken, s.drugsused, s.overdosed, s.alcoholused, s.boostersused, s.energydrinkused, s.refills, s.statenhancersused, s.networth, s.cantaken, s.exttaken, s.kettaken, s.opitaken, s.shrtaken, s.spetaken, s.pcptaken, s.victaken, s.missing_metrics_json AS missingMetricsJson FROM faction_member_stat_snapshots s WHERE s.faction_id = ? AND NOT EXISTS (SELECT 1 FROM faction_member_stat_snapshots newer WHERE newer.faction_id = s.faction_id AND newer.user_id = s.user_id AND (newer.captured_at > s.captured_at OR (newer.captured_at = s.captured_at AND newer.snapshot_id > s.snapshot_id)))",
-          ).bind(NAUGHTY_SOULS_FACTION_ID).all<Record<string, unknown>>(),
+          ).bind(factionId).all<Record<string, unknown>>(),
           db.prepare(
             "SELECT g.user_id AS userId, g.captured_at AS gymEnergyCapturedAt, g.gym_energy_total AS gymEnergyTotal, g.in_faction AS gymEnergyInFaction, g.collection_status AS gymEnergyCollectionStatus FROM faction_gym_energy_snapshots g WHERE g.faction_id = ? AND NOT EXISTS (SELECT 1 FROM faction_gym_energy_snapshots newer WHERE newer.faction_id = g.faction_id AND newer.user_id = g.user_id AND (newer.captured_at > g.captured_at OR (newer.captured_at = g.captured_at AND newer.snapshot_id > g.snapshot_id)))",
-          ).bind(NAUGHTY_SOULS_FACTION_ID).all<Record<string, unknown>>(),
+          ).bind(factionId).all<Record<string, unknown>>(),
           db.prepare(
             "SELECT s.player_id AS userId, s.captured_at AS privateCapturedAt, s.bars_json AS barsJson, s.cooldowns_json AS cooldownsJson, s.networth_json AS networthJson, s.source_timestamps_json AS sourceTimestampsJson, k.include_networth AS includeNetworth, k.last_error AS lastError, COALESCE(pc.private_data_visibility, 'self') AS privateDataVisibility FROM faction_member_private_live_snapshots s JOIN member_private_live_keys k ON k.player_id = s.player_id AND k.faction_id = s.faction_id AND k.share_with_faction = 1 LEFT JOIN dashboard_member_status st ON st.player_id = s.player_id LEFT JOIN portal_user_consents pc ON pc.player_id = s.player_id WHERE s.faction_id = ? AND st.disabled_at IS NULL",
-          ).bind(NAUGHTY_SOULS_FACTION_ID).all<Record<string, unknown>>(),
+          ).bind(factionId).all<Record<string, unknown>>(),
         ])
         const statsByUser = new Map((statRows.results ?? []).map((row) => [String(row.userId), row]))
         const gymByUser = new Map((gymRows.results ?? []).map((row) => [String(row.userId), row]))
@@ -11255,7 +11254,7 @@ export default {
           updatedAt: String(row.updatedAt ?? ""),
         }))
         return jsonResponse({
-          factionId: NAUGHTY_SOULS_FACTION_ID,
+          factionId: factionId,
           generatedAt: new Date().toISOString(),
           roster: rosterHeader ?? null,
           collection,
@@ -11271,18 +11270,17 @@ export default {
     if (url.pathname === "/api/faction/stats" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
-      if (session.faction_id !== NAUGHTY_SOULS_FACTION_ID) {
-        return jsonResponse({ error: "Faction stats are available only to current Naughty Souls members." }, 403, origin)
-      }
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const db = requireDb(env)
       try {
         const [snapshot, state] = await Promise.all([
           db.prepare(
             "SELECT run_id AS runId, captured_at AS capturedAt, scheduled_at AS scheduledAt, collection_status AS status, stats_json AS statsJson, missing_stat_names_json AS missingStatNamesJson, unexpected_stat_names_json AS unexpectedStatNamesJson, returned_stat_count AS returnedStatCount FROM faction_stats_snapshots WHERE faction_id = ? ORDER BY captured_at DESC, snapshot_id DESC LIMIT 1"
-          ).bind(NAUGHTY_SOULS_FACTION_ID).first<Record<string, unknown>>(),
+          ).bind(factionId).first<Record<string, unknown>>(),
           db.prepare(
             "SELECT last_success_at AS lastSuccessAt, last_run_id AS lastRunId, last_error AS lastError, updated_at AS updatedAt FROM faction_stats_collection_state WHERE faction_id = ?"
-          ).bind(NAUGHTY_SOULS_FACTION_ID).first<Record<string, unknown>>(),
+          ).bind(factionId).first<Record<string, unknown>>(),
         ])
         const stats = snapshot ? filterCurrentFactionStats(parseStoredJson(snapshot.statsJson)) : []
         const deprecatedNames = new Set<string>(DEPRECATED_FACTION_STAT_NAMES)
@@ -11290,7 +11288,7 @@ export default {
           ? value.filter((name): name is string => typeof name === "string" && !deprecatedNames.has(name))
           : []
         return jsonResponse({
-          factionId: NAUGHTY_SOULS_FACTION_ID,
+          factionId: factionId,
           generatedAt: new Date().toISOString(),
           snapshot: snapshot ? {
             runId: String(snapshot.runId),
