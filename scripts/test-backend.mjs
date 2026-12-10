@@ -1804,6 +1804,9 @@ try {
         return {
           bind(...args) { values = args; return this },
           async first() {
+            if (normalized.startsWith("select 1 as active from organization_factions f join organizations o")) {
+              return String(values[0]) === "8317" ? { active: 1 } : null
+            }
             if (normalized.includes("from sessions s join players p")) {
               const session = sessions.get(String(values[0]))
               if (!session || session.expires_at <= Number(values[1])) return null
