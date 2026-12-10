@@ -14,6 +14,20 @@
 - Member company data, private-live snapshots, gym-training history, Halloween logs, and Christmas Town logs are keyed by member identity and are intentionally member-owned. They must not be copied into an organization-wide pool or exposed merely because the member belongs to a faction.
 - The authenticated player row stores the member's current `faction_id`. Torn membership is singular at a point in time; sister-faction organization membership and organization administrator roles remain distinct concepts.
 
+## Additional P1 implementation in the follow-up branch
+
+The follow-up branch extends tenant isolation for the company-directory module:
+
+- The director-directory sync now accepts an explicit faction ID for its roster cache, completion state, and ranking snapshot.
+- The `/api/faction/directors` and `/api/faction/compare` endpoints derive scope from the authenticated member's current faction and require an active organization registration.
+- Directory refresh uses that faction's encrypted organization Torn credential; the legacy Worker service key remains a fallback only for faction 8317.
+- Director history now carries faction lineage. Migration `0046_faction_director_tenant_lineage.sql` backfills only rows whose player/company relationship is still proven by the existing directory cache. Ambiguous history remains unassigned instead of being guessed.
+- Weekly star-count history now uses a composite `faction_id + week_key + star_rating` key. The legacy rows are safely attributed to faction 8317 because the old collector sourced them exclusively from that faction's directory cache.
+- The membership revalidation sweep now considers all active organization factions. When a member leaves a non-legacy tenant, cleanup removes only that tenant's Private Live credential/snapshots and directory cache row; it preserves the member's portal session, login key, company history, training history, and personal event logs. Existing Naughty Souls departure behavior remains unchanged.
+- Added regression coverage for tenant-scoped directory queries, migration lineage, the route gate, and non-destructive departure cleanup.
+
+This enables the directory/compare module for registered tenants only. It does **not** yet remove the global tenant feature gate for the remaining faction modules.
+
 ## Confirmed issue fixed in this branch
 
 ### Daily snapshot cache readiness was hard-coded to faction 8317
