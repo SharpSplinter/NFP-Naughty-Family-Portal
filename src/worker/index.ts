@@ -4402,6 +4402,9 @@ async function enqueueHalloweenLiveSnapshot(env: WorkerEnv, eventYear: number, p
 async function enqueueScheduledHalloweenSnapshots(env: WorkerEnv, scheduledTime: number): Promise<number> {
   if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return 0
   const db = requireDb(env)
+  const factionIds = await loadActiveOrganizationFactionIds(env)
+  if (!factionIds.length) return 0
+  const factionPlaceholders = factionIds.map(() => "?").join(", ")
   const candidates = await db.prepare(
     `WITH params AS (
        SELECT ? AS now_ms
@@ -4438,7 +4441,7 @@ async function enqueueScheduledHalloweenSnapshots(env: WorkerEnv, scheduledTime:
        LEFT JOIN dashboard_member_status st ON st.player_id = p.player_id
        CROSS JOIN params
        WHERE e.live_collection_enabled = 1
-         AND p.faction_id = ?
+         AND p.faction_id IN (${factionPlaceholders})
          AND st.disabled_at IS NULL
      ),
      member_buckets AS (
@@ -4496,7 +4499,7 @@ async function enqueueScheduledHalloweenSnapshots(env: WorkerEnv, scheduledTime:
      FROM scheduled_candidates
      WHERE snapshot_kind IS NOT NULL
      ORDER BY event_year, member_start_ms, player_id`,
-  ).bind(scheduledTime, NAUGHTY_SOULS_FACTION_ID).all<{
+  ).bind(scheduledTime, ...factionIds).all<{
     eventYear: number
     playerId: string
     snapshotKind: "opening" | "periodic" | "closing"
