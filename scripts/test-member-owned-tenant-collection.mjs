@@ -25,11 +25,21 @@ const live = worker.slice(liveStart, liveEnd);
 assert.match(live, /isActiveOrganizationFaction\(env, factionId\)/, "live Halloween snapshots must validate an active registered faction");
 
 for (const route of ["/api/me/christmas-town/key", "/api/me/gym-training/key"]) {
-  const routeStart = worker.indexOf(`url.pathname === "${route}"`);
-  assert.ok(routeStart >= 0, `${route} must exist`);
+  const routeStart = worker.indexOf(`url.pathname === "${route}" && request.method === "POST"`);
+  assert.ok(routeStart >= 0, `${route} POST handler must exist`);
   const routeEnd = worker.indexOf('if (url.pathname === "/api/', routeStart + 1);
   const source = worker.slice(routeStart, routeEnd < 0 ? worker.length : routeEnd);
-  assert.match(source, /isActiveOrganizationFaction\(env, factionId\)/, `${route} must validate active organization membership`);
+  assert.match(source, /isActiveOrganizationFaction\\(env, factionId\\)/, `${route} must validate active organization membership before saving the key`);
 }
+
+// Scheduled directory refreshes must enumerate active tenants, persist faction scope,
+// and carry the same faction ID through every queued continuation and retry.
+assert.match(worker, /async function loadActiveOrganizationFactionIds/);
+assert.match(worker, /Promise\.allSettled\(factionIds\.map\(async \(factionId\)/);
+assert.match(worker, /startScheduledWeeklyFactionDirectoryRefresh\(env, startedAt, runId, factionId\)/);
+assert.match(worker, /factionId,\s*automationRunId,/);
+assert.match(worker, /loadFactionDirectoryApiKey\(env, payload\.factionId\)/);
+assert.match(worker, /retryChunk, payload\.factionId/);
+assert.match(worker, /WHERE faction_id = \?\"\)\s*\.bind\(now, payload\.factionId\)/);
 
 console.log("Member-owned seasonal and gym collection tenant checks passed.");
