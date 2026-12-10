@@ -21,7 +21,7 @@ const metrics = summaryMetricValues(currentPoint, [], {
 
 assert.equal(metrics.dailyProfit, 30_090_542, "complete saved expenses take precedence over the potentially stale Torn-reported profit");
 assert.equal(metrics.dailyProfitSource, "calculated");
-assert.equal(metrics.reportedDailyProfit, 57_573_280);
+assert.equal(metrics.reportedDailyProfit, 57_573_280, "the reported figure is retained separately from calculated profit");
 assert.equal(metrics.profitReconciliationDelta, 27_482_738);
 
 const message = buildDailySummaryMessage({
@@ -54,6 +54,7 @@ const reconstructed = summaryMetricValues({
   dailyProfitSource: "reconstructed",
 }, [], { companyId: "10001", companyType: "Test Company", companyTypeId: 1 });
 assert.equal(reconstructed.dailyProfit, 650);
-assert.equal(reconstructed.dailyProfitSource, "reconstructed");
+assert.equal(reconstructed.dailyProfitSource, "calculated", "a complete cost-based value is labelled calculated even when Torn omitted its reported profit");
+assert.equal(reconstructed.reportedDailyProfit, null, "a reconstructed value must never be presented as Torn-reported profit");
 
 console.log("Discord daily-profit reconciliation tests passed.");
