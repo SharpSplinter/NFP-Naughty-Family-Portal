@@ -92,11 +92,11 @@ export function cacheableDailySnapshotTables(sql: string): string[] | null {
 }
 
 function dailySnapshotFactionId(sql: string, bindings: D1Value[]): string | null {
-  const match = /\\bfaction_id\\s*=\\s*\\?/i.exec(sql)
+  const match = /\bfaction_id\\s*=\\s*\?/i.exec(sql)
   if (!match) return null
-  const parameterIndex = (sql.slice(0, match.index).match(/\\?/g) ?? []).length
+  const parameterIndex = (sql.slice(0, match.index).match(/\?/g) ?? []).length
   const value = bindings[parameterIndex]
-  if ((typeof value !== "string" && typeof value !== "number") || !/^[1-9]\\d*$/.test(String(value))) return null
+  if ((typeof value !== "string" && typeof value !== "number") || !/^[1-9]\d*$/.test(String(value))) return null
   return String(value)
 }
 
