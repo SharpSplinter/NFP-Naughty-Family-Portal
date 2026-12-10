@@ -4161,7 +4161,7 @@ async function enqueueGymTrainingHistoryAfterBattleStatsChange(
   for (const row of rows) {
     let record: unknown = null
     try { record = JSON.parse(row.logJson) as unknown } catch { continue }
-    const parsed = parseGymHistoryLog({ title: row.title || "Gym training", record })
+    const parsed = parseGymHistoryLog({ title: row.title || "Gym training", record: isRecord(record) ? record : {} })
     if (parsed.stat && parsed.statAfter !== null && !latestAfterByStat.has(parsed.stat)) {
       latestAfterByStat.set(parsed.stat, parsed.statAfter)
     }
