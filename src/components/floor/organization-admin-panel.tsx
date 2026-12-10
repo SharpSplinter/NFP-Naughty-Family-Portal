@@ -301,7 +301,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
 
   if (loading && !context) {
     return <section className={embedded ? "admin-section-stack" : "admin-console"}>
-      <div className="empty-state">Loading organization administrationâ¦</div>
+      <div className="empty-state">Loading organization administration…</div>
     </section>
   }
 
@@ -317,12 +317,12 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
       {error && <div className="error-banner" role="alert">{error}</div>}
       {notice && <p className="admin-notice" role="status">{notice}</p>}
       <section className="panel admin-subpanel">
-        <div className="panel-heading"><div><h3>{context.currentFaction.factionName}</h3><p>Faction ID {context.currentFaction.factionId} Â· Signed in as {playerName || context.currentFaction.signedInPlayerName} Â· Torn ID {playerId}</p></div></div>
+        <div className="panel-heading"><div><h3>{context.currentFaction.factionName}</h3><p>Faction ID {context.currentFaction.factionId} · Signed in as {playerName || context.currentFaction.signedInPlayerName} · Torn ID {playerId}</p></div></div>
         <form className="admin-form-grid" onSubmit={bootstrapOrganization}>
           <label className="admin-field-label">Faction or alliance name<input value={organizationName} onChange={(event) => setOrganizationName(event.target.value)} maxLength={80} placeholder={context.currentFaction.factionName} required /></label>
           <label className="admin-field-label">Organization type<select value={organizationType} onChange={(event) => setOrganizationType(event.target.value as "faction" | "alliance")}><option value="faction">Single faction (can add sister factions later)</option><option value="alliance">Alliance</option></select></label>
-          <p className="field-hint">No API key is displayed or returned by this setup. The server checks your saved member keyâs Torn key-info permissions and confirms that it still belongs to this faction. A Leader title is not required when the key has faction API access. You can add separate server-side Torn and TornStats keys after initialization.</p>
-          <button type="submit" className="primary-button" disabled={saving || !organizationName.trim()}>{saving ? "Verifying faction leadershipâ¦" : "Initialize organization"}</button>
+          <p className="field-hint">No API key is displayed or returned by this setup. The server checks your saved member key’s Torn key-info permissions and confirms that it still belongs to this faction. A Leader title is not required when the key has faction API access. You can add separate server-side Torn and TornStats keys after initialization.</p>
+          <button type="submit" className="primary-button" disabled={saving || !organizationName.trim()}>{saving ? "Verifying faction leadership…" : "Initialize organization"}</button>
         </form>
       </section>
     </section>
@@ -330,18 +330,18 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
 
   return <section className={embedded ? "admin-section-stack" : "admin-console"}>
     <div className="admin-section-heading">
-      <div><h2>Organization administration</h2><p>{context?.organization?.organizationName} Â· {context?.organization?.organizationType === "alliance" ? "Alliance workspace" : "Faction workspace"} Â· {context?.role?.replaceAll("_", " ") || "Member"}</p></div>
-      <button type="button" className="secondary-button" onClick={() => void loadContext()} disabled={loading}>Refresh organization â»</button>
+      <div><h2>Organization administration</h2><p>{context?.organization?.organizationName} · {context?.organization?.organizationType === "alliance" ? "Alliance workspace" : "Faction workspace"} · {context?.role?.replaceAll("_", " ") || "Member"}</p></div>
+      <button type="button" className="secondary-button" onClick={() => void loadContext()} disabled={loading}>Refresh organization ↻</button>
     </div>
     {error && <div className="error-banner" role="alert">{error}</div>}
     {notice && <p className="admin-notice" role="status">{notice}</p>}
     <nav className="admin-tabs" aria-label="Organization administration sections">
       {([
-        ["overview", "Overview", "â«"],
-        ["factions", "Factions & Sisters", "â"],
-        ["integrations", "API Connections", "â"],
-        ["members", "Admins & Roles", "â"],
-        ["features", "Portal Features", "â¦"],
+        ["overview", "Overview", "◫"],
+        ["factions", "Factions & Sisters", "♜"],
+        ["integrations", "API Connections", "⌁"],
+        ["members", "Admins & Roles", "♛"],
+        ["features", "Portal Features", "▦"],
       ] as Array<[OrganizationTab, string, string]>).map(([key, label, icon]) =>
         <button key={key} type="button" aria-current={tab === key ? "page" : undefined} className={tab === key ? "admin-tab active" : "admin-tab"} onClick={() => setTab(key)}>
           <span aria-hidden="true">{icon}</span>{label}
@@ -353,11 +353,11 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
       <div className="admin-metric-grid">
         <article className="admin-metric-card"><small>FACTIONS</small><strong>{context?.factions.length ?? 0}</strong></article>
         <article className="admin-metric-card"><small>ORGANIZATION ADMINS</small><strong>{context?.administrators.length ?? 0}</strong></article>
-        <article className="admin-metric-card"><small>YOUR ACTIVE FACTION</small><strong>{context?.currentFaction.factionId ?? "â"}</strong></article>
+        <article className="admin-metric-card"><small>YOUR ACTIVE FACTION</small><strong>{context?.currentFaction.factionId ?? "—"}</strong></article>
         <article className="admin-metric-card"><small>YOUR ROLE</small><strong>{context?.role?.replaceAll("_", " ") ?? "Member"}</strong></article>
       </div>
       <section className="panel admin-subpanel">
-        <div className="panel-heading"><div><h3>{context?.organization?.organizationName}</h3><p>{context?.organization?.organizationId} Â· Primary faction and sister factions share one organization boundary.</p></div><OrganizationStatus value={context?.organization?.organizationType || "faction"} /></div>
+        <div className="panel-heading"><div><h3>{context?.organization?.organizationName}</h3><p>{context?.organization?.organizationId} · Primary faction and sister factions share one organization boundary.</p></div><OrganizationStatus value={context?.organization?.organizationType || "faction"} /></div>
         <p className="field-hint">Organization admins can manage faction membership, configure server-owned API integrations, and view feature readiness. Global platform administration remains separate and is not granted by an organization role.</p>
       </section>
     </div>}
@@ -384,7 +384,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
           <label className="admin-field-label">Sister faction ID<input inputMode="numeric" value={sisterFactionId} onChange={(event) => setSisterFactionId(event.target.value.replace(/\D/g, ""))} placeholder="Faction ID" required /></label>
           <label className="admin-field-label">Torn API key owned by a faction API-authorized member<input type="password" autoComplete="off" value={sisterFactionKey} onChange={(event) => setSisterFactionKey(event.target.value)} placeholder="Key owned by a member with faction API access" required /></label>
           <p className="field-hint">The key is used only for server-side validation and is stored encrypted as the target faction's Torn integration credential. It is never returned to the browser or logged.</p>
-          <button type="submit" className="primary-button" disabled={saving || !sisterFactionId.trim() || !sisterFactionKey.trim()}>{saving ? "Validating factionâ¦" : "Verify & link sister faction"}</button>
+          <button type="submit" className="primary-button" disabled={saving || !sisterFactionId.trim() || !sisterFactionKey.trim()}>{saving ? "Validating faction…" : "Verify & link sister faction"}</button>
         </form>
       </section>
     </div>}
@@ -392,13 +392,13 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
     {tab === "integrations" && <div className="admin-section-stack">
       <section className="panel admin-subpanel">
         <div className="panel-heading"><div><h3>Faction integration credentials</h3><p>Choose the faction whose server-side Torn and TornStats credentials you want to configure.</p></div></div>
-        <label className="admin-field-label">Faction<select value={activeFaction?.factionId ?? ""} onChange={(event) => setSelectedFactionId(event.target.value)}>{(context?.factions ?? []).map((faction) => <option key={faction.factionId} value={faction.factionId}>{faction.factionName} Â· #{faction.factionId}</option>)}</select></label>
+        <label className="admin-field-label">Faction<select value={activeFaction?.factionId ?? ""} onChange={(event) => setSelectedFactionId(event.target.value)}>{(context?.factions ?? []).map((faction) => <option key={faction.factionId} value={faction.factionId}>{faction.factionName} · #{faction.factionId}</option>)}</select></label>
         <div className="admin-metric-grid">
           {(["torn", "tornstats"] as const).map((provider) => {
             const saved = credentials.find((item) => item.provider === provider)
             return <article className="admin-metric-card" key={provider}>
               <small>{provider === "torn" ? "TORN API" : "TORNSTATS"}</small>
-              <strong>{saved ? "â¢â¢â¢â¢ " + saved.lastFour : "Not configured"}</strong>
+              <strong>{saved ? "•••• " + saved.lastFour : "Not configured"}</strong>
               <OrganizationStatus value={saved?.validationStatus ?? "not_configured"} />
               {saved?.inheritedFromFactionId
                 ? <small>Using the alliance Main Faction Donor Key from faction #{saved.inheritedFromFactionId}. TornStats must have this sister faction connected to the Main Faction.</small>
@@ -419,7 +419,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
             : context?.organization?.organizationType === "alliance"
               ? "The key is checked against the selected faction's spy/faction response and stored encrypted. If this is a sister faction, the Main Faction Donor Key is reused automatically when TornStats has the Main/Sister Faction alliance configured; otherwise save a separate key for this faction."
               : "The TornStats key is checked against the selected faction's spy/faction response, then stored encrypted for server-side collection."}</p>
-          <button type="submit" className="primary-button" disabled={saving || !activeFaction || !context?.canManage || !credentialValue.trim()}>{saving ? "Validating & encryptingâ¦" : "Validate & save " + (credentialProvider === "torn" ? "Torn API" : "TornStats") + " key"}</button>
+          <button type="submit" className="primary-button" disabled={saving || !activeFaction || !context?.canManage || !credentialValue.trim()}>{saving ? "Validating & encrypting…" : "Validate & save " + (credentialProvider === "torn" ? "Torn API" : "TornStats") + " key"}</button>
         </form>
       </section>
     </div>}
@@ -434,10 +434,10 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
         <div className="table-scroll" tabIndex={0} role="region" aria-label="Organization administrators">
           <table className="admin-table"><thead><tr><th>PLAYER</th><th>ROLE</th><th>GRANTED</th><th>GRANTED BY</th><th>ACTION</th></tr></thead><tbody>
             {members.map((member) => <tr key={member.playerId}>
-              <td><strong>{member.playerName}</strong><small>#{member.playerId} Â· Faction {member.factionId || "unknown"}</small></td>
+              <td><strong>{member.playerName}</strong><small>#{member.playerId} · Faction {member.factionId || "unknown"}</small></td>
               <td>{member.role}</td>
               <td>{formatOrganizationDate(member.grantedAt)}</td>
-              <td>{member.grantedByName || "â"}</td>
+              <td>{member.grantedByName || "—"}</td>
               <td>{member.role === "admin" ? <button type="button" className="text-button danger-text" disabled={saving || !context?.canManage} onClick={() => void revokeAdministrator(member)}>Revoke</button> : <span className="field-hint">Owner</span>}</td>
             </tr>)}
           </tbody></table>
@@ -448,7 +448,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
     {tab === "features" && <div className="admin-section-stack">
       <div className="admin-section-heading">
         <div><h3>Portal feature inventory</h3><p>Feature availability, tenant boundaries, personal-data ownership, and planned work across the entire portal.</p></div>
-        <button type="button" className="secondary-button" onClick={() => void loadContext()} disabled={loading}>Refresh feature status â»</button>
+        <button type="button" className="secondary-button" onClick={() => void loadContext()} disabled={loading}>Refresh feature status ↻</button>
       </div>
       <PortalFeatureCatalog signals={context?.featureHealth} />
     </div>}
