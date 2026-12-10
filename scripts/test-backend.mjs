@@ -604,7 +604,7 @@ try {
     assert.equal(isGlobalRankSnapshotCurrent("2026-11-24", null), true)
   })
 
-  await test("weekly star-income buffers use the third-lowest eligible income and exclude nonzero-star zero-income companies", () => {
+  await test("legacy star-income pages merge safely while progress uses exact rank-band boundaries", () => {
     const pageA = buildGlobalStarIncomeBuffers([
       {companyTypeId:28,companyType:"Oil Rig",starRating:0,weeklyIncome:0},
       {companyTypeId:28,companyType:"Oil Rig",starRating:0,weeklyIncome:0},
@@ -640,15 +640,15 @@ try {
       [28,12,350,500,450,4,[350,400,450]],
     ])
     assert.deepEqual(resolveStarIncomeProgress(merged,28,"Oil Rig",10,150),{
-      nextStarRating:12,nextStarIncome:450,nextStarGap:300,nextStarCompanyCount:4,
+      nextStarRating:12,nextStarIncome:350,nextStarGap:200,nextStarCompanyCount:4,
       previousStarRating:8,previousStarIncome:120,previousStarGap:30,previousStarCompanyCount:3,
     })
     assert.deepEqual(resolveStarIncomeProgress(merged,28,"Oil Rig",12,500),{
       nextStarRating:null,nextStarIncome:null,nextStarGap:null,nextStarCompanyCount:null,
-      previousStarRating:10,previousStarIncome:220,previousStarGap:280,previousStarCompanyCount:5,
+      previousStarRating:10,previousStarIncome:250,previousStarGap:250,previousStarCompanyCount:5,
     })
     assert.deepEqual(resolveStarIncomeProgress(merged,5,"Television Network",8,100),{
-      nextStarRating:9,nextStarIncome:null,nextStarGap:null,nextStarCompanyCount:1,
+      nextStarRating:9,nextStarIncome:75,nextStarGap:0,nextStarCompanyCount:1,
       previousStarRating:null,previousStarIncome:null,previousStarGap:null,previousStarCompanyCount:null,
     })
     assert.deepEqual(resolveStarIncomeProgress(merged,999,"Unknown",10,150),{
@@ -5788,7 +5788,9 @@ try {
     const safetyMigration = readFileSync(join(root, "migrations/auth/0044_third_lowest_star_income_buffer.sql"), "utf8")
     assert.match(workerSource, /INSERT INTO global_star_income_buffers/)
     assert.match(workerSource, /third_lowest_weekly_income/)
-    assert.match(dailyCaptureBody, /row\.thirdLowestWeeklyIncome/)
+    assert.equal(dailyCaptureBody.includes("row.thirdLowestWeeklyIncome"), false)
+    assert.match(dailyCaptureBody, /row.maxWeeklyIncome, null, row.companyCount/)
+    assert.match(dailyCaptureBody, /buildRankedGlobalStarIncomeBuffers/)
     assert.match(dailyCaptureBody, /third_lowest_weekly_income/)
     assert.match(workerSource, /INSERT INTO global_star_income_buffer_snapshots/)
     assert.match(workerSource, /companyIds: pageCompanyIds, buffers: buildGlobalStarIncomeBuffers\(pageInputs\)/)

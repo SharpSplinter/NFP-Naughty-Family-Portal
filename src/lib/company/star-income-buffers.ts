@@ -65,6 +65,56 @@ export function buildGlobalStarIncomeBuffers(rows: readonly GlobalStarIncomeBuff
     }
   }
   return Array.from(grouped.values()).sort((a, b) => a.companyTypeId - b.companyTypeId || a.starRating - b.starRating)
+}/**
+ * Build the daily rank-based star bands from the complete Company/Snapshot CSV.
+ * The observed star population defines each band's capacity; weekly income
+ * across every star level defines which companies occupy those positions.
+ * This function must receive the complete snapshot, never an individual page.
+ */
+export function buildRankedGlobalStarIncomeBuffers(rows: readonly GlobalStarIncomeBufferInput[]): GlobalStarIncomeBufferPage[] {
+  const byType = new Map<number, { companyType: string; companies: GlobalStarIncomeBufferInput[]; countsByStar: Map<number, number> }>()
+  for (const row of rows) {
+    if (!Number.isSafeInteger(row.companyTypeId) || row.companyTypeId <= 0 || row.starRating === null ||
+      !Number.isInteger(row.starRating) || row.starRating < 0 || row.starRating > 10 || row.weeklyIncome === null ||
+      !Number.isFinite(row.weeklyIncome)) {
+      throw new Error("The daily star-band calculation requires a valid company type, 0-10 star rating, and weekly income for every CSV company.")
+    }
+    const group = byType.get(row.companyTypeId) ?? {
+      companyType: row.companyType.trim() || "Unknown",
+      companies: [],
+      countsByStar: new Map<number, number>(),
+    }
+    group.companies.push(row)
+    group.countsByStar.set(row.starRating, (group.countsByStar.get(row.starRating) ?? 0) + 1)
+    byType.set(row.companyTypeId, group)
+  }
+
+  const result: GlobalStarIncomeBufferPage[] = []
+  for (const [companyTypeId, group] of byType) {
+    // Current stars determine slot counts only. All companies compete together.
+    const ordered = group.companies.slice().sort((a, b) => Number(b.weeklyIncome) - Number(a.weeklyIncome))
+    let offset = 0
+    for (const starRating of Array.from(group.countsByStar.keys()).sort((a, b) => b - a)) {
+      const companyCount = group.countsByStar.get(starRating) ?? 0
+      const band = ordered.slice(offset, offset + companyCount)
+      if (band.length !== companyCount) throw new Error("The global company-type income ranking did not fill every star-level position.")
+      const incomes = band.map((company) => Number(company.weeklyIncome))
+      const lowestWeeklyIncomes = incomes.slice().sort((a, b) => a - b).slice(0, 3)
+      result.push({
+        companyTypeId,
+        companyType: group.companyType,
+        starRating,
+        minWeeklyIncome: incomes[incomes.length - 1],
+        maxWeeklyIncome: incomes[0],
+        thirdLowestWeeklyIncome: thirdLowest(lowestWeeklyIncomes),
+        companyCount,
+        lowestWeeklyIncomes,
+      })
+      offset += companyCount
+    }
+    if (offset !== ordered.length) throw new Error("The global company-type star-level counts did not cover every ranked company.")
+  }
+  return result.sort((a, b) => a.companyTypeId - b.companyTypeId || b.starRating - a.starRating)
 }
 
 /** Merge page-local aggregates while retaining the globally lowest three eligible incomes. */
@@ -107,8 +157,10 @@ export function resolveStarIncomeProgress(buffers: readonly GlobalStarIncomeBuff
   const next = matching.filter(row => row.starRating > starRating).sort((a, b) => a.starRating - b.starRating)[0] ?? null
   const previous = matching.filter(row => row.starRating < starRating).sort((a, b) => b.starRating - a.starRating)[0] ?? null
   const income = typeof weeklyIncome === "number" && Number.isFinite(weeklyIncome) ? weeklyIncome : null
-  const nextIncome = next?.thirdLowestWeeklyIncome ?? null
-  const previousIncome = previous?.thirdLowestWeeklyIncome ?? null
+  // Exact rank-band boundaries: lowest income in the next band and highest
+  // income in the previous band. No third-lowest proxy or observed-star bucket.
+  const nextIncome = next?.minWeeklyIncome ?? null
+  const previousIncome = previous?.maxWeeklyIncome ?? null
   return {
     nextStarRating: next?.starRating ?? null,
     nextStarIncome: nextIncome,

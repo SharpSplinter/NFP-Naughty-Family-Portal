@@ -58,7 +58,7 @@ import { weeklyFactionReportingDay } from "./weekly-faction-snapshot"
 import { withRollingWeeklyProfit, type DailyProfitHistoryPoint } from "./company-history"
 import { buildFactionCompanyRankSnapshots, isFactionDirectorySnapshotEligible, type FactionDirectorRankingInput } from "./ranking-snapshots"
 import { assertCompanySnapshotCompleteness, companySnapshotReportingDay, parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } from "./company-snapshot"
-import { buildGlobalStarIncomeBuffers, type GlobalStarIncomeBuffer, type GlobalStarIncomeBufferInput, type GlobalStarIncomeBufferPage } from "../lib/company/star-income-buffers"
+import { buildGlobalStarIncomeBuffers, buildRankedGlobalStarIncomeBuffers, type GlobalStarIncomeBuffer, type GlobalStarIncomeBufferInput, type GlobalStarIncomeBufferPage } from "../lib/company/star-income-buffers"
 import { withDailySnapshotReadCache, type DailyReadCacheKV } from "./daily-read-cache"
 import { D1RequestReadMeter, type D1Database } from "./d1-read-accounting"
 import { loadSessionAccess, sessionAccessIsDenied, readAutomationPreferences, reserveHalloweenRequestSlot, type SessionAccessMetadata } from "./d1-optimizations"
@@ -2573,7 +2573,7 @@ async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: st
   if (rankedCompanies.some((row) => !Number.isSafeInteger(row.companyTypeCount) || row.companyTypeCount < 1)) {
     throw new Error("A tracked global company rank had no valid all-star company-type denominator; the prior snapshot was preserved.")
   }
-  const starIncomeBuffers = buildGlobalStarIncomeBuffers(companies.map((company) => ({
+  const starIncomeBuffers = buildRankedGlobalStarIncomeBuffers(companies.map((company) => ({
     companyTypeId: company.companyTypeId, companyType: company.companyType,
     starRating: company.starRating, weeklyIncome: company.weeklyIncome,
   })))
@@ -2586,7 +2586,7 @@ async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: st
   ])
   const bufferTuples = starIncomeBuffers.map((row) => [
     reportingDay, row.companyTypeId, row.companyType, row.starRating, row.minWeeklyIncome,
-    row.maxWeeklyIncome, row.thirdLowestWeeklyIncome, row.companyCount, sourceStartedAt, sourceCompletedAt,
+    row.maxWeeklyIncome, null, row.companyCount, sourceStartedAt, sourceCompletedAt,
   ])
   const benchmarkCompanyCount = starIncomeBuffers.reduce((sum, row) => sum + row.companyCount, 0)
   const companyTypeCount = new Set(companies.map((row) => row.companyTypeId)).size
