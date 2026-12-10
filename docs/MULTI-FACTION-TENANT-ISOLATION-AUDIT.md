@@ -22,6 +22,25 @@
 
 The branch changes the readiness probe to bind the requesting faction ID and includes that ID in both the isolate-local readiness key and the shared KV readiness key. Queries without a valid bound faction ID fail closed and bypass the cache. Regression coverage verifies that a second faction cannot inherit the first faction's readiness marker.
 
+## Confirmed legacy single-faction execution paths
+
+The production Worker still contains a broad legacy Naughty Souls execution path. This is not a claim that every route leaks data; it means the new organization registry is not yet the routing authority for all features.
+
+- The scheduled membership revalidation sweep selects candidates using the original faction constant. A newly registered faction is not covered by that legacy sweep.
+- The legacy faction performance scheduler, faction-stat scheduler, weekly boundary/report finalizer, and parts of the faction company-directory refresh build run keys or SQL predicates using the original faction constant.
+- The directory refresh path writes `faction_member_cache` rows and `faction_directory_sync_state` using literal faction ID `8317`; the corresponding director ranking and star-count readers also select that faction explicitly.
+- Faction Dashboard routes for activity, weekly reports, ranked wars, director rankings, and related comparisons contain Naughty Souls-only session gates and/or bind the original faction ID directly.
+- Private Live routes explicitly restrict use and snapshot lookup to Naughty Souls. This may be a deliberate rollout policy, but it is not yet a tenant-generic feature.
+- Halloween shared/faction views and several event aggregation paths use the original faction constant. Member-owned event logs remain keyed by player ID, but aggregate visibility still requires route-level consent and faction scoping.
+- The legacy TornStats Worker secret and the shared service-key fallback are deliberately limited to the original faction. Other factions must use their own organization credential or an explicitly configured same-alliance TornStats Donor Key; the fallback must not be broadened globally.
+- The service-key permission audit workflow also checks that the service-key owner is in faction 8317. Keep this as a clearly labelled legacy production-owner check, not as a universal onboarding test.
+
+The following schema exceptions need semantic confirmation before a migration is designed:
+
+- `faction_director_snapshots` has `player_id + company_id + snapshot_day` identity and no faction ID. Reads currently need to prove ownership through the authenticated/current roster and historical lineage; moving a player between factions must not relabel old snapshots.
+- `faction_star_weekly_counts` has only `week_key + star_rating` and no faction ID. Determine whether it represents a global reference distribution or a single-faction aggregate. Do not assign it to an organization until its source semantics are confirmed.
+- `faction_member_private_live_snapshots` has both player and faction IDs, but the record remains member-private and must be authorized by the owner’s visibility preferences, not exposed as ordinary faction data.
+
 ## Remaining migration and route audit
 
 The following items remain gated until each legacy route and scheduled path is traced end-to-end. Existing historical rows must remain intact; no production backfill or schema mutation is included in this audit change.
