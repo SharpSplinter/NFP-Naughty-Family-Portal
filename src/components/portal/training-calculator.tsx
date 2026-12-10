@@ -578,7 +578,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
   }, [configHydrated, configStorageKey, configSnapshotJson])
 
   useEffect(() => {
-    const refreshInterval = window.setInterval(() => setRefreshKey(value => value + 1), 5 * 60 * 1000)
+    const refreshInterval = window.setInterval(() => setRefreshKey(value => value + 1), 60 * 60 * 1000)
     return () => window.clearInterval(refreshInterval)
   }, [])
 
