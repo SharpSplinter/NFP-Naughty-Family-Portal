@@ -91,6 +91,15 @@ export function cacheableDailySnapshotTables(sql: string): string[] | null {
   return [...tables].sort()
 }
 
+function dailySnapshotFactionId(sql: string, bindings: D1Value[]): string | null {
+  const match = /\\bfaction_id\\s*=\\s*\\?/i.exec(sql)
+  if (!match) return null
+  const parameterIndex = (sql.slice(0, match.index).match(/\\?/g) ?? []).length
+  const value = bindings[parameterIndex]
+  if ((typeof value !== "string" && typeof value !== "number") || !/^[1-9]\\d*$/.test(String(value))) return null
+  return String(value)
+}
+
 async function digest(value: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("")
@@ -121,12 +130,15 @@ async function isDailyCaptureReady(
   namespace: string,
   reportingDay: string,
   tables: string[],
+  factionId: string,
   now: number,
   kv?: DailyReadCacheKV,
 ): Promise<boolean> {
   const ttlSeconds = dailyCacheTtlSeconds(now)
   if (ttlSeconds <= 0) return false
-  const readinessScope = tables.join("+")
+  // Readiness is faction-scoped just like the snapshot query itself. A completed
+  // Naughty Souls capture must never unlock caching for another tenant's rows.
+  const readinessScope = tables.join("+") + ":" + factionId
   const memoryKey = namespace + ":" + reportingDay + ":" + readinessScope
   const known = localReadiness.get(memoryKey)
   if (known && known.expiresAt > now) return known.ready
@@ -154,8 +166,8 @@ async function isDailyCaptureReady(
         // This table is written only after the full faction directory has been
         // validated and ranked. A pending/partial directory has no lock-in row.
         const completed = await db.prepare(
-          "SELECT 1 AS ready FROM faction_company_rank_snapshots WHERE reporting_day = ? AND faction_id = '8317' LIMIT 1",
-        ).bind(reportingDay).first<{ ready: number }>()
+          "SELECT 1 AS ready FROM faction_company_rank_snapshots WHERE reporting_day = ? AND faction_id = ? LIMIT 1",
+        ).bind(reportingDay, factionId).first<{ ready: number }>()
         if (!completed?.ready) { ready = false; break }
       } else {
         ready = false
@@ -248,7 +260,8 @@ export function withDailySnapshotReadCache<T extends DailyCacheDatabase>(
         const now = Date.now()
         const reportingDay = dailyReportingDay(now)
         const ttl = dailyCacheTtlSeconds(now)
-        if (ttl < 60 || !(await isDailyCaptureReady(db, namespace, reportingDay, tables, now, kv))) return raw.first<R>()
+        const factionId = dailySnapshotFactionId(sql, bindings)
+        if (!factionId || ttl < 60 || !(await isDailyCaptureReady(db, namespace, reportingDay, tables, factionId, now, kv))) return raw.first<R>()
         const fingerprint = await digest(JSON.stringify({ version: CACHE_VERSION, namespace, reportingDay, kind: "first", sql, bindings, tables }) ?? "")
         const key = CACHE_VERSION + "/" + namespace + "/" + reportingDay + "/first/" + fingerprint
         const cached = await readCachedValue<R | null>(key, now, kv)
@@ -263,7 +276,8 @@ export function withDailySnapshotReadCache<T extends DailyCacheDatabase>(
         const now = Date.now()
         const reportingDay = dailyReportingDay(now)
         const ttl = dailyCacheTtlSeconds(now)
-        if (ttl < 60 || !(await isDailyCaptureReady(db, namespace, reportingDay, tables, now, kv))) return raw.all<R>()
+        const factionId = dailySnapshotFactionId(sql, bindings)
+        if (!factionId || ttl < 60 || !(await isDailyCaptureReady(db, namespace, reportingDay, tables, factionId, now, kv))) return raw.all<R>()
         const fingerprint = await digest(JSON.stringify({ version: CACHE_VERSION, namespace, reportingDay, kind: "all", sql, bindings, tables }) ?? "")
         const key = CACHE_VERSION + "/" + namespace + "/" + reportingDay + "/all/" + fingerprint
         const cached = await readCachedValue<{ results?: R[] }>(key, now, kv)
