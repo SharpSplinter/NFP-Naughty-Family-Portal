@@ -4913,6 +4913,7 @@ async function persistFactionDirectorSnapshot(
     kind: "initialization" | "lock-in"
     sourceTimestamp?: number | null
     schedule?: { cron: string; scheduledTime: number }
+    factionId?: string
   },
 ): Promise<void> {
   if (!env.DB) return
@@ -4942,33 +4943,40 @@ async function persistFactionDirectorSnapshot(
   const fetchedAt = snapshotAt.toISOString()
   const day = new Date(snapshotAt.getTime() - 18 * 60 * 60 * 1000).toISOString().slice(0, 10)
   const db = requireDb(env)
+  const currentFaction = options.factionId
+    ? { factionId: options.factionId }
+    : await db.prepare("SELECT faction_id AS factionId FROM players WHERE player_id = ?").bind(playerId).first<{ factionId: string | null }>()
+  const factionId = currentFaction?.factionId && /^[1-9]\\d*$/.test(String(currentFaction.factionId))
+    ? String(currentFaction.factionId) : null
 
   // Live directory fields reflect processing time, while historical rows retain
   // Torn's source timestamp whenever it is available.
-  await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, company_id, company_name, company_type, company_type_id, company_rating, daily_income, weekly_income, profile_json, updated_at) VALUES (?, ?, '8317', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET is_director = 1, company_id = excluded.company_id, company_name = excluded.company_name, company_type = excluded.company_type, company_type_id = excluded.company_type_id, company_rating = excluded.company_rating, daily_income = excluded.daily_income, weekly_income = excluded.weekly_income, profile_json = excluded.profile_json, updated_at = excluded.updated_at")
-    .bind(playerId, typeof director.name === "string" ? director.name : `Player #${playerId}`, updatedAt, companyId, name, typeName, typeId, rating, dailyIncome, weeklyIncome, asJson(profile), updatedAt).run()
+  if (factionId) {
+    await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, company_id, company_name, company_type, company_type_id, company_rating, daily_income, weekly_income, profile_json, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET faction_id = excluded.faction_id, is_director = 1, company_id = excluded.company_id, company_name = excluded.company_name, company_type = excluded.company_type, company_type_id = excluded.company_type_id, company_rating = excluded.company_rating, daily_income = excluded.daily_income, weekly_income = excluded.weekly_income, profile_json = excluded.profile_json, updated_at = excluded.updated_at")
+      .bind(playerId, typeof director.name === "string" ? director.name : `Player #${playerId}`, factionId, updatedAt, companyId, name, typeName, typeId, rating, dailyIncome, weeklyIncome, asJson(profile), updatedAt).run()
+  }
 
   if (options.kind === "initialization") {
     // A legacy or existing initialization/lock-in row means this is not a new
     // baseline. Never manufacture an initialization snapshot on a later login.
-    const existing = await db.prepare("SELECT snapshot_day FROM faction_director_snapshots WHERE player_id = ? AND company_id = ? LIMIT 1")
-      .bind(playerId, companyId).first<{ snapshot_day: string }>()
+    const existing = await db.prepare("SELECT snapshot_day FROM faction_director_snapshots WHERE player_id = ? AND company_id = ? AND snapshot_day = ? LIMIT 1")
+      .bind(playerId, companyId, day).first<{ snapshot_day: string }>()
     if (existing) return
-    await db.prepare("INSERT INTO faction_director_snapshots (player_id, company_id, snapshot_day, profile_json, stock_json, fetched_at, snapshot_kind) VALUES (?, ?, ?, ?, ?, ?, 'initialization') ON CONFLICT(player_id, company_id, snapshot_day) DO NOTHING")
-      .bind(playerId, companyId, day, asJson(profile), stock === null || stock === undefined ? null : asJson(stock), fetchedAt).run()
+    await db.prepare("INSERT INTO faction_director_snapshots (player_id, company_id, snapshot_day, profile_json, stock_json, fetched_at, snapshot_kind, faction_id) VALUES (?, ?, ?, ?, ?, ?, 'initialization', ?) ON CONFLICT(player_id, company_id, snapshot_day) DO NOTHING")
+      .bind(playerId, companyId, day, asJson(profile), stock === null || stock === undefined ? null : asJson(stock), fetchedAt, factionId).run()
     return
   }
 
-  await db.prepare("INSERT INTO faction_director_snapshots (player_id, company_id, snapshot_day, profile_json, stock_json, fetched_at, snapshot_kind) VALUES (?, ?, ?, ?, ?, ?, 'lock-in') ON CONFLICT(player_id, company_id, snapshot_day) DO UPDATE SET profile_json = excluded.profile_json, stock_json = excluded.stock_json, fetched_at = excluded.fetched_at, snapshot_kind = excluded.snapshot_kind WHERE faction_director_snapshots.snapshot_kind IN ('legacy', 'initialization')")
-    .bind(playerId, companyId, day, asJson(profile), stock === null || stock === undefined ? null : asJson(stock), fetchedAt).run()
+  await db.prepare("INSERT INTO faction_director_snapshots (player_id, company_id, snapshot_day, profile_json, stock_json, fetched_at, snapshot_kind, faction_id) VALUES (?, ?, ?, ?, ?, ?, 'lock-in', ?) ON CONFLICT(player_id, company_id, snapshot_day) DO UPDATE SET profile_json = excluded.profile_json, stock_json = excluded.stock_json, fetched_at = excluded.fetched_at, snapshot_kind = excluded.snapshot_kind WHERE faction_director_snapshots.snapshot_kind IN ('legacy', 'initialization') AND (faction_director_snapshots.faction_id IS NULL OR faction_director_snapshots.faction_id = excluded.faction_id)")
+    .bind(playerId, companyId, day, asJson(profile), stock === null || stock === undefined ? null : asJson(stock), fetchedAt, factionId).run()
 }
-async function persistCompleteFactionRankingSnapshot(db: D1Database): Promise<boolean> {
-  const state = await db.prepare("SELECT checked_at AS checkedAt, pending_count AS pendingCount, invalid_member_count AS invalidMemberCount, complete FROM faction_directory_sync_state WHERE faction_id = '8317'").first<{ checkedAt: string; pendingCount: number; invalidMemberCount: number; complete: number }>()
+async function persistCompleteFactionRankingSnapshot(db: D1Database, factionId = NAUGHTY_SOULS_FACTION_ID): Promise<boolean> {
+  const state = await db.prepare("SELECT checked_at AS checkedAt, pending_count AS pendingCount, invalid_member_count AS invalidMemberCount, complete FROM faction_directory_sync_state WHERE faction_id = ?").bind(factionId).first<{ checkedAt: string; pendingCount: number; invalidMemberCount: number; complete: number }>()
   const sourceFetchedAt = state?.checkedAt ?? ""
   if (!isFactionDirectorySnapshotEligible(state, sourceFetchedAt)) return false
   const sourceMs = Date.parse(sourceFetchedAt)
   if (!Number.isFinite(sourceMs)) return false
-  const rows = await db.prepare("SELECT player_id AS playerId, player_name AS playerName, faction_id AS factionId, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS companyRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, checked_at AS memberCheckedAt, is_director AS isDirector FROM faction_member_cache WHERE faction_id = '8317' AND is_director = 1 AND company_id IS NOT NULL ORDER BY company_type ASC, weekly_income DESC, player_id ASC").all<FactionDirectorRankingInput>()
+  const rows = await db.prepare("SELECT player_id AS playerId, player_name AS playerName, faction_id AS factionId, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS companyRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, checked_at AS memberCheckedAt, is_director AS isDirector FROM faction_member_cache WHERE faction_id = ? AND is_director = 1 AND company_id IS NOT NULL ORDER BY company_type ASC, weekly_income DESC, player_id ASC").bind(factionId).all<FactionDirectorRankingInput>()
   const metadata = { reportingDay: new Date(sourceMs - 18 * 60 * 60 * 1000).toISOString().slice(0, 10), sourceFetchedAt, capturedAt: new Date().toISOString(), source: "complete-faction-directory" }
   const snapshots = buildFactionCompanyRankSnapshots(rows.results ?? [], metadata)
   if (!snapshots.length) return false
@@ -4999,6 +5007,7 @@ async function syncFactionDirectorDirectory(
   deferCompletion = false,
   deferFailureRetry = false,
   targetPlayerIds?: string[],
+  factionId = NAUGHTY_SOULS_FACTION_ID,
 ): Promise<{
   processed: number
   pending: number
@@ -5019,8 +5028,8 @@ async function syncFactionDirectorDirectory(
   }
   const rawMembers = Array.isArray(memberPayload.members) ? memberPayload.members : Object.values(memberPayload.members as Record<string, unknown>)
   const db = requireDb(env)
-  const cachedRows = await db.prepare("SELECT player_id, checked_at FROM faction_member_cache WHERE faction_id = '8317'")
-    .all<{ player_id: string; checked_at: string | null }>()
+  const cachedRows = await db.prepare("SELECT player_id, checked_at FROM faction_member_cache WHERE faction_id = ?")
+    .bind(factionId).all<{ player_id: string; checked_at: string | null }>()
   const checkedAtByPlayer = new Map<string, string | null>()
   for (const row of cachedRows.results ?? []) checkedAtByPlayer.set(row.player_id, row.checked_at)
 
@@ -5072,8 +5081,8 @@ async function syncFactionDirectorDirectory(
       const position = typeof job.position === "string" ? job.position.trim().toLowerCase() : ""
       const isDirector = position === "director" && Boolean(positiveId(job.id ?? job.company_id))
       if (!isDirector) {
-        await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, job_json, updated_at) VALUES (?, ?, '8317', ?, 0, ?, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, checked_at = excluded.checked_at, is_director = 0, company_id = NULL, company_name = NULL, company_type = NULL, company_type_id = NULL, company_rating = NULL, daily_income = NULL, weekly_income = NULL, job_json = excluded.job_json, profile_json = NULL, updated_at = excluded.updated_at")
-          .bind(id, name, checkedAt, asJson(jobPayload), checkedAt).run()
+        await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, job_json, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, checked_at = excluded.checked_at, is_director = 0, company_id = NULL, company_name = NULL, company_type = NULL, company_type_id = NULL, company_rating = NULL, daily_income = NULL, weekly_income = NULL, job_json = excluded.job_json, profile_json = NULL, updated_at = excluded.updated_at")
+          .bind(id, name, factionId, checkedAt, asJson(jobPayload), checkedAt).run()
         continue
       }
 
@@ -5098,8 +5107,8 @@ async function syncFactionDirectorDirectory(
       const income = isRecord(root.income) ? root.income : {}
       const dailyIncome = typeof income.daily === "number" ? income.daily : null
       const weeklyIncome = typeof income.weekly === "number" ? income.weekly : null
-      await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, company_id, company_name, company_type, company_type_id, company_rating, daily_income, weekly_income, job_json, profile_json, updated_at) VALUES (?, ?, '8317', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, checked_at = excluded.checked_at, is_director = 1, company_id = excluded.company_id, company_name = excluded.company_name, company_type = excluded.company_type, company_type_id = excluded.company_type_id, company_rating = excluded.company_rating, daily_income = excluded.daily_income, weekly_income = excluded.weekly_income, job_json = excluded.job_json, profile_json = COALESCE(excluded.profile_json, faction_member_cache.profile_json), updated_at = excluded.updated_at")
-        .bind(id, name, checkedAt, companyId, companyName, companyType, companyTypeId, rating, dailyIncome, weeklyIncome, asJson(jobPayload), profile === null ? null : asJson(profile), checkedAt).run()
+      await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, company_id, company_name, company_type, company_type_id, company_rating, daily_income, weekly_income, job_json, profile_json, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, checked_at = excluded.checked_at, is_director = 1, company_id = excluded.company_id, company_name = excluded.company_name, company_type = excluded.company_type, company_type_id = excluded.company_type_id, company_rating = excluded.company_rating, daily_income = excluded.daily_income, weekly_income = excluded.weekly_income, job_json = excluded.job_json, profile_json = COALESCE(excluded.profile_json, faction_member_cache.profile_json), updated_at = excluded.updated_at")
+        .bind(id, name, factionId, checkedAt, companyId, companyName, companyType, companyTypeId, rating, dailyIncome, weeklyIncome, asJson(jobPayload), profile === null ? null : asJson(profile), checkedAt).run()
     } catch (error) {
       failedMemberCount += 1
       failedPlayerIds.push(id)
@@ -5111,13 +5120,13 @@ async function syncFactionDirectorDirectory(
       if (deferFailureRetry) {
         // Keep this attempt timestamp so the next roster batch advances; failed
         // IDs are collected and retried explicitly once the first pass completes.
-        await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, updated_at) VALUES (?, ?, '8317', ?, 0, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, checked_at = excluded.checked_at, updated_at = excluded.updated_at")
-          .bind(id, name, checkedAt, checkedAt).run()
+        await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, updated_at) VALUES (?, ?, ?, ?, 0, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, checked_at = excluded.checked_at, updated_at = excluded.updated_at")
+          .bind(id, name, factionId, checkedAt, checkedAt).run()
       } else {
         // Keep a failed member eligible for a later refresh without erasing an
         // existing director record (including its previously confirmed company).
-        await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, updated_at) VALUES (?, ?, '8317', NULL, 0, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, updated_at = excluded.updated_at")
-          .bind(id, name, checkedAt).run()
+        await db.prepare("INSERT INTO faction_member_cache (player_id, player_name, faction_id, checked_at, is_director, updated_at) VALUES (?, ?, ?, NULL, 0, ?) ON CONFLICT(player_id) DO UPDATE SET player_name = excluded.player_name, faction_id = excluded.faction_id, updated_at = excluded.updated_at")
+          .bind(id, name, factionId, checkedAt).run()
       }
     }
   }
@@ -5129,14 +5138,14 @@ async function syncFactionDirectorDirectory(
   if (memberCount > 0 && invalidMemberCount === 0) {
     const currentIds = rawMembers.flatMap((item) => isRecord(item) ? [positiveId(item.id ?? item.user_id)] : [])
       .filter((id): id is string => id !== null)
-    await db.prepare("UPDATE faction_member_cache SET is_director = 0, company_id = NULL, company_name = NULL, company_type = NULL, company_type_id = NULL, company_rating = NULL, daily_income = NULL, weekly_income = NULL, profile_json = NULL WHERE faction_id = '8317' AND player_id NOT IN (SELECT value FROM json_each(?))")
-      .bind(asJson(currentIds)).run()
+    await db.prepare("UPDATE faction_member_cache SET is_director = 0, company_id = NULL, company_name = NULL, company_type = NULL, company_type_id = NULL, company_rating = NULL, daily_income = NULL, weekly_income = NULL, profile_json = NULL WHERE faction_id = ? AND player_id NOT IN (SELECT value FROM json_each(?))")
+      .bind(factionId, asJson(currentIds)).run()
   }
   await db.prepare("CREATE TABLE IF NOT EXISTS faction_directory_sync_state (faction_id TEXT PRIMARY KEY, checked_at TEXT NOT NULL, member_count INTEGER NOT NULL CHECK (member_count >= 0), processed_count INTEGER NOT NULL CHECK (processed_count >= 0), pending_count INTEGER NOT NULL CHECK (pending_count >= 0), invalid_member_count INTEGER NOT NULL DEFAULT 0 CHECK (invalid_member_count >= 0), complete INTEGER NOT NULL CHECK (complete IN (0, 1)))").run()
-  await db.prepare("INSERT INTO faction_directory_sync_state (faction_id, checked_at, member_count, processed_count, pending_count, invalid_member_count, complete) VALUES ('8317', ?, ?, ?, ?, ?, ?) ON CONFLICT(faction_id) DO UPDATE SET checked_at = excluded.checked_at, member_count = excluded.member_count, processed_count = excluded.processed_count, pending_count = excluded.pending_count, invalid_member_count = excluded.invalid_member_count, complete = excluded.complete")
-    .bind(completedAt, memberCount, processed, pendingCount, invalidMemberCount, complete ? 1 : 0).run()
-  if (!deferCompletion) await persistCompleteFactionRankingSnapshot(db).catch(() => false)
-  const rows = await db.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache WHERE faction_id = '8317' AND is_director = 1 ORDER BY company_type ASC, weekly_income DESC").all()
+  await db.prepare("INSERT INTO faction_directory_sync_state (faction_id, checked_at, member_count, processed_count, pending_count, invalid_member_count, complete) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(faction_id) DO UPDATE SET checked_at = excluded.checked_at, member_count = excluded.member_count, processed_count = excluded.processed_count, pending_count = excluded.pending_count, invalid_member_count = excluded.invalid_member_count, complete = excluded.complete")
+    .bind(factionId, completedAt, memberCount, processed, pendingCount, invalidMemberCount, complete ? 1 : 0).run()
+  if (!deferCompletion) await persistCompleteFactionRankingSnapshot(db, factionId).catch(() => false)
+  const rows = await db.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache WHERE faction_id = ? AND is_director = 1 ORDER BY company_type ASC, weekly_income DESC").bind(factionId).all()
   return {
     processed, pending: pendingCount, directors: rows.results ?? [], memberCount, invalidMemberCount,
     failedMemberCount, complete, processedPlayerIds, failedPlayerIds, retryablePlayerIds, failureCategories,
