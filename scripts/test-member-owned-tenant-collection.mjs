@@ -19,6 +19,14 @@ for (const [name, table, startMarker, endMarker] of [
   assert.doesNotMatch(source, /factionId !== NAUGHTY_SOULS_FACTION_ID/, `${name} must not be restricted to the legacy faction`);
 }
 
+const schedulerStart = worker.indexOf("async function enqueueScheduledHalloweenSnapshots");
+const schedulerEnd = worker.indexOf("async function markAdminFactionDirectoryRefreshFailed", schedulerStart);
+const scheduler = worker.slice(schedulerStart, schedulerEnd);
+assert.match(scheduler, /loadActiveOrganizationFactionIds\(env\)/, "Halloween live producer must enumerate active registered factions");
+assert.match(scheduler, /p\.faction_id IN \(\$\{factionPlaceholders\}\)/, "Halloween live producer must bind all active faction IDs");
+assert.match(scheduler, /\.bind\(scheduledTime, \.\.\.factionIds\)/, "Halloween live producer must bind its faction scope");
+assert.doesNotMatch(scheduler, /NAUGHTY_SOULS_FACTION_ID/, "Halloween live producer must not remain hard-coded to faction 8317");
+
 const liveStart = worker.indexOf("async function runHalloweenLiveSnapshot");
 const liveEnd = worker.indexOf("async function ", liveStart + 20);
 const live = worker.slice(liveStart, liveEnd);
