@@ -41,6 +41,8 @@ assert.match(worker, /factionId,\s*automationRunId,/);
 assert.match(worker, /loadFactionDirectoryApiKey\(env, payload\.factionId\)/);
 assert.match(worker, /retryChunk, payload\.factionId/);
 assert.ok(worker.includes(String.raw`!/^[1-9]\d*$/.test(payload.factionId)`), "queued faction IDs must be validated as decimal IDs");
+assert.match(worker, /json_extract\(job_payload_json, '\$\.automationRunId'\)/, "weekly automation completion must wait for every faction queue job");
+assert.match(worker, /Number\(pending\?\.count \?\? 0\) === 0/, "weekly automation run may finish only after no faction jobs remain");
 assert.match(worker, /WHERE faction_id = \?\"\)\s*\.bind\(now, payload\.factionId\)/);
 
 console.log("Member-owned seasonal and gym collection tenant checks passed.");
