@@ -28,6 +28,7 @@ const sourceFiles = [
   "src/lib/halloween/metrics.ts",
   "src/lib/christmas-town/metrics.ts",
    "src/lib/gym-training/logs.ts",
+  "src/lib/gym-training/battle-stats-refresh.js",
   "src/lib/torn/types.ts",
   "src/lib/torn/faction-key-permissions.ts",
   "src/worker/index.ts",
