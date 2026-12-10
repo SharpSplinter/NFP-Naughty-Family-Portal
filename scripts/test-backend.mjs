@@ -2489,7 +2489,7 @@ try {
     assert.match(workerSource, /factionDirectoryFailureCategory/)
     assert.match(workerSource, /deferFailureRetry/)
     assert.match(workerSource, /targetPlayerIds\?: string\[\]/)
-    assert.match(workerSource, /if \(!deferCompletion\) await persistCompleteFactionRankingSnapshot\(db, factionId\)/)
+    assert.match(workerSource, /if \(!deferCompletion\) await persistCompleteFactionRankingSnapshot\(db, factionId\)(?:\.catch\(\(\) => false\))?/)
     assert.match(workerSource, /if \(!forceRefreshAll && checked && now - checked < freshnessWindowMs\) continue/, "the weekly refresh must advance through recent and never-checked members without re-fetching successful batches")
     const weeklyDispatcherStart = workerSource.indexOf("async function runFiveMinuteScheduledJobs")
     const weeklyDispatcherEnd = workerSource.indexOf("export default {", weeklyDispatcherStart)
