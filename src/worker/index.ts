@@ -1158,11 +1158,11 @@ async function enqueueOneFactionPerformanceRun(
   scheduledTime: number,
   kind: FactionPerformanceRunRow["collectionKind"],
   intervalMs: number,
-  factionId = factionId,
+  factionId = NAUGHTY_SOULS_FACTION_ID,
 ): Promise<boolean> {
   if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return false
   const apiKey = await loadOrganizationCredential(env, factionId, "torn")
-    ?? (factionId === factionId ? workerServiceTornApiKey(env) : null)
+    ?? (factionId === NAUGHTY_SOULS_FACTION_ID ? workerServiceTornApiKey(env) : null)
   if (!apiKey) return false
   const db = requireDb(env)
   const bucketStart = Math.floor(scheduledTime / intervalMs) * intervalMs
@@ -1476,10 +1476,10 @@ async function runFactionTornStatsCollection(env: WorkerEnv, runId: string): Pro
   else { await finishRun.run(); await updateState.run() }
 }
 
-async function enqueueFactionStatsCollection(env: WorkerEnv, scheduledTime: number, factionId = factionId): Promise<boolean> {
+async function enqueueFactionStatsCollection(env: WorkerEnv, scheduledTime: number, factionId = NAUGHTY_SOULS_FACTION_ID): Promise<boolean> {
   if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return false
   const apiKey = await loadOrganizationCredential(env, factionId, "torn")
-    ?? (factionId === factionId ? workerServiceTornApiKey(env) : null)
+    ?? (factionId === NAUGHTY_SOULS_FACTION_ID ? workerServiceTornApiKey(env) : null)
   if (!apiKey) return false
   const db = requireDb(env)
   const intervalMs = FACTION_STATS_COLLECTION_INTERVAL_MS
