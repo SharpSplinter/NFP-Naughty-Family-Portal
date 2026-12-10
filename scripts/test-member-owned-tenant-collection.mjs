@@ -7,7 +7,7 @@ for (const [name, table, startMarker, endMarker] of [
   ["Halloween logs", "halloween_collection_jobs", "async function runHalloweenLogCollectionPage", "async function sendChristmasTownCollectionJob"],
   ["Halloween attack metrics", "halloween_attack_metrics_jobs", "async function runHalloweenAttackMetricsPage", "async function runHalloweenLogCollectionPage"],
   ["Christmas Town", "christmas_town_collection_jobs", "async function runChristmasTownLogCollectionPage", "async function sendGymTrainingCollectionJob"],
-  ["Gym training", "gym_training_collection_jobs", "async function runGymTrainingCollectionPage", "async function captureHalloweenLiveSnapshot"],
+  ["Gym training", "gym_training_collection_jobs", "async function runGymTrainingCollectionPage", "async function runHalloweenLiveSnapshot"],
 ]) {
   const start = worker.indexOf(startMarker);
   const end = worker.indexOf(endMarker, start);
@@ -19,7 +19,7 @@ for (const [name, table, startMarker, endMarker] of [
   assert.doesNotMatch(source, /factionId !== NAUGHTY_SOULS_FACTION_ID/, `${name} must not be restricted to the legacy faction`);
 }
 
-const liveStart = worker.indexOf("async function captureHalloweenLiveSnapshot");
+const liveStart = worker.indexOf("async function runHalloweenLiveSnapshot");
 const liveEnd = worker.indexOf("async function ", liveStart + 20);
 const live = worker.slice(liveStart, liveEnd);
 assert.match(live, /isActiveOrganizationFaction\(env, factionId\)/, "live Halloween snapshots must validate an active registered faction");
