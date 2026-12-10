@@ -345,6 +345,14 @@ async function loadOrganizationCredential(
   try { return await decryptKey(env, row.ciphertext, row.iv) } catch { return null }
 }
 
+async function isActiveOrganizationFaction(env: WorkerEnv, factionId: string): Promise<boolean> {
+  if (!/^[1-9]\\d*$/.test(factionId)) return false
+  const row = await requireDb(env).prepare(
+    "SELECT 1 AS active FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id WHERE f.faction_id = ? AND f.status = 'active' AND o.status = 'active' LIMIT 1",
+  ).bind(factionId).first<{ active: number }>()
+  return row?.active === 1
+}
+
 async function saveOrganizationCredential(
   env: WorkerEnv,
   values: {
@@ -5152,30 +5160,28 @@ async function syncFactionDirectorDirectory(
   }
 }
 
-async function captureWeeklyFactionStarCounts(env: WorkerEnv, capturedAt = new Date().toISOString()): Promise<void> {
+async function captureWeeklyFactionStarCounts(env: WorkerEnv, capturedAt = new Date().toISOString(), factionId = NAUGHTY_SOULS_FACTION_ID): Promise<void> {
   if (!env.DB) throw new Error("The faction directory database is unavailable.")
   const db = requireDb(env)
   const weekKey = weeklyFactionReportingDay(capturedAt)
-  await db.prepare("CREATE TABLE IF NOT EXISTS faction_star_weekly_counts (week_key TEXT NOT NULL, star_rating INTEGER NOT NULL, company_count INTEGER NOT NULL, captured_at TEXT NOT NULL, PRIMARY KEY (week_key, star_rating))").run()
-  const counts = await db.prepare("SELECT company_rating AS starRating, COUNT(DISTINCT company_id) AS companyCount FROM faction_member_cache WHERE faction_id = '8317' AND is_director = 1 AND company_id IS NOT NULL AND company_rating IS NOT NULL GROUP BY company_rating ORDER BY company_rating ASC").all<{ starRating: number; companyCount: number }>()
+  const counts = await db.prepare("SELECT company_rating AS starRating, COUNT(DISTINCT company_id) AS companyCount FROM faction_member_cache WHERE faction_id = ? AND is_director = 1 AND company_id IS NOT NULL AND company_rating IS NOT NULL GROUP BY company_rating ORDER BY company_rating ASC").bind(factionId).all<{ starRating: number; companyCount: number }>()
   const validCounts = (counts.results ?? []).filter((row) =>
     Number.isInteger(row.starRating) && row.starRating >= 0 && Number.isInteger(row.companyCount) && row.companyCount > 0,
   )
   if (!validCounts.length) throw new Error("Weekly faction star counts were not captured because no rated director companies were available.")
   if (!db.batch) throw new Error("D1 batch support is required to publish a complete weekly faction star-count snapshot.")
   const statements = [
-    db.prepare("DELETE FROM faction_star_weekly_counts WHERE week_key = ?").bind(weekKey),
-    ...validCounts.map((row) => db.prepare("INSERT INTO faction_star_weekly_counts (week_key, star_rating, company_count, captured_at) VALUES (?, ?, ?, ?)")
-      .bind(weekKey, row.starRating, row.companyCount, capturedAt)),
+    db.prepare("DELETE FROM faction_star_weekly_counts WHERE faction_id = ? AND week_key = ?").bind(factionId, weekKey),
+    ...validCounts.map((row) => db.prepare("INSERT INTO faction_star_weekly_counts (faction_id, week_key, star_rating, company_count, captured_at) VALUES (?, ?, ?, ?, ?)")
+      .bind(factionId, weekKey, row.starRating, row.companyCount, capturedAt)),
   ]
   await db.batch(statements)
 }
-async function getWeeklyFactionStarCounts(env: WorkerEnv): Promise<{ weeklyStarCounts: { starRating: number; companyCount: number }[]; weeklyStarCountsCapturedAt: string }> {
+async function getWeeklyFactionStarCounts(env: WorkerEnv, factionId = NAUGHTY_SOULS_FACTION_ID): Promise<{ weeklyStarCounts: { starRating: number; companyCount: number }[]; weeklyStarCountsCapturedAt: string }> {
   const db = requireDb(env)
-  await db.prepare("CREATE TABLE IF NOT EXISTS faction_star_weekly_counts (week_key TEXT NOT NULL, star_rating INTEGER NOT NULL, company_count INTEGER NOT NULL, captured_at TEXT NOT NULL, PRIMARY KEY (week_key, star_rating))").run()
-  const latest = await db.prepare("SELECT week_key AS weekKey, MAX(captured_at) AS capturedAt FROM faction_star_weekly_counts GROUP BY week_key ORDER BY week_key DESC LIMIT 1").first<{ weekKey: string; capturedAt: string }>()
+  const latest = await db.prepare("SELECT week_key AS weekKey, MAX(captured_at) AS capturedAt FROM faction_star_weekly_counts WHERE faction_id = ? GROUP BY week_key ORDER BY week_key DESC LIMIT 1").bind(factionId).first<{ weekKey: string; capturedAt: string }>()
   if (!latest) return { weeklyStarCounts: [], weeklyStarCountsCapturedAt: "" }
-  const rows = await db.prepare("SELECT star_rating AS starRating, company_count AS companyCount FROM faction_star_weekly_counts WHERE week_key = ? ORDER BY star_rating ASC").bind(latest.weekKey).all<{ starRating: number; companyCount: number }>()
+  const rows = await db.prepare("SELECT star_rating AS starRating, company_count AS companyCount FROM faction_star_weekly_counts WHERE faction_id = ? AND week_key = ? ORDER BY star_rating ASC").bind(factionId, latest.weekKey).all<{ starRating: number; companyCount: number }>()
   return { weeklyStarCounts: rows.results ?? [], weeklyStarCountsCapturedAt: latest.capturedAt }
 }
 
@@ -8236,7 +8242,10 @@ export default {
         url.pathname.startsWith("/api/automation/") ||
         url.pathname.startsWith("/api/insights/") ||
         url.pathname.startsWith("/api/organization/")
-      if (!personalPath) {
+      // The director directory and comparison module has its own faction-keyed
+      // storage and consent checks after migration 0046.
+      const tenantScopedDirectoryPath = url.pathname === "/api/faction/directors" || url.pathname === "/api/faction/compare"
+      if (!personalPath && !tenantScopedDirectoryPath) {
         return jsonResponse({
           error: "This organization is configured, but this portal module is still limited to the original Naughty Souls tenant. Your organization's keys, factions, roles, and supported CORE rankings are available in the Administration Portal.",
           tenantFeatureGate: true,
@@ -11339,32 +11348,35 @@ export default {
     if (url.pathname === "/api/faction/directors" && (request.method === "GET" || request.method === "POST")) {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       try {
         if (request.method === "POST") {
-          const serviceKey = workerServiceTornApiKey(env)
-          if (!serviceKey) return jsonResponse({ error: "The Worker TORN_API_KEY_SERVICE secret is required to refresh the shared faction directory." }, 503, origin)
-          const synced = await syncFactionDirectorDirectory(env, serviceKey, 20)
-          const weeklyCounts = await getWeeklyFactionStarCounts(env)
+          const serviceKey = await loadOrganizationCredential(env, factionId, "torn")
+            ?? (factionId === NAUGHTY_SOULS_FACTION_ID ? workerServiceTornApiKey(env) : null)
+          if (!serviceKey) return jsonResponse({ error: "A valid Torn API credential is not configured for this faction in Organization → API Connections." }, 503, origin)
+          const synced = await syncFactionDirectorDirectory(env, serviceKey, 20, false, false, false, false, undefined, factionId)
+          const weeklyCounts = await getWeeklyFactionStarCounts(env, factionId)
           const factionDb = requireDb(env)
           const starIncome = await getLatestGlobalStarIncomeBufferSnapshot(factionDb)
           const globalCompanyRanks = await getLatestGlobalCompanyRankRows(factionDb)
           return jsonResponse({ ...synced, syncing: false, ...weeklyCounts, ...starIncome, globalCompanyRanks, generatedAt: new Date().toISOString(), source: "Live Torn API directory refresh" }, 200, origin)
         }
         const factionDb = requireDb(env)
-        const rows = await factionDb.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache WHERE faction_id = '8317' AND is_director = 1 ORDER BY company_type ASC, weekly_income DESC").all<Record<string, unknown>>()
+        const rows = await factionDb.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache WHERE faction_id = ? AND is_director = 1 ORDER BY company_type ASC, weekly_income DESC").bind(factionId).all<Record<string, unknown>>()
         let directors = rows.results ?? []
         let directorySource = "Daily cached Torn API snapshots"
-        const latest = await factionDb.prepare("SELECT reporting_day AS reportingDay, MAX(source_fetched_at) AS sourceFetchedAt, COUNT(*) AS snapshotCount FROM faction_company_rank_snapshots WHERE faction_id = '8317' AND reporting_day = (SELECT MAX(reporting_day) FROM faction_company_rank_snapshots WHERE faction_id = '8317') GROUP BY reporting_day").first<{ reportingDay: string | null; sourceFetchedAt: string | null; snapshotCount: number }>()
-        const newestCheck = await factionDb.prepare("SELECT MAX(checked_at) AS checkedAt FROM faction_member_cache WHERE faction_id = '8317' AND is_director = 1").first<{ checkedAt: string | null }>()
+        const latest = await factionDb.prepare("SELECT reporting_day AS reportingDay, MAX(source_fetched_at) AS sourceFetchedAt, COUNT(*) AS snapshotCount FROM faction_company_rank_snapshots WHERE faction_id = ? AND reporting_day = (SELECT MAX(reporting_day) FROM faction_company_rank_snapshots WHERE faction_id = ?) GROUP BY reporting_day").bind(factionId, factionId).first<{ reportingDay: string | null; sourceFetchedAt: string | null; snapshotCount: number }>()
+        const newestCheck = await factionDb.prepare("SELECT MAX(checked_at) AS checkedAt FROM faction_member_cache WHERE faction_id = ? AND is_director = 1").first<{ checkedAt: string | null }>()
         const snapshotAt = latest?.sourceFetchedAt ? Date.parse(latest.sourceFetchedAt) : 0
         const directoryAt = newestCheck?.checkedAt ? Date.parse(newestCheck.checkedAt) : 0
         const usePersisted = Boolean(latest?.reportingDay) && (!directors.length || !Number.isFinite(directoryAt) || directoryAt < snapshotAt || directors.length < Number(latest?.snapshotCount ?? 0))
         if (latest?.reportingDay && usePersisted) {
-          const fallback = await factionDb.prepare("SELECT player_id AS playerId, director_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, star_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, source_fetched_at AS fetchedAt, member_checked_at AS memberCheckedAt, faction_rank AS factionRank, type_rank AS typeRank FROM faction_company_rank_snapshots WHERE faction_id = '8317' AND reporting_day = ? ORDER BY faction_rank ASC").bind(latest.reportingDay).all<Record<string, unknown>>()
+          const fallback = await factionDb.prepare("SELECT player_id AS playerId, director_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, star_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, source_fetched_at AS fetchedAt, member_checked_at AS memberCheckedAt, faction_rank AS factionRank, type_rank AS typeRank FROM faction_company_rank_snapshots WHERE faction_id = ? AND reporting_day = ? ORDER BY faction_rank ASC").bind(latest.reportingDay).bind(factionId).all<Record<string, unknown>>()
           directors = fallback.results ?? []
           directorySource = "Persisted daily faction-ranking snapshot fallback"
         }
-        const weeklyCounts = await getWeeklyFactionStarCounts(env)
+        const weeklyCounts = await getWeeklyFactionStarCounts(env, factionId)
         const starIncome = await getLatestGlobalStarIncomeBufferSnapshot(factionDb)
         const globalCompanyRanks = await getLatestGlobalCompanyRankRows(factionDb)
         const generatedAt = directors.map((director) => String(director.fetchedAt ?? "")).filter(Boolean).sort().at(-1) || weeklyCounts.weeklyStarCountsCapturedAt || ""
@@ -11374,10 +11386,12 @@ export default {
     if (url.pathname === "/api/faction/compare" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const playerId = positiveId(url.searchParams.get("playerId"))
       if (!playerId) return jsonResponse({ error: "Select a valid faction director to compare." }, 400, origin)
       const db = requireDb(env)
-      const director = await db.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache WHERE player_id = ? AND faction_id = '8317' AND is_director = 1").bind(playerId).first<Record<string, unknown>>()
+      const director = await db.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache undefined").bind(playerId, factionId).first<Record<string, unknown>>()
       if (!director) return jsonResponse({ error: "That faction member has not been confirmed as a company director yet. Refresh the faction directory and try again." }, 404, origin)
       await db.prepare("CREATE TABLE IF NOT EXISTS company_sharing_recipients (owner_player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, recipient_player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, share_financial_data INTEGER NOT NULL DEFAULT 0 CHECK (share_financial_data IN (0, 1)), share_employee_data INTEGER NOT NULL DEFAULT 0 CHECK (share_employee_data IN (0, 1)), share_trend_data INTEGER NOT NULL DEFAULT 0 CHECK (share_trend_data IN (0, 1)), updated_at TEXT NOT NULL, PRIMARY KEY (owner_player_id, recipient_player_id), CHECK (owner_player_id != recipient_player_id))").run()
       let mayShareStock = playerId === session.player_id
@@ -11387,7 +11401,7 @@ export default {
         mayShareStock = sharing?.shareFinancialData === 1
         mayShareTrends = sharing?.shareTrendData === 1
       }
-      const snapshots = await db.prepare("SELECT snapshot_day AS day, profile_json AS profileJson, stock_json AS stockJson, fetched_at AS fetchedAt FROM faction_director_snapshots WHERE player_id = ? AND company_id = ? ORDER BY snapshot_day ASC LIMIT 120").bind(playerId, String(director.companyId)).all<{ day: string; profileJson: string; stockJson: string | null; fetchedAt: string }>()
+      const snapshots = await db.prepare("SELECT snapshot_day AS day, profile_json AS profileJson, stock_json AS stockJson, fetched_at AS fetchedAt FROM faction_director_snapshots undefined").bind(playerId, String(director.companyId), factionId).all<{ day: string; profileJson: string; stockJson: string | null; fetchedAt: string }>()
       const history = (snapshots.results ?? []).map((row) => {
         let root: Record<string, unknown> = {}
         let stock: unknown = null
