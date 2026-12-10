@@ -11367,12 +11367,12 @@ export default {
         let directors = rows.results ?? []
         let directorySource = "Daily cached Torn API snapshots"
         const latest = await factionDb.prepare("SELECT reporting_day AS reportingDay, MAX(source_fetched_at) AS sourceFetchedAt, COUNT(*) AS snapshotCount FROM faction_company_rank_snapshots WHERE faction_id = ? AND reporting_day = (SELECT MAX(reporting_day) FROM faction_company_rank_snapshots WHERE faction_id = ?) GROUP BY reporting_day").bind(factionId, factionId).first<{ reportingDay: string | null; sourceFetchedAt: string | null; snapshotCount: number }>()
-        const newestCheck = await factionDb.prepare("SELECT MAX(checked_at) AS checkedAt FROM faction_member_cache WHERE faction_id = ? AND is_director = 1").first<{ checkedAt: string | null }>()
+        const newestCheck = await factionDb.prepare("SELECT MAX(checked_at) AS checkedAt FROM faction_member_cache WHERE faction_id = ? AND is_director = 1").bind(factionId).first<{ checkedAt: string | null }>()
         const snapshotAt = latest?.sourceFetchedAt ? Date.parse(latest.sourceFetchedAt) : 0
         const directoryAt = newestCheck?.checkedAt ? Date.parse(newestCheck.checkedAt) : 0
         const usePersisted = Boolean(latest?.reportingDay) && (!directors.length || !Number.isFinite(directoryAt) || directoryAt < snapshotAt || directors.length < Number(latest?.snapshotCount ?? 0))
         if (latest?.reportingDay && usePersisted) {
-          const fallback = await factionDb.prepare("SELECT player_id AS playerId, director_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, star_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, source_fetched_at AS fetchedAt, member_checked_at AS memberCheckedAt, faction_rank AS factionRank, type_rank AS typeRank FROM faction_company_rank_snapshots WHERE faction_id = ? AND reporting_day = ? ORDER BY faction_rank ASC").bind(latest.reportingDay).bind(factionId).all<Record<string, unknown>>()
+          const fallback = await factionDb.prepare("SELECT player_id AS playerId, director_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, star_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, source_fetched_at AS fetchedAt, member_checked_at AS memberCheckedAt, faction_rank AS factionRank, type_rank AS typeRank FROM faction_company_rank_snapshots WHERE faction_id = ? AND reporting_day = ? ORDER BY faction_rank ASC").bind(factionId, latest.reportingDay).all<Record<string, unknown>>()
           directors = fallback.results ?? []
           directorySource = "Persisted daily faction-ranking snapshot fallback"
         }
@@ -11391,7 +11391,7 @@ export default {
       const playerId = positiveId(url.searchParams.get("playerId"))
       if (!playerId) return jsonResponse({ error: "Select a valid faction director to compare." }, 400, origin)
       const db = requireDb(env)
-      const director = await db.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache undefined").bind(playerId, factionId).first<Record<string, unknown>>()
+      const director = await db.prepare("SELECT player_id AS playerId, player_name AS directorName, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS starRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS fetchedAt FROM faction_member_cache WHERE player_id = ? AND faction_id = ? AND is_director = 1").bind(playerId, factionId).first<Record<string, unknown>>()
       if (!director) return jsonResponse({ error: "That faction member has not been confirmed as a company director yet. Refresh the faction directory and try again." }, 404, origin)
       await db.prepare("CREATE TABLE IF NOT EXISTS company_sharing_recipients (owner_player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, recipient_player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, share_financial_data INTEGER NOT NULL DEFAULT 0 CHECK (share_financial_data IN (0, 1)), share_employee_data INTEGER NOT NULL DEFAULT 0 CHECK (share_employee_data IN (0, 1)), share_trend_data INTEGER NOT NULL DEFAULT 0 CHECK (share_trend_data IN (0, 1)), updated_at TEXT NOT NULL, PRIMARY KEY (owner_player_id, recipient_player_id), CHECK (owner_player_id != recipient_player_id))").run()
       let mayShareStock = playerId === session.player_id
@@ -11401,7 +11401,7 @@ export default {
         mayShareStock = sharing?.shareFinancialData === 1
         mayShareTrends = sharing?.shareTrendData === 1
       }
-      const snapshots = await db.prepare("SELECT snapshot_day AS day, profile_json AS profileJson, stock_json AS stockJson, fetched_at AS fetchedAt FROM faction_director_snapshots undefined").bind(playerId, String(director.companyId), factionId).all<{ day: string; profileJson: string; stockJson: string | null; fetchedAt: string }>()
+      const snapshots = await db.prepare("SELECT snapshot_day AS day, profile_json AS profileJson, stock_json AS stockJson, fetched_at AS fetchedAt FROM faction_director_snapshots WHERE player_id = ? AND company_id = ? AND faction_id = ? ORDER BY snapshot_day ASC LIMIT 120").bind(playerId, String(director.companyId), factionId).all<{ day: string; profileJson: string; stockJson: string | null; fetchedAt: string }>()
       const history = (snapshots.results ?? []).map((row) => {
         let root: Record<string, unknown> = {}
         let stock: unknown = null
