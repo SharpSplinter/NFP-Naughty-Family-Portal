@@ -109,4 +109,44 @@ new_history = db.execute(director_history_sql, ("9001", "505", "200")).fetchall(
 cross_history = db.execute(director_history_sql, ("9001", "501", "200")).fetchall()
 assert len(old_history) == 1 and len(new_history) == 1 and cross_history == []
 
+
+# Replay the real 0046 lineage migration against its pre-migration schema.
+# A unique current cache match can be attributed; an ambiguous player/company
+# pair present in multiple faction caches must remain unassigned.
+migration_db = sqlite3.connect(":memory:")
+migration_db.executescript("""
+CREATE TABLE faction_member_cache (
+  player_id TEXT NOT NULL, company_id TEXT, faction_id TEXT NOT NULL,
+  is_director INTEGER NOT NULL
+);
+CREATE TABLE faction_director_snapshots (
+  player_id TEXT NOT NULL, company_id TEXT NOT NULL, snapshot_day TEXT NOT NULL,
+  profile_json TEXT NOT NULL, stock_json TEXT, fetched_at TEXT
+);
+CREATE TABLE faction_star_weekly_counts (
+  week_key TEXT NOT NULL, star_rating INTEGER NOT NULL, company_count INTEGER NOT NULL,
+  captured_at TEXT NOT NULL, PRIMARY KEY (week_key, star_rating)
+);
+INSERT INTO faction_member_cache VALUES
+  ('9101', '601', '100', 1),
+  ('9102', '602', '200', 1),
+  ('9103', '603', '100', 1),
+  ('9103', '603', '200', 1);
+INSERT INTO faction_director_snapshots VALUES
+  ('9101', '601', '2026-11-01', '{}', NULL, '2026-11-01T00:00:00Z'),
+  ('9102', '602', '2026-11-01', '{}', NULL, '2026-11-01T00:00:00Z'),
+  ('9103', '603', '2026-11-01', '{}', NULL, '2026-11-01T00:00:00Z');
+INSERT INTO faction_star_weekly_counts VALUES
+  ('2026-11-29', 10, 2, '2026-12-01T00:00:00Z');
+""")
+migration_sql = (ROOT / "migrations/auth/0046_faction_director_tenant_lineage.sql").read_text(encoding="utf-8")
+migration_db.executescript(migration_sql)
+lineage = dict(migration_db.execute("SELECT player_id, faction_id FROM faction_director_snapshots").fetchall())
+assert lineage == {"9101": "100", "9102": "200", "9103": None}, lineage
+legacy_star_rows = migration_db.execute(
+    "SELECT faction_id, week_key, star_rating, company_count FROM faction_star_weekly_counts"
+).fetchall()
+assert legacy_star_rows == [("8317", "2026-11-29", 10, 2)], legacy_star_rows
+migration_db.close()
+
 print("Two-organization D1-style tenant directory fixtures passed.")
