@@ -51,6 +51,7 @@ import { calculateHalloweenEventMetrics, calculateHalloweenRevitalizeMetrics, em
 import { calculateHalloweenExchangeMarketValue, type HalloweenExchangeMarketPriceRecord, type HalloweenExchangeMarketValue } from "../lib/halloween/market-value"
 import { applyChristmasTownMarketPrices, calculateChristmasTownMetrics, type ChristmasTownEventLogRow } from "../lib/christmas-town/metrics"
 import { isGymTrainingLog } from "../lib/gym-training/logs"
+import { parseGymHistoryLog } from "../lib/gym-training/history.js"
 import { parsePrivateLiveBars, parsePrivateLiveCooldowns, parsePrivateLiveNetworth } from "../lib/faction-performance/private-live"
 import { officialSnapshotSourceTime, manualRecoverySnapshotSourceTime } from "./snapshot-provenance"
 import { weeklyFactionReportingDay } from "./weekly-faction-snapshot"
@@ -4135,16 +4136,81 @@ async function sendGymTrainingCollectionJob(env: WorkerEnv, jobId: string): Prom
   await env.GLOBAL_RANKINGS_QUEUE.send({ kind: "gym-training-log-collection", jobId })
 }
 
+async function enqueueGymTrainingHistoryAfterBattleStatsChange(
+  env: WorkerEnv,
+  playerId: string,
+  battleStats: Record<string, number | null>,
+): Promise<void> {
+  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return
+  const db = requireDb(env)
+  const eligibility = await db.prepare(
+    "SELECT c.historical_collection_enabled AS enabled, k.player_id AS historicalKeyPlayerId, s.disabled_at AS disabledAt FROM portal_user_consents c LEFT JOIN gym_training_historical_keys k ON k.player_id = c.player_id LEFT JOIN dashboard_member_status s ON s.player_id = c.player_id WHERE c.player_id = ?",
+  ).bind(playerId).first<{ enabled: number; historicalKeyPlayerId: string | null; disabledAt: string | null }>()
+  if (Number(eligibility?.enabled) !== 1 || !eligibility?.historicalKeyPlayerId || eligibility.disabledAt) return
+  const recentLogs = await db.prepare(
+    "SELECT log_id AS logId, event_timestamp AS eventTimestamp, title, log_json AS logJson FROM gym_training_event_logs WHERE player_id = ? ORDER BY event_timestamp DESC, log_id DESC LIMIT 250",
+  ).bind(playerId).all<{ logId: string; eventTimestamp: number; title: string | null; logJson: string }>()
+  const rows = recentLogs.results ?? []
+  if (!rows.length) return
+
+  const latestAfterByStat = new Map<string, number>()
+  for (const row of rows) {
+    let record: unknown = null
+    try { record = JSON.parse(row.logJson) as unknown } catch { continue }
+    const parsed = parseGymHistoryLog({ title: row.title || "Gym training", record: isRecord(record) ? record : {} })
+    if (parsed.stat && parsed.statAfter !== null && !latestAfterByStat.has(parsed.stat)) {
+      latestAfterByStat.set(parsed.stat, parsed.statAfter)
+    }
+    if (latestAfterByStat.size === 4) break
+  }
+  const changed = Array.from(latestAfterByStat.entries()).some(([stat, lastLoggedAfter]) => {
+    const live = battleStats[stat]
+    return typeof live === "number" && Number.isFinite(live) && Math.abs(live - lastLoggedAfter) > 0.01
+  })
+  if (!changed) return
+
+  const latestEventAt = Number(rows[0].eventTimestamp)
+  if (!Number.isFinite(latestEventAt) || latestEventAt <= 0) return
+  const signature = ["strength", "defense", "speed", "dexterity"]
+    .map((stat) => `${stat}:${typeof battleStats[stat] === "number" ? battleStats[stat] : "missing"}`)
+    .join("|")
+  const job = await db.prepare(
+    "SELECT job_id AS jobId, status, last_battle_stats_signature AS lastBattleStatsSignature FROM gym_training_collection_jobs WHERE player_id = ?",
+  ).bind(playerId).first<{ jobId: string; status: string; lastBattleStatsSignature: string | null }>()
+  if (job && ["queued", "running"].includes(job.status)) return
+  if (job?.status === "complete" && job.lastBattleStatsSignature === signature) return
+
+  const now = new Date().toISOString()
+  const jobId = job?.jobId || crypto.randomUUID()
+  if (job) {
+    await db.prepare(
+      "UPDATE gym_training_collection_jobs SET status = 'queued', cursor_url = NULL, cursor_direction = NULL, stop_before_timestamp = ?, last_battle_stats_signature = ?, pages_collected = 0, logs_scanned = 0, logs_collected = 0, last_error = NULL, completed_at = NULL, updated_at = ? WHERE player_id = ?",
+    ).bind(latestEventAt, signature, now, playerId).run()
+  } else {
+    await db.prepare(
+      "INSERT INTO gym_training_collection_jobs (job_id, player_id, status, cursor_url, cursor_direction, stop_before_timestamp, last_battle_stats_signature, pages_collected, logs_scanned, logs_collected, created_at, updated_at) VALUES (?, ?, 'queued', NULL, NULL, ?, ?, 0, 0, 0, ?, ?)",
+    ).bind(jobId, playerId, latestEventAt, signature, now, now).run()
+  }
+  try {
+    await sendGymTrainingCollectionJob(env, jobId)
+  } catch {
+    await db.prepare("UPDATE gym_training_collection_jobs SET status = 'failed', last_battle_stats_signature = NULL, last_error = ?, updated_at = ? WHERE job_id = ?")
+      .bind("The incremental gym-history job could not be queued. It will be retried on the next Battle Stats refresh.", new Date().toISOString(), jobId).run()
+    throw new Error("The incremental gym-history job could not be queued.")
+  }
+}
+
 async function runGymTrainingCollectionPage(env: WorkerEnv, jobId: string): Promise<void> {
   const db = requireDb(env)
   const job = await db.prepare(
-    "SELECT job_id, player_id, status, cursor_url, cursor_direction, pages_collected, logs_scanned, logs_collected FROM gym_training_collection_jobs WHERE job_id = ?"
+    "SELECT job_id, player_id, status, cursor_url, cursor_direction, stop_before_timestamp, pages_collected, logs_scanned, logs_collected FROM gym_training_collection_jobs WHERE job_id = ?"
   ).bind(jobId).first<{
     job_id: string
     player_id: string
     status: string
     cursor_url: string | null
     cursor_direction: string | null
+    stop_before_timestamp: number | null
     pages_collected: number
     logs_scanned: number
     logs_collected: number
@@ -4241,8 +4307,13 @@ async function runGymTrainingCollectionPage(env: WorkerEnv, jobId: string): Prom
     const collectedAt = new Date().toISOString()
     let scanned = 0
     let inserted = 0
+    let reachedStopBoundary = false
     for (const raw of payload.log) {
       if (!isRecord(raw) || raw.id == null || !Number.isFinite(Number(raw.timestamp))) continue
+      if (job.stop_before_timestamp !== null && Number(raw.timestamp) < Number(job.stop_before_timestamp)) {
+        reachedStopBoundary = true
+        break
+      }
       scanned += 1
       if (!isGymTrainingLog(raw)) continue
       const details = isRecord(raw.details) ? raw.details : {}
@@ -4272,6 +4343,12 @@ async function runGymTrainingCollectionPage(env: WorkerEnv, jobId: string): Prom
     scannedTotal += scanned
     logsTotal += inserted
     const now = new Date().toISOString()
+
+    if (reachedStopBoundary) {
+      await db.prepare("UPDATE gym_training_collection_jobs SET status = 'complete', cursor_url = NULL, cursor_direction = NULL, pages_collected = ?, logs_scanned = ?, logs_collected = ?, last_error = NULL, completed_at = ?, updated_at = ? WHERE job_id = ?")
+        .bind(pages, scannedTotal, logsTotal, now, now, jobId).run()
+      return
+    }
 
     if (nextUrl) {
       const next = new URL(nextUrl, parsedUrl)
@@ -9096,14 +9173,15 @@ export default {
         if (publicCacheEntry && Date.now() - publicCacheEntry.fetchedAt < 900000) return publicCacheEntry.payload
         try {
           const response = await trackedTornFetch(workload, baseUrl + path, {
-            headers: { Authorization: "ApiKey " + key, Accept: "application/json" },
+            headers: { Authorization: "ApiKey " + key, Accept: "application/json", "X-Http-Status-Codes": "true" },
             signal: AbortSignal.timeout(12000),
           }, fetcher, playerScoped ? session.player_id : undefined)
           const payload: unknown = await response.json().catch(() => null)
           const apiError = isRecord(payload) && isRecord(payload.error) ? payload.error : null
           if (!response.ok || apiError || !isRecord(payload)) {
             const message = typeof apiError?.error === "string" ? apiError.error : "Torn did not return this selection (HTTP " + response.status + ")."
-            throw new Error(message)
+            const code = typeof apiError?.code === "number" ? "Torn API error " + apiError.code + ": " : ""
+            throw new Error(code + message)
           }
           if (!playerScoped) publicCache.set(path, { payload, fetchedAt: Date.now() })
           return payload
@@ -9114,12 +9192,14 @@ export default {
       }
 
       const userRequests = [
-        getJson(
-          "/user?selections=battlestats%2Cgym%2Cbars%2Crefills%2Ccooldowns%2Cjob%2Cjobpoints",
-          memberKey,
-          "training-calculator-live-profile",
-          "liveProfile",
-        ),
+        getJson("/user/profile", memberKey, "training-calculator-live-profile", "liveProfile"),
+        getJson("/user/battlestats", memberKey, "training-calculator-battle-stats", "battleStats"),
+        getJson("/user/gym", memberKey, "training-calculator-gym", "gym"),
+        getJson("/user/bars", memberKey, "training-calculator-bars", "bars"),
+        getJson("/user/refills", memberKey, "training-calculator-refills", "refills"),
+        getJson("/user/cooldowns", memberKey, "training-calculator-cooldowns", "cooldowns"),
+        getJson("/user/job", memberKey, "training-calculator-job", "job"),
+        getJson("/user/jobpoints", memberKey, "training-calculator-job-points", "jobPoints"),
         getJson("/user/perks", memberKey, "training-calculator-perks", "perks"),
       ]
       const fetchGymCatalogue = async (): Promise<Record<string, unknown> | null> => {
@@ -9151,15 +9231,8 @@ export default {
         getJson("/torn/items?cat=Special", publicKey, "training-calculator-item-catalogue", "specialItems", false),
         getJson("/torn/items?cat=Enhancer", publicKey, "training-calculator-item-catalogue", "enhancerItems", false),
       ]
-      const [liveProfilePayload, perksPayload, gymsPayload, cityStatsPayload, drugItemsPayload, drinkItemsPayload, boosterItemsPayload, specialItemsPayload, enhancerItemsPayload] =
+      const [, battleStatsPayload, gymPayload, barsPayload, refillsPayload, cooldownsPayload, jobPayload, jobPointsPayload, perksPayload, gymsPayload, cityStatsPayload, drugItemsPayload, drinkItemsPayload, boosterItemsPayload, specialItemsPayload, enhancerItemsPayload] =
         await Promise.all([...userRequests, ...publicRequests])
-      const battleStatsPayload = liveProfilePayload
-      const gymPayload = liveProfilePayload
-      const barsPayload = liveProfilePayload
-      const refillsPayload = liveProfilePayload
-      const cooldownsPayload = liveProfilePayload
-      const jobPayload = liveProfilePayload
-      const jobPointsPayload = liveProfilePayload
 
       const list = (payload: Record<string, unknown> | null, key: string): Record<string, unknown>[] => {
         const rows = payload && Array.isArray(payload[key]) ? payload[key] as unknown[] : []
@@ -9446,6 +9519,13 @@ export default {
         speed: battleValue("speed"),
         dexterity: battleValue("dexterity"),
         total: battles && typeof battles.total === "number" ? battles.total : null,
+      }
+      if ([battleStats.strength, battleStats.defense, battleStats.speed, battleStats.dexterity].some(value => typeof value === "number")) {
+        try {
+          await enqueueGymTrainingHistoryAfterBattleStatsChange(env, session.player_id, battleStats)
+        } catch {
+          console.error("Gym training history reconciliation could not be queued", { playerId: session.player_id })
+        }
       }
       const battleStatModifiers = Object.fromEntries(["strength", "defense", "speed", "dexterity"].map(stat => {
         const detail = battles && isRecord(battles[stat]) ? battles[stat] as Record<string, unknown> : null

@@ -9,6 +9,7 @@ import { calculateDailyTrainingSupply, getWeeklyStockEnergyBonus } from "../src/
 const read = path => readFileSync(resolve(process.cwd(), path), "utf8");
 const worker = read("src/worker/index.ts");
 const migration = read("migrations/auth/0033_gym_training_history.sql");
+const incrementalMigration = read("migrations/auth/0047_gym_training_incremental_reconciliation.sql");
 const workspace = read("src/components/portal/workspaces.tsx");
 const classifier = read("src/lib/gym-training/logs.ts");
 const calculator = read("src/components/portal/training-calculator.tsx");
@@ -129,6 +130,19 @@ assert.ok(calculator.includes("getWeeklyStockEnergyBonus(day, projectionMcsBlock
 assert.ok(classifier.includes("const gymCategory ="));
 assert.ok(classifier.includes("const trainingSignal ="));
 assert.ok(classifier.includes("return gymCategory && trainingSignal"));
+assert.ok(worker.includes('import { parseGymHistoryLog } from "../lib/gym-training/history.js"'));
+assert.ok(worker.includes('getJson("/user/profile", memberKey, "training-calculator-live-profile", "liveProfile")'));
+assert.ok(worker.includes('getJson("/user/battlestats", memberKey, "training-calculator-battle-stats", "battleStats")'));
+assert.ok(worker.includes('"X-Http-Status-Codes": "true"'));
+assert.ok(worker.includes("enqueueGymTrainingHistoryAfterBattleStatsChange(env, session.player_id, battleStats)"));
+assert.ok(worker.includes("last_battle_stats_signature = ?"));
+assert.ok(worker.includes("stop_before_timestamp = ?"));
+assert.ok(worker.includes("Number(raw.timestamp) < Number(job.stop_before_timestamp)"));
+assert.ok(!worker.includes("/user?selections=battlestats%2Cgym%2Cbars%2Crefills%2Ccooldowns%2Cjob%2Cjobpoints"));
+assert.ok(incrementalMigration.includes("ADD COLUMN stop_before_timestamp INTEGER"));
+assert.ok(incrementalMigration.includes("ADD COLUMN last_battle_stats_signature TEXT"));
+assert.ok(calculator.includes("window.setInterval(() => setRefreshKey(value => value + 1), 15 * 60 * 1000)"));
+assert.ok(calculator.includes("auto-refresh every 15 min"));
 assert.ok(calculator.includes('import { estimateEnergyEquivalentGain } from "../../lib/gym-training/gains.js"'));
 assert.ok(calculator.includes('import { parseGymHistoryLog } from "../../lib/gym-training/history.js"'));
 assert.ok(calculator.includes("details.statAfter"));
