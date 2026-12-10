@@ -33,7 +33,7 @@ assert.match(directoryRoutes, /faction_id = \?/);
 assert.match(directoryRoutes, /faction_director_snapshots WHERE player_id = \? AND company_id = \? AND faction_id = \?/);
 assert.doesNotMatch(directoryRoutes, /faction_id = '8317'/);
 
-const gateStart = worker.indexOf("// Faction modules still have legacy Naughty Souls data surfaces");
+const gateStart = worker.indexOf("// Only explicitly migrated faction modules may bypass the tenant gate.");
 const gateEnd = worker.indexOf("// The portal consent gate already performed full session/authz validation.", gateStart);
 const gate = worker.slice(gateStart, gateEnd);
 assert.match(gate, /tenantScopedFactionPaths/);
