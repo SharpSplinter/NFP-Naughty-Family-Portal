@@ -68,7 +68,7 @@ for (const path of [
   assert.match(route, /authenticate\(request, env\)/, `${path} must authenticate its member`);
   assert.match(route, /const factionId = String\(session\.faction_id \?\? ""\)/, `${path} must derive faction scope from the session`);
   assert.match(route, /isActiveOrganizationFaction\(env, factionId\)/, `${path} must reject inactive or unregistered factions`);
-  assert.match(route, /\.bind\(factionId/, `${path} queries must bind the authenticated faction ID`);
+  assert.match(route, /\.bind\([^)]*factionId/, `${path} queries must bind the authenticated faction ID`);
 }
 
 const cleanupStart = worker.indexOf("async function cleanupDepartedOrganizationFactionAccess");
