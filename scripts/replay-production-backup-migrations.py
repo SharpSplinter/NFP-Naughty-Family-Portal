@@ -14,9 +14,8 @@ import sys
 from pathlib import Path
 
 
-EXPECTED_MIGRATION_NUMBERS = list(range(13, 48))
-EXPECTED_RESTORED_MIGRATION_COUNT = 51
-EXPECTED_PENDING_MIGRATION_NUMBERS = [47]
+FIRST_RELEASE_MIGRATION_NUMBER = 13
+EXPECTED_LEGACY_MIGRATION_LEDGER_ENTRIES = 17
 
 
 def sha256_file(path: Path) -> str:
@@ -110,21 +109,29 @@ def replay_backup(
                 number = int(path.name.split("_", 1)[0])
             except ValueError:
                 continue
-            if 13 <= number <= 47:
+            if number >= FIRST_RELEASE_MIGRATION_NUMBER:
                 candidate_files.append(path)
 
         numbers = [int(path.name.split("_", 1)[0]) for path in candidate_files]
-        if numbers != EXPECTED_MIGRATION_NUMBERS:
+        if not numbers:
+            raise RuntimeError("The checked-out migration directory has no release migrations.")
+        latest_migration_number = max(numbers)
+        expected_migration_numbers = list(
+            range(FIRST_RELEASE_MIGRATION_NUMBER, latest_migration_number + 1)
+        )
+        if numbers != expected_migration_numbers:
             raise RuntimeError(
-                "The checked-out migration directory must contain exactly one ordered migration for every prefix 0013 through 0047."
+                "The checked-out migration directory must contain exactly one ordered migration "
+                f"for every prefix {FIRST_RELEASE_MIGRATION_NUMBER:04d} through {latest_migration_number:04d}."
             )
 
-        # The selected production backup was created after migrations 0044, 0045,
-        # and 0046 had been applied. The release candidate adds migration 0047,
-        # so migrations 0013-0046 must be present and 0047 pending.
+        # A release backup must already contain every migration before the
+        # newest migration in the checked-out candidate. Only that newest
+        # migration may be pending; this keeps the rehearsal aligned as the
+        # production migration ledger advances.
         missing_applied = [
             path.name for path in candidate_files
-            if int(path.name.split("_", 1)[0]) <= 46 and path.name not in applied
+            if int(path.name.split("_", 1)[0]) < latest_migration_number and path.name not in applied
         ]
         if missing_applied:
             raise RuntimeError(
@@ -134,17 +141,22 @@ def replay_backup(
 
         pending = [path for path in candidate_files if path.name not in applied]
         pending_numbers = [int(path.name.split("_", 1)[0]) for path in pending]
-        if pending_numbers != EXPECTED_PENDING_MIGRATION_NUMBERS:
+        if pending_numbers != [latest_migration_number]:
             raise RuntimeError(
-                "Expected only migration 0047 to be pending for this release candidate; "
+                f"Expected only migration {latest_migration_number:04d} to be pending for this release candidate; "
                 f"found {pending_numbers}."
             )
 
-        if len(applied) != EXPECTED_RESTORED_MIGRATION_COUNT:
+        expected_restored_count = (
+            EXPECTED_LEGACY_MIGRATION_LEDGER_ENTRIES
+            + latest_migration_number
+            - FIRST_RELEASE_MIGRATION_NUMBER
+        )
+        if len(applied) != expected_restored_count:
             raise RuntimeError(
                 "Expected the production backup to contain "
-                f"{EXPECTED_RESTORED_MIGRATION_COUNT} applied migration ledger entries through 0046; "
-                f"found {len(applied)} entries."
+                f"{expected_restored_count} applied migration ledger entries through "
+                f"{latest_migration_number - 1:04d}; found {len(applied)} entries."
             )
 
         before_counts = application_table_counts(connection)

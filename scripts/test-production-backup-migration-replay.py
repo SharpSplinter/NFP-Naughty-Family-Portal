@@ -201,6 +201,34 @@ with tempfile.TemporaryDirectory() as temp:
     except RuntimeError as error:
         assert "SHA-256 did not match" in str(error)
 
+    # The current production release now has migration 0048 pending after 0047.
+    # Verify the same validator derives that newer tip and ledger count correctly.
+    migrations_48 = root / "migrations-0048"
+    migrations_48.mkdir()
+    for prior_migration in migrations.glob("*.sql"):
+        (migrations_48 / prior_migration.name).write_bytes(prior_migration.read_bytes())
+    migration_0048 = migrations_48 / "0048_fixture.sql"
+    migration_0048.write_text(
+        "CREATE TABLE member_battle_stats_snapshots (snapshot_id TEXT PRIMARY KEY, captured_at TEXT NOT NULL);\n"
+        "CREATE INDEX idx_member_battle_stats_refresh_attempt ON member_battle_stats_snapshots(captured_at);\n",
+        encoding="utf-8",
+    )
+    snapshot_48 = root / "restored-through-0047.sql"
+    snapshot_48.write_text(
+        original_sql
+        + "\n" + (migrations / "0047_fixture.sql").read_text(encoding="utf-8")
+        + "\nINSERT INTO d1_migrations (name) VALUES ('0047_fixture.sql');\n",
+        encoding="utf-8",
+    )
+    snapshot_48_hash = hashlib.sha256(snapshot_48.read_bytes()).hexdigest()
+    release_48 = module.replay_backup(snapshot_48, migrations_48, snapshot_48_hash)
+    assert release_48["result"] == "success"
+    assert release_48["starting_migration_count"] == 52
+    assert release_48["final_migration_count"] == 53
+    assert release_48["replayed_migrations"] == ["0048_fixture.sql"]
+    assert release_48["row_count_decreases"] == 0
+    assert release_48["foreign_key_violations"] == 0
+
 print(
     "PASS local production-backup migration replay harness: 51-entry current ledger through 0046, "
     "0047 pending, ambiguous director lineage quarantined, additive schema preservation, integrity, and checksum guard."
