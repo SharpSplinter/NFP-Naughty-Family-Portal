@@ -415,7 +415,7 @@ async function verifyFactionMembershipWithKey(apiKey: string): Promise<string> {
     const error = isRecord(payload) && isRecord(payload.error) ? payload.error : null
     if (!response.ok || error) {
       const code = typeof error?.code === "number" ? error.code : undefined
-      throw Object.assign(new Error(code === 5 ? "Torn rate limit reached while checking faction membership." : code === 9 ? "Torn's API is currently disabled." : "Could not refresh current Naughty Souls membership."), { status: code === 5 || code === 8 || code === 14 ? 429 : code === 9 ? 503 : 502 })
+      throw Object.assign(new Error(code === 5 ? "Torn rate limit reached while checking faction membership." : code === 9 ? "Torn's API is currently disabled." : "Could not refresh current faction membership."), { status: code === 5 || code === 8 || code === 14 ? 429 : code === 9 ? 503 : 502 })
     }
     const faction = isRecord(payload) && isRecord(payload.faction) ? payload.faction : null
     const id = faction?.id ?? (isRecord(payload) ? payload.faction_id : undefined)
@@ -7502,24 +7502,67 @@ async function handleOrganizationRequest(
     const body: unknown = await request.json().catch(() => null)
     const targetPlayerId = isRecord(body) && typeof body.playerId === "string" ? body.playerId.trim() : ""
     if (!/^[1-9]\d*$/.test(targetPlayerId)) return jsonResponse({ error: "Enter a valid Torn player ID." }, 400, origin)
+
     const target = await db.prepare(
-      "SELECT p.player_id AS playerId, p.player_name AS playerName, p.faction_id AS factionId, p.faction_verified_at AS verifiedAt FROM players p WHERE p.player_id = ?",
-    ).bind(targetPlayerId).first<{ playerId: string; playerName: string; factionId: string | null; verifiedAt: string | null }>()
-    if (!target || !target.factionId) return jsonResponse({ error: "That player must sign in to the portal before being granted organization administration." }, 404, origin)
+      "SELECT p.player_id AS playerId, p.player_name AS playerName, p.faction_id AS factionId FROM players p WHERE p.player_id = ?",
+    ).bind(targetPlayerId).first<{ playerId: string; playerName: string; factionId: string | null }>()
+    if (!target) return jsonResponse({ error: "That player must sign in to the portal before being granted organization administration." }, 404, origin)
+
+    // Do not make organization-admin eligibility depend on an arbitrarily fresh
+    // cached timestamp. Prove current membership with the target member's own
+    // saved Torn key at the moment the owner grants the role.
+    const targetKey = await savedKey(env, targetPlayerId).catch(() => null)
+    if (!targetKey) {
+      return jsonResponse({ error: "That player must sign in again with their own Torn API key before organization administration can be granted." }, 409, origin)
+    }
+
+    let verifiedFactionId = ""
+    try {
+      verifiedFactionId = await verifyFactionMembershipWithKey(targetKey)
+    } catch {
+      return jsonResponse({
+        error: "Torn could not verify this player's current faction membership. Ask them to sign in again with a faction-enabled Torn API key, then retry.",
+      }, 503, origin)
+    }
+
+    // A successful live check is authoritative. If it detects a faction change,
+    // complete the same tenant-scoped departure cleanup used by session auth
+    // before recording the new membership.
+    if (target.factionId && target.factionId !== verifiedFactionId) {
+      try {
+        if (target.factionId === NAUGHTY_SOULS_FACTION_ID) {
+          await removeDepartedFactionAccess(env, targetPlayerId)
+        } else {
+          await cleanupDepartedOrganizationFactionAccess(env, targetPlayerId, target.factionId)
+        }
+      } catch {
+        await db.prepare("UPDATE players SET membership_check_status = 'cleanup_pending' WHERE player_id = ?")
+          .bind(targetPlayerId).run().catch(() => undefined)
+        return jsonResponse({ error: "Torn confirmed a faction change, but the previous faction access cleanup did not finish. Retry after the portal completes that cleanup." }, 503, origin)
+      }
+    }
+
+    const now = new Date().toISOString()
+    await db.prepare(
+      "UPDATE players SET faction_id = ?, faction_verified_at = ?, membership_check_attempted_at = ?, membership_check_status = NULL, updated_at = ? WHERE player_id = ?",
+    ).bind(verifiedFactionId || null, now, now, now, targetPlayerId).run()
+
+    if (!verifiedFactionId) {
+      return jsonResponse({ error: "Torn confirmed that this player is not currently in a faction." }, 409, origin)
+    }
     const targetFaction = await db.prepare(
       "SELECT faction_id FROM organization_factions WHERE organization_id = ? AND faction_id = ? AND status = 'active'",
-    ).bind(scope.organizationId, target.factionId).first<{ faction_id: string }>()
-    const verifiedAge = target.verifiedAt ? Date.now() - Date.parse(target.verifiedAt) : Number.POSITIVE_INFINITY
-    if (!targetFaction || !Number.isFinite(verifiedAge) || verifiedAge < 0 || verifiedAge > 15 * 60 * 1000) {
-      return jsonResponse({ error: "That player must have a recently verified membership in one of this organization's factions." }, 409, origin)
+    ).bind(scope.organizationId, verifiedFactionId).first<{ faction_id: string }>()
+    if (!targetFaction) {
+      return jsonResponse({ error: "Torn confirmed that this player's current faction is not linked to this organization." }, 409, origin)
     }
-    const now = new Date().toISOString()
+
     await db.prepare(
       "INSERT INTO organization_members (organization_id, player_id, organization_role, granted_by, granted_at) VALUES (?, ?, 'admin', ?, ?) ON CONFLICT(organization_id, player_id) DO UPDATE SET organization_role = CASE WHEN organization_members.organization_role = 'owner' THEN 'owner' ELSE 'admin' END, granted_by = excluded.granted_by, granted_at = excluded.granted_at, revoked_by = NULL, revoked_at = NULL",
     ).bind(scope.organizationId, targetPlayerId, session.player_id, now).run()
     await writeAdminAudit(env, session, "organization.admin_granted", "member", targetPlayerId, "succeeded",
-      "Granted organization administration to a recently verified member.", { organizationId: scope.organizationId })
-    return jsonResponse({ granted: true, playerId: targetPlayerId, playerName: target.playerName, role: "admin" }, 200, origin)
+      "Granted organization administration after fresh Torn membership verification.", { organizationId: scope.organizationId, factionId: verifiedFactionId })
+    return jsonResponse({ granted: true, playerId: targetPlayerId, playerName: target.playerName, factionId: verifiedFactionId, role: "admin" }, 200, origin)
   }
 
   if (url.pathname === "/api/organization/members/revoke" && request.method === "POST") {

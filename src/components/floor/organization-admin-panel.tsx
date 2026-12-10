@@ -426,7 +426,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
 
     {tab === "members" && <div className="admin-section-stack">
       <section className="panel admin-subpanel">
-        <div className="panel-heading"><div><h3>Organization administrators</h3><p>Grant admin access only to players who have signed in and have a recently verified membership in one of the linked factions. Sister-faction leaders are added automatically when their faction is linked.</p></div></div>
+        <div className="panel-heading"><div><h3>Organization administrators</h3><p>Grant admin access only to players who have signed in with their own Torn API key. NFP checks their current faction membership with Torn when you grant access; their faction must be linked to this organization. Sister-faction leaders are added automatically when their faction is linked.</p></div></div>
         <form className="admin-detail-actions" onSubmit={grantAdministrator}>
           <label className="admin-field-label">Torn player ID<input inputMode="numeric" value={administratorPlayerId} onChange={(event) => setAdministratorPlayerId(event.target.value.replace(/\D/g, ""))} placeholder="Player ID" required /></label>
           <button type="submit" className="secondary-button" disabled={saving || !context?.canManage || !administratorPlayerId.trim()}>Grant organization admin</button>
