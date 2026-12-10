@@ -52,6 +52,7 @@ import { calculateHalloweenExchangeMarketValue, type HalloweenExchangeMarketPric
 import { applyChristmasTownMarketPrices, calculateChristmasTownMetrics, type ChristmasTownEventLogRow } from "../lib/christmas-town/metrics"
 import { isGymTrainingLog } from "../lib/gym-training/logs"
 import { parseGymHistoryLog } from "../lib/gym-training/history.js"
+import { parseTornUserBattleStats } from "../lib/gym-training/battle-stats-refresh.js"
 import { parsePrivateLiveBars, parsePrivateLiveCooldowns, parsePrivateLiveNetworth } from "../lib/faction-performance/private-live"
 import { officialSnapshotSourceTime, manualRecoverySnapshotSourceTime } from "./snapshot-provenance"
 import { weeklyFactionReportingDay } from "./weekly-faction-snapshot"
@@ -851,6 +852,7 @@ async function invalidateMemberKeyDependents(env: WorkerEnv, playerId: string, p
   await db.prepare("DELETE FROM faction_member_private_live_snapshots WHERE player_id = ?").bind(playerId).run()
   await db.prepare("DELETE FROM member_private_live_keys WHERE player_id = ?").bind(playerId).run()
   await db.prepare("DELETE FROM portal_member_key_capabilities WHERE player_id = ?").bind(playerId).run()
+  await db.prepare("DELETE FROM member_battle_stats_snapshots WHERE player_id = ?").bind(playerId).run()
   await db.prepare("DELETE FROM halloween_historical_keys WHERE player_id = ?").bind(playerId).run()
   await db.prepare("UPDATE halloween_collection_jobs SET status = 'cancelled', last_error = ?, updated_at = ? WHERE player_id = ? AND status IN ('queued', 'running')")
     .bind("The member's portal API key changed or was removed. Re-enable historical collection with the current key.", now, playerId).run()
@@ -4725,6 +4727,9 @@ async function handleGlobalRankingQueueBatch(batch: { messages: QueueMessage[]; 
       } else if (body.kind === "halloween-live-snapshot" && liveSnapshotJobId) {
         await requireDb(env).prepare("UPDATE halloween_live_snapshot_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
           .bind("Live Halloween snapshot exhausted its queue retries.", new Date().toISOString(), liveSnapshotJobId).run()
+      } else if (body.kind === "hourly-user-battle-stats-refresh" && typeof body.playerId === "string") {
+        await requireDb(env).prepare("UPDATE member_battle_stats_snapshots SET last_error = ?, updated_at = ? WHERE player_id = ?")
+          .bind("Hourly Battle Stats refresh exhausted its queue retries.", new Date().toISOString(), body.playerId).run()
       } else if (body.kind === "gym-training-log-collection" && halloweenJobId) {
         await requireDb(env).prepare("UPDATE gym_training_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ? AND status NOT IN ('complete', 'cancelled')")
           .bind("Gym training history collection exhausted its background queue retries.", new Date().toISOString(), halloweenJobId).run()
@@ -4857,6 +4862,21 @@ async function handleGlobalRankingQueueBatch(batch: { messages: QueueMessage[]; 
         else {
           await requireDb(env).prepare("UPDATE halloween_live_snapshot_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
             .bind("Live Halloween snapshot failed after repeated Torn API errors.", new Date().toISOString(), liveSnapshotJobId).run()
+          message.ack()
+        }
+      }
+      continue
+    }
+    if (body.kind === "hourly-user-battle-stats-refresh" && typeof body.playerId === "string") {
+      try {
+        await runUserBattleStatsRefresh(env, body.playerId)
+        message.ack()
+      } catch {
+        const attempts = Number(message.attempts ?? 1)
+        if (attempts < 4) message.retry({ delaySeconds: Math.min(90, attempts * 15) })
+        else {
+          await requireDb(env).prepare("UPDATE member_battle_stats_snapshots SET last_error = ?, updated_at = ? WHERE player_id = ?")
+            .bind("Hourly Battle Stats refresh failed after repeated Torn API errors.", new Date().toISOString(), body.playerId).run()
           message.ack()
         }
       }
@@ -8312,6 +8332,94 @@ async function handleAdminRequest(
   return jsonResponse({ error: "Administration route not found." }, 404, origin)
 }
 
+async function runUserBattleStatsRefresh(env: WorkerEnv, playerId: string): Promise<void> {
+  const db = requireDb(env)
+  const now = new Date().toISOString()
+  const memberStatus = await db.prepare("SELECT disabled_at AS disabledAt FROM dashboard_member_status WHERE player_id = ?")
+    .bind(playerId).first<{ disabledAt: string | null }>()
+  if (memberStatus?.disabledAt) return
+  const consent = await db.prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
+    .bind(playerId).first<PortalConsentRecord>()
+  if (!(await portalConsentIsCurrent(env, playerId, consent))) {
+    await db.prepare("UPDATE member_battle_stats_snapshots SET last_error = ?, updated_at = ? WHERE player_id = ?")
+      .bind("Current portal consent or the saved API-key fingerprint is unavailable.", now, playerId).run()
+    return
+  }
+  const apiKey = await savedKey(env, playerId)
+  if (!apiKey) {
+    await db.prepare("UPDATE member_battle_stats_snapshots SET last_error = ?, updated_at = ? WHERE player_id = ?")
+      .bind("The saved Portal key is unavailable.", now, playerId).run()
+    return
+  }
+  const fetcher = env.TORN_API_FIXTURE?.fetch.bind(env.TORN_API_FIXTURE) || fetch
+  const response = await trackedTornFetch("hourly-user-battle-stats", "https://api.torn.com/v2/user/battlestats", {
+    headers: { Authorization: "ApiKey " + apiKey, Accept: "application/json", "X-Http-Status-Codes": "true" },
+    signal: AbortSignal.timeout(12000),
+  }, fetcher, playerId)
+  const payload: unknown = await response.json().catch(() => null)
+  const apiError = isRecord(payload) && isRecord(payload.error) ? payload.error : null
+  if (!response.ok || apiError) {
+    const code = typeof apiError?.code === "number" ? apiError.code : null
+    const detail = code === null ? "Torn Battle Stats refresh failed." : `Torn API error ${code}: ${typeof apiError?.error === "string" ? apiError.error : "request failed"}`
+    await db.prepare("UPDATE member_battle_stats_snapshots SET last_error = ?, updated_at = ? WHERE player_id = ?")
+      .bind(detail.slice(0, 220), now, playerId).run()
+    return
+  }
+  const stats = parseTornUserBattleStats(payload)
+  if (!stats) {
+    await db.prepare("UPDATE member_battle_stats_snapshots SET last_error = ?, updated_at = ? WHERE player_id = ?")
+      .bind("Torn returned an incomplete Battle Stats response.", now, playerId).run()
+    return
+  }
+  const root = isRecord(payload) ? payload : {}
+  const sourceTimestamp = typeof root.timestamp === "number" && Number.isFinite(root.timestamp) ? Math.floor(root.timestamp) : null
+  const previous = await db.prepare("SELECT source_timestamp AS sourceTimestamp FROM member_battle_stats_snapshots WHERE player_id = ?")
+    .bind(playerId).first<{ sourceTimestamp: number | null }>()
+  const previousSource = previous?.sourceTimestamp == null ? null : Number(previous.sourceTimestamp)
+  const isOlder = previousSource !== null && (sourceTimestamp === null || sourceTimestamp < previousSource)
+  if (isOlder) return
+
+  await db.prepare("INSERT INTO member_battle_stats_snapshots (player_id, captured_at, source_timestamp, stats_json, last_attempt_at, last_error, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?) ON CONFLICT(player_id) DO UPDATE SET captured_at = excluded.captured_at, source_timestamp = excluded.source_timestamp, stats_json = excluded.stats_json, last_attempt_at = excluded.last_attempt_at, last_error = NULL, updated_at = excluded.updated_at WHERE member_battle_stats_snapshots.source_timestamp IS NULL OR (excluded.source_timestamp IS NOT NULL AND excluded.source_timestamp >= member_battle_stats_snapshots.source_timestamp)")
+    .bind(playerId, now, sourceTimestamp, asJson(isRecord(root.battlestats) ? root.battlestats : stats), now, now).run()
+
+  // Reuse main's consent-gated, bounded incremental gym-history collector.
+  await enqueueGymTrainingHistoryAfterBattleStatsChange(env, playerId, stats)
+}
+
+async function enqueueHourlyUserBattleStatsRefresh(env: WorkerEnv, scheduledTime: number): Promise<number> {
+  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return 0
+  const db = requireDb(env)
+  const factionIds = await getActiveOrganizationFactionIds(env)
+  if (!factionIds.length) return 0
+  const cutoff = new Date(scheduledTime - 55 * 60 * 1000).toISOString()
+  const placeholders = factionIds.map(() => "?").join(",")
+  const candidates = await db.prepare(
+    `SELECT p.player_id AS playerId FROM players p
+     JOIN api_keys k ON k.player_id = p.player_id
+     JOIN portal_user_consents c ON c.player_id = p.player_id AND c.api_key_usage_accepted = 1
+     LEFT JOIN dashboard_member_status st ON st.player_id = p.player_id
+     LEFT JOIN member_battle_stats_snapshots b ON b.player_id = p.player_id
+     WHERE p.faction_id IN (${placeholders}) AND st.disabled_at IS NULL
+       AND (b.last_attempt_at IS NULL OR b.last_attempt_at <= ?)
+     ORDER BY COALESCE(b.last_attempt_at, '') ASC, p.player_id LIMIT 25`,
+  ).bind(...factionIds, cutoff).all<{ playerId: string }>()
+  let queued = 0
+  for (const row of candidates.results ?? []) {
+    const now = new Date(scheduledTime).toISOString()
+    const claim = await db.prepare("INSERT INTO member_battle_stats_snapshots (player_id, last_attempt_at, updated_at) VALUES (?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET last_attempt_at = excluded.last_attempt_at, last_error = NULL, updated_at = excluded.updated_at WHERE member_battle_stats_snapshots.last_attempt_at IS NULL OR member_battle_stats_snapshots.last_attempt_at <= ?")
+      .bind(row.playerId, now, now, cutoff).run()
+    if (Number(claim.meta?.changes ?? 0) < 1) continue
+    try {
+      await env.GLOBAL_RANKINGS_QUEUE.send({ kind: "hourly-user-battle-stats-refresh", playerId: row.playerId })
+      queued++
+    } catch {
+      await db.prepare("UPDATE member_battle_stats_snapshots SET last_attempt_at = NULL, last_error = ?, updated_at = ? WHERE player_id = ?")
+        .bind("Hourly Battle Stats refresh could not be queued.", new Date().toISOString(), row.playerId).run()
+    }
+  }
+  return queued
+}
+
 async function runFiveMinuteScheduledJobs(env: WorkerEnv, scheduledTime: number): Promise<void> {
   // Keep membership and event-window timing on the five-minute clock.
   // Weekly collection begins Sunday 19:10 EST (Monday 00:10 UTC); periodic
@@ -8321,6 +8429,7 @@ async function runFiveMinuteScheduledJobs(env: WorkerEnv, scheduledTime: number)
   const schedulerBucket = Math.floor(scheduledTime / FIVE_MINUTE_SCHEDULER_TICK_MS)
   const weeklyBoundaryMs = weeklyFactionBoundaryStart(scheduledTime)
   const weeklyRetryTick = schedulerBucket % FACTION_WEEKLY_RETRY_TICK_INTERVAL === 0
+  try { await enqueueHourlyUserBattleStatsRefresh(env, scheduledTime) } catch { /* The per-member hourly claim window retries safely on the next five-minute tick. */ }
   if (schedulerBucket % FACTION_MEMBERSHIP_REVALIDATION_TICK_INTERVAL === 0) {
     try { await revalidateFactionMembershipBatch(env, scheduledTime) } catch { /* Retry stale members on a later tick. */ }
   }
@@ -9191,9 +9300,21 @@ export default {
         }
       }
 
+      const battleStatsSnapshot = await requireDb(env).prepare("SELECT captured_at AS capturedAt, source_timestamp AS sourceTimestamp, stats_json AS statsJson FROM member_battle_stats_snapshots WHERE player_id = ?")
+        .bind(session.player_id).first<{ capturedAt: string | null; sourceTimestamp: number | null; statsJson: string | null }>()
+      const parsedBattleStatsSnapshot = battleStatsSnapshot?.statsJson ? parseStoredJson(battleStatsSnapshot.statsJson) : null
+      const battleStatsSnapshotPayload = isRecord(parsedBattleStatsSnapshot) && parseTornUserBattleStats({ battlestats: parsedBattleStatsSnapshot })
+        ? { battlestats: parsedBattleStatsSnapshot, timestamp: battleStatsSnapshot?.sourceTimestamp ?? undefined }
+        : null
+      const snapshotAgeMs = battleStatsSnapshot?.capturedAt ? Date.now() - Date.parse(battleStatsSnapshot.capturedAt) : Number.POSITIVE_INFINITY
+      const battleStatsSnapshotFresh = Boolean(battleStatsSnapshotPayload && Number.isFinite(snapshotAgeMs) && snapshotAgeMs >= 0 && snapshotAgeMs < 3600000)
+      const battleStatsRequest = battleStatsSnapshotFresh && battleStatsSnapshotPayload
+        ? Promise.resolve(battleStatsSnapshotPayload)
+        : getJson("/user/battlestats", memberKey, "training-calculator-battle-stats", "battleStats")
+
       const userRequests = [
         getJson("/user/profile", memberKey, "training-calculator-live-profile", "liveProfile"),
-        getJson("/user/battlestats", memberKey, "training-calculator-battle-stats", "battleStats"),
+        battleStatsRequest,
         getJson("/user/gym", memberKey, "training-calculator-gym", "gym"),
         getJson("/user/bars", memberKey, "training-calculator-bars", "bars"),
         getJson("/user/refills", memberKey, "training-calculator-refills", "refills"),
@@ -9321,7 +9442,8 @@ export default {
       marketEntries.forEach(([key], index) => { marketResults[key] = marketPrices[index] })
       const root = (payload: Record<string, unknown> | null, key: string): Record<string, unknown> | null =>
         payload && isRecord(payload[key]) ? payload[key] as Record<string, unknown> : null
-      const battles = root(battleStatsPayload, "battlestats")
+      const effectiveBattleStatsPayload = battleStatsPayload || battleStatsSnapshotPayload
+      const battles = root(effectiveBattleStatsPayload, "battlestats")
       const perks = root(perksPayload, "perks")
       const activeGym = root(gymPayload, "gym")
       const bars = root(barsPayload, "bars")
@@ -9544,6 +9666,8 @@ export default {
       }
       return jsonResponse({
         fetchedAt: new Date().toISOString(),
+        battleStatsCapturedAt: battleStatsSnapshotFresh ? battleStatsSnapshot?.capturedAt ?? null : battleStatsPayload ? new Date().toISOString() : battleStatsSnapshot?.capturedAt ?? null,
+        battleStatsSource: battleStatsSnapshotFresh ? "hourly-snapshot" : battleStatsPayload ? "live" : battleStatsSnapshotPayload ? "saved-fallback" : "unavailable",
         battleStats,
         battleStatModifiers,
         perks: perks || {},
