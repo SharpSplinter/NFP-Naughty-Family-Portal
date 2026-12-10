@@ -415,7 +415,7 @@ async function verifyFactionMembershipWithKey(apiKey: string): Promise<string> {
     const error = isRecord(payload) && isRecord(payload.error) ? payload.error : null
     if (!response.ok || error) {
       const code = typeof error?.code === "number" ? error.code : undefined
-      throw Object.assign(new Error(code === 5 ? "Torn rate limit reached while checking faction membership." : code === 9 ? "Torn's API is currently disabled." : "Could not refresh current Naughty Souls membership."), { status: code === 5 || code === 8 || code === 14 ? 429 : code === 9 ? 503 : 502 })
+      throw Object.assign(new Error(code === 5 ? "Torn rate limit reached while checking faction membership." : code === 9 ? "Torn's API is currently disabled." : "Could not refresh current faction membership."), { status: code === 5 || code === 8 || code === 14 ? 429 : code === 9 ? 503 : 502 })
     }
     const faction = isRecord(payload) && isRecord(payload.faction) ? payload.faction : null
     const id = faction?.id ?? (isRecord(payload) ? payload.faction_id : undefined)
@@ -695,7 +695,7 @@ async function verifyFactionApiKeyAccess(
           : permission === "missing_faction_access"
             ? "This Torn API key does not have faction API permissions. Grant faction API access to the key in Torn's API settings."
             : permission === "missing_members_selection"
-              ? "This Torn API key must include the Faction → Members selection as well as faction API access."
+              ? "This Torn API key must include the Faction â Members selection as well as faction API access."
               : "Torn returned incomplete key permission information. Refresh the key permissions and try again."
       throw Object.assign(new Error(message), { status: 403 })
     }
@@ -3460,7 +3460,7 @@ async function runHalloweenAttackMetricsPage(env: WorkerEnv, jobId: string): Pro
   const apiKey = await getHalloweenHistoricalCollectionKey(env, job.player_id)
   if (!apiKey) {
     await db.prepare("UPDATE halloween_attack_metrics_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
-      .bind("Enable historical collection in central portal preferences and connect a member key with User → Log and User → Attacks access.", new Date().toISOString(), jobId).run()
+      .bind("Enable historical collection in central portal preferences and connect a member key with User â Log and User â Attacks access.", new Date().toISOString(), jobId).run()
     return
   }
 
@@ -3514,7 +3514,7 @@ async function runHalloweenAttackMetricsPage(env: WorkerEnv, jobId: string): Pro
     const code = typeof apiError?.code === "number" ? apiError.code : undefined
     if (code === 2 || code === 16 || code === 18) {
       await db.prepare("UPDATE halloween_attack_metrics_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
-        .bind("Torn rejected the saved key for detailed attacks. Check that User → Attacks is enabled for your Custom API key.", new Date().toISOString(), jobId).run()
+        .bind("Torn rejected the saved key for detailed attacks. Check that User â Attacks is enabled for your Custom API key.", new Date().toISOString(), jobId).run()
       return
     }
     throw new Error(code === 5 || code === 8 || code === 14 ? "Torn rate limit reached during Revitalize collection." : code === 9 ? "Torn's API is currently disabled." : "Torn detailed attack request failed.")
@@ -3889,7 +3889,7 @@ async function runHalloweenLogCollectionPage(env: WorkerEnv, jobId: string): Pro
     const code = typeof apiError?.code === "number" ? apiError.code : undefined
     if (code === 2 || code === 16 || code === 18) {
       await db.prepare("UPDATE halloween_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
-        .bind("Torn rejected the saved key. Reconnect a valid key with unrestricted User → Log access.", new Date().toISOString(), jobId).run()
+        .bind("Torn rejected the saved key. Reconnect a valid key with unrestricted User â Log access.", new Date().toISOString(), jobId).run()
       return
     }
     throw new Error(code === 5 || code === 8 || code === 14 ? "Torn rate limit reached during historical collection." : code === 9 ? "Torn's API is currently disabled." : "Torn historical log request failed.")
@@ -4064,7 +4064,7 @@ async function runChristmasTownLogCollectionPage(env: WorkerEnv, jobId: string):
       const code = typeof apiError?.code === "number" ? apiError.code : undefined
       if (code === 2 || code === 16 || code === 18) {
         await db.prepare("UPDATE christmas_town_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
-          .bind("Torn rejected the saved key. Reconnect a key that includes User → Log access.", new Date().toISOString(), jobId).run()
+          .bind("Torn rejected the saved key. Reconnect a key that includes User â Log access.", new Date().toISOString(), jobId).run()
         return
       }
       throw new Error(code === 5 || code === 8 || code === 14
@@ -4242,7 +4242,7 @@ async function runGymTrainingCollectionPage(env: WorkerEnv, jobId: string): Prom
   const apiKey = connection ? await savedKey(env, job.player_id) : null
   if (!apiKey) {
     await db.prepare("UPDATE gym_training_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
-      .bind("The member's saved portal key is no longer connected. Reconnect a key with User → Log access through Account Settings.", new Date().toISOString(), jobId).run()
+      .bind("The member's saved portal key is no longer connected. Reconnect a key with User â Log access through Account Settings.", new Date().toISOString(), jobId).run()
     return
   }
 
@@ -4296,7 +4296,7 @@ async function runGymTrainingCollectionPage(env: WorkerEnv, jobId: string): Prom
       const code = typeof apiError?.code === "number" ? apiError.code : undefined
       if (code === 2 || code === 16 || code === 18) {
         await db.prepare("UPDATE gym_training_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
-          .bind("Torn rejected the saved portal key or its User → Log permission was removed. Reconnect a valid member key.", new Date().toISOString(), jobId).run()
+          .bind("Torn rejected the saved portal key or its User â Log permission was removed. Reconnect a valid member key.", new Date().toISOString(), jobId).run()
         return
       }
       throw new Error(code === 5 || code === 8 || code === 14
@@ -4739,10 +4739,10 @@ async function handleGlobalRankingQueueBatch(batch: { messages: QueueMessage[]; 
           .bind("Christmas Town history collection exhausted its background queue retries.", new Date().toISOString(), halloweenJobId).run()
       } else if (body.kind === "halloween-log-collection" && halloweenJobId) {
         await requireDb(env).prepare("UPDATE halloween_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ? AND status NOT IN ('complete', 'cancelled')")
-          .bind("Historical collection exhausted its queue retries. Check the saved key's User → Log access and retry.", new Date().toISOString(), halloweenJobId).run()
+          .bind("Historical collection exhausted its queue retries. Check the saved key's User â Log access and retry.", new Date().toISOString(), halloweenJobId).run()
       } else if (body.kind === "halloween-attack-metrics" && halloweenJobId) {
         await requireDb(env).prepare("UPDATE halloween_attack_metrics_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ? AND status NOT IN ('complete', 'cancelled')")
-          .bind("Detailed attack collection exhausted its queue retries. Check User → Attacks access and retry.", new Date().toISOString(), halloweenJobId).run()
+          .bind("Detailed attack collection exhausted its queue retries. Check User â Attacks access and retry.", new Date().toISOString(), halloweenJobId).run()
       } else if (body.kind === "manual-snapshot-recovery" && runId) {
         await markManualSnapshotRecoveryFailed(env, runId, "Manual snapshot recovery exhausted its queue retries.")
       } else if (body.kind === "manual-snapshot-recovery" && runId) {
@@ -5945,13 +5945,13 @@ function buildWebhookPayload(endpoint: string, payload: Record<string, unknown>)
   try { url = new URL(endpoint) } catch { return payload }
   if (!((url.hostname === "discord.com" || url.hostname === "discordapp.com") && url.pathname.startsWith("/api/webhooks/"))) return payload
   const event = String(payload.event || "automation.alert")
-  if (event === "automation.test") return { content: "✅ Naughty Company Dashboard webhook test succeeded. Discord is connected and ready for alerts and summaries.", allowed_mentions: { parse: [] } }
+  if (event === "automation.test") return { content: "â Naughty Company Dashboard webhook test succeeded. Discord is connected and ready for alerts and summaries.", allowed_mentions: { parse: [] } }
   const alert = isRecord(payload.alert) ? payload.alert as unknown as WebhookAlert : null
   const digest = isRecord(payload.digest) ? payload.digest : null
   const alerts = digest && Array.isArray(digest.alerts) ? digest.alerts.filter(isRecord) as unknown as WebhookAlert[] : []
   const toEmbed = (item: WebhookAlert) => ({ title: String(item.title || "Dashboard alert").slice(0, 256), description: String(item.message || "An automation event was detected.").slice(0, 4096), color: item.severity === "critical" ? 0xD92D20 : item.severity === "warning" ? 0xF79009 : 0x1570EF, fields: [{ name: "Severity", value: String(item.severity || "info").toUpperCase().slice(0, 1024), inline: true }, { name: "Rule", value: String(item.ruleType || "automation").replace(/_/g, " ").slice(0, 1024), inline: true }, ...(item.companyId ? [{ name: "Company ID", value: String(item.companyId).slice(0, 1024), inline: true }] : [])], ...(item.createdAt ? { timestamp: item.createdAt } : {}), footer: { text: "Naughty Company Dashboard" } })
-  if (event === "automation.daily_digest") return { content: `📊 **Naughty Company Dashboard daily summary** · ${Number(digest?.eventCount || alerts.length)} alert(s)`, embeds: alerts.slice(0, 10).map(toEmbed), allowed_mentions: { parse: [] } }
-  if (alert) return { content: "🔔 **Naughty Company Dashboard alert**", embeds: [toEmbed(alert)], allowed_mentions: { parse: [] } }
+  if (event === "automation.daily_digest") return { content: `ð **Naughty Company Dashboard daily summary** Â· ${Number(digest?.eventCount || alerts.length)} alert(s)`, embeds: alerts.slice(0, 10).map(toEmbed), allowed_mentions: { parse: [] } }
+  if (alert) return { content: "ð **Naughty Company Dashboard alert**", embeds: [toEmbed(alert)], allowed_mentions: { parse: [] } }
   return { content: "Naughty Company Dashboard notification", allowed_mentions: { parse: [] } }
 }
 
@@ -7502,24 +7502,67 @@ async function handleOrganizationRequest(
     const body: unknown = await request.json().catch(() => null)
     const targetPlayerId = isRecord(body) && typeof body.playerId === "string" ? body.playerId.trim() : ""
     if (!/^[1-9]\d*$/.test(targetPlayerId)) return jsonResponse({ error: "Enter a valid Torn player ID." }, 400, origin)
+
     const target = await db.prepare(
-      "SELECT p.player_id AS playerId, p.player_name AS playerName, p.faction_id AS factionId, p.faction_verified_at AS verifiedAt FROM players p WHERE p.player_id = ?",
-    ).bind(targetPlayerId).first<{ playerId: string; playerName: string; factionId: string | null; verifiedAt: string | null }>()
-    if (!target || !target.factionId) return jsonResponse({ error: "That player must sign in to the portal before being granted organization administration." }, 404, origin)
+      "SELECT p.player_id AS playerId, p.player_name AS playerName, p.faction_id AS factionId FROM players p WHERE p.player_id = ?",
+    ).bind(targetPlayerId).first<{ playerId: string; playerName: string; factionId: string | null }>()
+    if (!target) return jsonResponse({ error: "That player must sign in to the portal before being granted organization administration." }, 404, origin)
+
+    // Do not make organization-admin eligibility depend on an arbitrarily fresh
+    // cached timestamp. Prove current membership with the target member's own
+    // saved Torn key at the moment the owner grants the role.
+    const targetKey = await savedKey(env, targetPlayerId).catch(() => null)
+    if (!targetKey) {
+      return jsonResponse({ error: "That player must sign in again with their own Torn API key before organization administration can be granted." }, 409, origin)
+    }
+
+    let verifiedFactionId = ""
+    try {
+      verifiedFactionId = await verifyFactionMembershipWithKey(targetKey)
+    } catch {
+      return jsonResponse({
+        error: "Torn could not verify this player's current faction membership. Ask them to sign in again with a faction-enabled Torn API key, then retry.",
+      }, 503, origin)
+    }
+
+    // A successful live check is authoritative. If it detects a faction change,
+    // complete the same tenant-scoped departure cleanup used by session auth
+    // before recording the new membership.
+    if (target.factionId && target.factionId !== verifiedFactionId) {
+      try {
+        if (target.factionId === NAUGHTY_SOULS_FACTION_ID) {
+          await removeDepartedFactionAccess(env, targetPlayerId)
+        } else {
+          await cleanupDepartedOrganizationFactionAccess(env, targetPlayerId, target.factionId)
+        }
+      } catch {
+        await db.prepare("UPDATE players SET membership_check_status = 'cleanup_pending' WHERE player_id = ?")
+          .bind(targetPlayerId).run().catch(() => undefined)
+        return jsonResponse({ error: "Torn confirmed a faction change, but the previous faction access cleanup did not finish. Retry after the portal completes that cleanup." }, 503, origin)
+      }
+    }
+
+    const now = new Date().toISOString()
+    await db.prepare(
+      "UPDATE players SET faction_id = ?, faction_verified_at = ?, membership_check_attempted_at = ?, membership_check_status = NULL, updated_at = ? WHERE player_id = ?",
+    ).bind(verifiedFactionId || null, now, now, now, targetPlayerId).run()
+
+    if (!verifiedFactionId) {
+      return jsonResponse({ error: "Torn confirmed that this player is not currently in a faction." }, 409, origin)
+    }
     const targetFaction = await db.prepare(
       "SELECT faction_id FROM organization_factions WHERE organization_id = ? AND faction_id = ? AND status = 'active'",
-    ).bind(scope.organizationId, target.factionId).first<{ faction_id: string }>()
-    const verifiedAge = target.verifiedAt ? Date.now() - Date.parse(target.verifiedAt) : Number.POSITIVE_INFINITY
-    if (!targetFaction || !Number.isFinite(verifiedAge) || verifiedAge < 0 || verifiedAge > 15 * 60 * 1000) {
-      return jsonResponse({ error: "That player must have a recently verified membership in one of this organization's factions." }, 409, origin)
+    ).bind(scope.organizationId, verifiedFactionId).first<{ faction_id: string }>()
+    if (!targetFaction) {
+      return jsonResponse({ error: "Torn confirmed that this player's current faction is not linked to this organization." }, 409, origin)
     }
-    const now = new Date().toISOString()
+
     await db.prepare(
       "INSERT INTO organization_members (organization_id, player_id, organization_role, granted_by, granted_at) VALUES (?, ?, 'admin', ?, ?) ON CONFLICT(organization_id, player_id) DO UPDATE SET organization_role = CASE WHEN organization_members.organization_role = 'owner' THEN 'owner' ELSE 'admin' END, granted_by = excluded.granted_by, granted_at = excluded.granted_at, revoked_by = NULL, revoked_at = NULL",
     ).bind(scope.organizationId, targetPlayerId, session.player_id, now).run()
     await writeAdminAudit(env, session, "organization.admin_granted", "member", targetPlayerId, "succeeded",
-      "Granted organization administration to a recently verified member.", { organizationId: scope.organizationId })
-    return jsonResponse({ granted: true, playerId: targetPlayerId, playerName: target.playerName, role: "admin" }, 200, origin)
+      "Granted organization administration after fresh Torn membership verification.", { organizationId: scope.organizationId, factionId: verifiedFactionId })
+    return jsonResponse({ granted: true, playerId: targetPlayerId, playerName: target.playerName, factionId: verifiedFactionId, role: "admin" }, 200, origin)
   }
 
   if (url.pathname === "/api/organization/members/revoke" && request.method === "POST") {
@@ -9022,8 +9065,8 @@ export default {
         if (!supportsLog) {
           return jsonResponse({
             error: hasCustomLogRestrictions
-              ? "This API key limits User → Log to selected categories or log IDs. Christmas Town history needs unrestricted User → Log access so the archive cannot silently miss event records."
-              : "Christmas Town history needs an unrestricted Custom User → Log selection. Custom category or log-ID restrictions can omit event records.",
+              ? "This API key limits User â Log to selected categories or log IDs. Christmas Town history needs unrestricted User â Log access so the archive cannot silently miss event records."
+              : "Christmas Town history needs an unrestricted Custom User â Log selection. Custom category or log-ID restrictions can omit event records.",
           }, 400, origin)
         }
         const factionId = await verifyFactionMembershipWithKey(apiKey)
@@ -9663,7 +9706,7 @@ export default {
         }]
       }))
       if (!battleStats.strength && !battleStats.defense && !battleStats.speed && !battleStats.dexterity) {
-        errors.battleStats = errors.battleStats || "Torn did not return battle stats. Check your API key's User → Battlestats selection."
+        errors.battleStats = errors.battleStats || "Torn did not return battle stats. Check your API key's User â Battlestats selection."
       }
       return jsonResponse({
         fetchedAt: new Date().toISOString(),
@@ -9736,7 +9779,7 @@ export default {
       let latestSyncError: string | null = Number(preference?.enabled) !== 1
         ? "Live Torn log refresh is disabled. Enable Gym Training history in Account Settings to include your latest trains."
         : !connection
-          ? "Connect a Torn key with User → Log access in Account Settings to refresh your latest trains."
+          ? "Connect a Torn key with User â Log access in Account Settings to refresh your latest trains."
           : null
       let currentTornLogs: Array<{ logId: string; timestamp: number; category: string | null; title: string | null; record: unknown }> = []
       if (Number(preference?.enabled) === 1 && connection) {
@@ -9846,8 +9889,8 @@ export default {
         if (!supportsLog) {
           return jsonResponse({
             error: logAccess?.custom_permissions === true
-              ? "This key restricts User → Log to selected categories or log IDs. Gym training history needs unrestricted User → Log access to avoid silently incomplete imports."
-              : "Gym training history needs an unrestricted Custom User → Log selection.",
+              ? "This key restricts User â Log to selected categories or log IDs. Gym training history needs unrestricted User â Log access to avoid silently incomplete imports."
+              : "Gym training history needs an unrestricted Custom User â Log selection.",
           }, 400, origin)
         }
         const factionId = await verifyFactionMembershipWithKey(apiKey)
@@ -9877,7 +9920,7 @@ export default {
           .bind(session.player_id).first<{ player_id: string }>(),
       ])
       if (Number(preference?.enabled) !== 1 || !connection) {
-        return jsonResponse({ error: "Enable central historical collection and validate your member key's User → Log access before queuing gym training history." }, 409, origin)
+        return jsonResponse({ error: "Enable central historical collection and validate your member key's User â Log access before queuing gym training history." }, 409, origin)
       }
       let job = await db.prepare("SELECT job_id AS jobId, status, pages_collected AS pagesCollected, logs_scanned AS logsScanned, logs_collected AS logsCollected FROM gym_training_collection_jobs WHERE player_id = ?")
         .bind(session.player_id).first<{ jobId: string; status: string; pagesCollected: number; logsScanned: number; logsCollected: number }>()
@@ -9932,9 +9975,9 @@ export default {
         if (String(keyOwner ?? "") !== session.player_id) return jsonResponse({ error: "Your saved portal key does not belong to this Torn account. Sign in again with your own key." }, 403, origin)
         const accessType = typeof access?.type === "string" ? access.type : ""
         const supportsCustomArchive = ["Full Access", "Custom Access", "Custom"].includes(accessType) && userSelections.includes("log") && userSelections.includes("attacks")
-        if (!supportsCustomArchive) return jsonResponse({ error: "Halloween historical collection needs a Custom API key with both User → Log and User → Attacks selections." }, 400, origin)
-        if (!userSelections.includes("log")) return jsonResponse({ error: "Your saved portal key is missing the User → Log selection required for historical Halloween collection." }, 400, origin)
-        if (!userSelections.includes("attacks")) return jsonResponse({ error: "Your saved portal key is missing the User → Attacks selection required for Revitalize proc collection." }, 400, origin)
+        if (!supportsCustomArchive) return jsonResponse({ error: "Halloween historical collection needs a Custom API key with both User â Log and User â Attacks selections." }, 400, origin)
+        if (!userSelections.includes("log")) return jsonResponse({ error: "Your saved portal key is missing the User â Log selection required for historical Halloween collection." }, 400, origin)
+        if (!userSelections.includes("attacks")) return jsonResponse({ error: "Your saved portal key is missing the User â Attacks selection required for Revitalize proc collection." }, 400, origin)
         const encrypted = await encryptKey(env, apiKey)
         const now = new Date().toISOString()
         await requireDb(env).prepare("INSERT INTO halloween_historical_keys (player_id, ciphertext, iv, last_four, access_level, consent_version, consented_at, last_validated_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id) DO UPDATE SET ciphertext = excluded.ciphertext, iv = excluded.iv, last_four = excluded.last_four, access_level = excluded.access_level, consent_version = excluded.consent_version, consented_at = excluded.consented_at, last_validated_at = excluded.last_validated_at, updated_at = excluded.updated_at")
@@ -10642,7 +10685,7 @@ export default {
               "Public last-action state changed between sampled completed rosters.", oldActivity, newActivity)
           }
           const statusSummary = (row: { statusDescription: string | null; statusState: string | null; statusDetails: string | null }) =>
-            [row.statusDescription, row.statusState, row.statusDetails].map(value => value?.trim() || "").filter(Boolean).join(" · ") || "Unknown"
+            [row.statusDescription, row.statusState, row.statusDetails].map(value => value?.trim() || "").filter(Boolean).join(" Â· ") || "Unknown"
           const oldStatus = statusSummary({
             statusDescription: current.previousStatusDescription,
             statusState: current.previousStatusState,
@@ -10652,8 +10695,8 @@ export default {
           if (oldStatus !== newStatus || displayValue(current.previousStatusUntil) !== displayValue(current.statusUntil)) {
             const oldTimer = displayValue(current.previousStatusUntil)
             const newTimer = displayValue(current.statusUntil)
-            const oldLabel = oldTimer === "Unknown" ? oldStatus : oldStatus + " · " + oldTimer
-            const newLabel = newTimer === "Unknown" ? newStatus : newStatus + " · " + newTimer
+            const oldLabel = oldTimer === "Unknown" ? oldStatus : oldStatus + " Â· " + oldTimer
+            const newLabel = newTimer === "Unknown" ? newStatus : newStatus + " Â· " + newTimer
             pushEvent("status_changed", occurredAt, userId, memberName,
               "Public member status or timer changed between sampled completed rosters.", oldLabel, newLabel)
           }
@@ -11153,7 +11196,7 @@ export default {
           ...cachedData,
           cache: { status: "stale", capturedAt: cached?.capturedAt ?? null, warning: "Faction Torn API credential is unavailable; showing the last cached war matrix." },
         }, 200, origin, { "cache-control": "private, max-age=60" })
-        return jsonResponse({ error: "A Torn API credential is not configured for this faction in Organization → API Connections." }, 503, origin)
+        return jsonResponse({ error: "A Torn API credential is not configured for this faction in Organization â API Connections." }, 503, origin)
       }
 
       try {
@@ -11445,7 +11488,7 @@ export default {
           members,
         }, 200, origin, { "cache-control": "private, max-age=30" })
       } catch {
-        return jsonResponse({ error: "TornStats weekly battle-stat storage is unavailable. Apply migration 0042 and verify the faction Donor Key in Organization → API Connections." }, 503, origin)
+        return jsonResponse({ error: "TornStats weekly battle-stat storage is unavailable. Apply migration 0042 and verify the faction Donor Key in Organization â API Connections." }, 503, origin)
       }
     }
     if (url.pathname === "/api/faction/performance" && request.method === "GET") {
@@ -11739,7 +11782,7 @@ export default {
         if (request.method === "POST") {
           const serviceKey = await loadOrganizationCredential(env, factionId, "torn")
             ?? (factionId === NAUGHTY_SOULS_FACTION_ID ? workerServiceTornApiKey(env) : null)
-          if (!serviceKey) return jsonResponse({ error: "A valid Torn API credential is not configured for this faction in Organization → API Connections." }, 503, origin)
+          if (!serviceKey) return jsonResponse({ error: "A valid Torn API credential is not configured for this faction in Organization â API Connections." }, 503, origin)
           const synced = await syncFactionDirectorDirectory(env, serviceKey, 20, false, false, false, false, undefined, factionId)
           const weeklyCounts = await getWeeklyFactionStarCounts(env, factionId)
           const factionDb = requireDb(env)
