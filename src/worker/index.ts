@@ -353,6 +353,21 @@ async function isActiveOrganizationFaction(env: WorkerEnv, factionId: string): P
   return row?.active === 1
 }
 
+async function loadActiveOrganizationFactionIds(env: WorkerEnv): Promise<string[]> {
+  const rows = await requireDb(env).prepare(
+    "SELECT f.faction_id AS factionId FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id WHERE f.status = 'active' AND o.status = 'active' ORDER BY f.faction_id",
+  ).all<{ factionId: string }>()
+  return Array.from(new Set((rows.results ?? []).map((row) => String(row.factionId)).filter((id) => /^[1-9]\\d*$/.test(id))))
+}
+
+async function loadFactionDirectoryApiKey(env: WorkerEnv, factionId: string): Promise<string | null> {
+  if (factionId === NAUGHTY_SOULS_FACTION_ID) {
+    const legacyKey = workerServiceTornApiKey(env)
+    if (legacyKey) return legacyKey
+  }
+  return loadOrganizationCredential(env, factionId, "torn")
+}
+
 async function saveOrganizationCredential(
   env: WorkerEnv,
   values: {
@@ -5263,6 +5278,7 @@ async function refreshFactionDirectoryFromServiceKey(env: WorkerEnv, limit = 35,
 }
 
 type ScheduledWeeklyFactionDirectoryPayload = {
+  factionId: string
   automationRunId: string | null
   scheduledAt: string
   phase: "refresh" | "retry"
@@ -5309,8 +5325,8 @@ async function finishScheduledWeeklyFactionDirectoryRefresh(
     const summary = failureReason
       ? `Weekly faction star-count capture skipped: ${failureReason}`
       : `Weekly faction star-count capture skipped: director refresh incomplete (members=${payload.memberCount}, pending=${payload.pending}, invalid=${payload.invalidMemberCount}, failed=${failedCount}${categorySummary ? `, categories=${categorySummary}` : ""}).`
-    await db.prepare("UPDATE faction_directory_sync_state SET checked_at = ?, pending_count = ?, invalid_member_count = ?, complete = 0 WHERE faction_id = '8317'")
-      .bind(now, Math.max(payload.pending, failedCount), payload.invalidMemberCount).run()
+    await db.prepare("UPDATE faction_directory_sync_state SET checked_at = ?, pending_count = ?, invalid_member_count = ?, complete = 0 WHERE faction_id = ?")
+      .bind(now, Math.max(payload.pending, failedCount), payload.invalidMemberCount, payload.factionId).run()
     if (jobId) {
       await db.prepare("UPDATE admin_jobs SET status = 'failed', finished_at = ?, result_json = ?, error_message = ? WHERE job_id = ? AND status = 'running'")
         .bind(now, asJson(payload), summary.slice(0, 220), jobId).run()
@@ -5322,10 +5338,10 @@ async function finishScheduledWeeklyFactionDirectoryRefresh(
     return
   }
 
-  await db.prepare("UPDATE faction_directory_sync_state SET checked_at = ?, processed_count = member_count, pending_count = 0, invalid_member_count = 0, complete = 1 WHERE faction_id = '8317'")
-    .bind(now).run()
-  await persistCompleteFactionRankingSnapshot(db).catch(() => false)
-  await captureWeeklyFactionStarCounts(env, payload.scheduledAt)
+  await db.prepare("UPDATE faction_directory_sync_state SET checked_at = ?, processed_count = member_count, pending_count = 0, invalid_member_count = 0, complete = 1 WHERE faction_id = ?")
+    .bind(now, payload.factionId).run()
+  await persistCompleteFactionRankingSnapshot(db, payload.factionId).catch(() => false)
+  await captureWeeklyFactionStarCounts(env, payload.scheduledAt, payload.factionId)
   if (jobId) {
     await db.prepare("UPDATE admin_jobs SET status = 'completed', finished_at = ?, result_json = ?, error_message = NULL WHERE job_id = ? AND status = 'running'")
       .bind(now, asJson(payload), jobId).run()
@@ -5355,13 +5371,16 @@ async function startScheduledWeeklyFactionDirectoryRefresh(
   env: WorkerEnv,
   scheduledAt: string,
   automationRunId: string | null,
+  factionId: string,
 ): Promise<{ queued: boolean; pending: number; processed: number; memberCount: number; failedMemberCount: number }> {
-  const apiKey = workerServiceTornApiKey(env)
-  if (!apiKey) throw new Error("Worker TORN_API_KEY_SERVICE is not configured for the scheduled faction-directory refresh.")
+  if (!await isActiveOrganizationFaction(env, factionId)) throw new Error(`Faction ${factionId} is not an active organization faction.`)
+  const apiKey = await loadFactionDirectoryApiKey(env, factionId)
+  if (!apiKey) throw new Error(`No valid organization Torn credential is configured for faction ${factionId}.`)
   const batch = await syncFactionDirectorDirectory(
-    env, apiKey, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE, true, false, true, true,
+    env, apiKey, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE, true, false, true, true, undefined, factionId,
   )
   const payload: ScheduledWeeklyFactionDirectoryPayload = {
+    factionId,
     automationRunId,
     scheduledAt,
     phase: "refresh",
@@ -5425,12 +5444,16 @@ async function continueScheduledWeeklyFactionDirectoryRefresh(env: WorkerEnv, jo
     throw new Error("The scheduled weekly faction-directory job state is invalid.")
   }
   const payload = rawPayload as unknown as ScheduledWeeklyFactionDirectoryPayload
-  const apiKey = workerServiceTornApiKey(env)
-  if (!apiKey) throw new Error("Worker TORN_API_KEY_SERVICE is not configured for the scheduled faction-directory continuation.")
+  if (typeof payload.factionId !== "string" || !/^[1-9]\\d*$/.test(payload.factionId) ||
+      !await isActiveOrganizationFaction(env, payload.factionId)) {
+    throw new Error("The scheduled directory continuation faction is no longer active.")
+  }
+  const apiKey = await loadFactionDirectoryApiKey(env, payload.factionId)
+  if (!apiKey) throw new Error(`No valid organization Torn credential is configured for faction ${payload.factionId}.`)
 
   if (payload.phase === "refresh") {
     const batch = await syncFactionDirectorDirectory(
-      env, apiKey, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE, true, false, true, true,
+      env, apiKey, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE, true, false, true, true, undefined, payload.factionId,
     )
     payload.refreshBatches += 1
     payload.pending = batch.pending
@@ -5472,7 +5495,7 @@ async function continueScheduledWeeklyFactionDirectoryRefresh(env: WorkerEnv, jo
 
   const retryChunk = payload.retryRemainingIds.slice(0, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE)
   const batch = await syncFactionDirectorDirectory(
-    env, apiKey, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE, true, true, true, false, retryChunk,
+    env, apiKey, WEEKLY_FACTION_DIRECTORY_BATCH_SIZE, true, true, true, false, retryChunk, payload.factionId,
   )
   const attempted = new Set(batch.processedPlayerIds)
   payload.retryRemainingIds = payload.retryRemainingIds.filter((id) => !attempted.has(id))
@@ -6104,14 +6127,23 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   // Monday 00:10 UTC is Sunday 19:10 EST (UTC-5), for the faction directory/star-count lock-in.
   const isWeeklyFactionCaptureWindow = controller.cron.trim() === "10 0 * * 1"
   const startedAt = new Date(controller.scheduledTime).toISOString()
-  const refreshDirectory = () => refreshFactionDirectoryFromServiceKey(env, 35)
+  const refreshDirectory = async () => {
+    const factionIds = await loadActiveOrganizationFactionIds(env)
+    const results = await Promise.allSettled(factionIds.map(async (factionId) => {
+      const apiKey = await loadFactionDirectoryApiKey(env, factionId)
+      if (!apiKey) throw new Error(`No valid organization Torn credential is configured for faction ${factionId}.`)
+      return syncFactionDirectorDirectory(env, apiKey, 35, false, false, false, false, undefined, factionId)
+    }))
+    return { factionsChecked: factionIds.length, factionsFailed: results.filter((result) => result.status === "rejected").length }
+  }
   const emptyCompanyRefresh = Promise.resolve({ companiesChecked: 0, companiesFailed: 0, snapshotsAdded: 0, snapshotsSkipped: 0, snapshotsRejected: 0 })
 
   try { await ensureAutomationSchema(env) } catch {
     const fallbackTasks: Promise<unknown>[] = [
       isDailyCompanyCaptureWindow ? refreshRankingProfiles(env, true, { cron: controller.cron, scheduledTime: controller.scheduledTime }) : emptyCompanyRefresh,
       isWeeklyFactionCaptureWindow
-        ? startScheduledWeeklyFactionDirectoryRefresh(env, startedAt, null)
+        ? Promise.allSettled((await loadActiveOrganizationFactionIds(env)).map((factionId) =>
+            startScheduledWeeklyFactionDirectoryRefresh(env, startedAt, null, factionId)))
         : isDailyGlobalCompanySnapshotWindow ? Promise.resolve(null) : refreshDirectory(),
     ]
     if (isDailyGlobalCompanySnapshotWindow) fallbackTasks.push(captureDailyGlobalCompanySnapshot(env, startedAt))
@@ -6125,7 +6157,8 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   const tasks: Promise<unknown>[] = [
     isDailyCompanyCaptureWindow ? refreshRankingProfiles(env, true, { cron: controller.cron, scheduledTime: controller.scheduledTime }) : emptyCompanyRefresh,
     isWeeklyFactionCaptureWindow
-      ? startScheduledWeeklyFactionDirectoryRefresh(env, startedAt, runId)
+      ? Promise.allSettled((await loadActiveOrganizationFactionIds(env)).map((factionId) =>
+          startScheduledWeeklyFactionDirectoryRefresh(env, startedAt, runId, factionId)))
       : isDailyGlobalCompanySnapshotWindow ? Promise.resolve(null) : refreshDirectory(),
   ]
   if (isDailyGlobalCompanySnapshotWindow) tasks.push(captureDailyGlobalCompanySnapshot(env, startedAt))
@@ -6136,12 +6169,13 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   try { digestFailures = await deliverDailyAutomationDigests(env) } catch { digestFailures = 1 }
   const refresh = results[0]
   const refreshSummary = refresh.status === "fulfilled" ? refresh.value as { companiesChecked?: number; companiesFailed?: number } : { companiesChecked: 0, companiesFailed: 0 }
-  const weeklyQueueResult = isWeeklyFactionCaptureWindow && results[1]?.status === "fulfilled" && isRecord(results[1].value)
-    ? results[1].value as { queued?: boolean; pending?: number; failedMemberCount?: number }
-    : null
-  const weeklyQueued = weeklyQueueResult?.queued === true
+  const weeklyQueueResults = isWeeklyFactionCaptureWindow && results[1]?.status === "fulfilled" && Array.isArray(results[1].value)
+    ? results[1].value as Array<PromiseSettledResult<unknown>>
+    : []
+  const weeklyQueued = weeklyQueueResults.some((entry) => entry.status === "fulfilled" && isRecord(entry.value) && entry.value.queued === true)
   const failures = results.filter((item) => item.status === "rejected")
     .map((item) => item.status === "rejected" ? (item.reason instanceof Error ? item.reason.message : "A scheduled task failed.") : "")
+  for (const entry of weeklyQueueResults) if (entry.status === "rejected") failures.push(entry.reason instanceof Error ? entry.reason.message : "A weekly faction directory refresh failed.")
   const companiesChecked = Number(refreshSummary.companiesChecked ?? 0)
   const companiesFailed = Number(refreshSummary.companiesFailed ?? 0) + (refresh.status === "rejected" ? 1 : 0)
   const alerts = await db.prepare("SELECT COUNT(*) AS count FROM alert_events WHERE created_at >= ?")
