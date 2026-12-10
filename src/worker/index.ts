@@ -1572,15 +1572,18 @@ async function enqueueFactionPerformanceCollections(env: WorkerEnv, scheduledTim
   return enqueued
 }
 
-async function enqueueFactionWeeklyBoundaryRun(env: WorkerEnv, scheduledTime: number, boundaryAtOverride?: number): Promise<boolean> {
-  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE || !workerServiceTornApiKey(env)) return false
+async function enqueueFactionWeeklyBoundaryRun(env: WorkerEnv, scheduledTime: number, boundaryAtOverride?: number, factionId = NAUGHTY_SOULS_FACTION_ID): Promise<boolean> {
+  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return false
+  const apiKey = await loadOrganizationCredential(env, factionId, "torn")
+    ?? (factionId === factionId ? workerServiceTornApiKey(env) : null)
+  if (!apiKey) return false
   const db = requireDb(env)
   const boundaryMs = boundaryAtOverride ?? weeklyFactionBoundaryStart(scheduledTime)
   if (boundaryAtOverride === undefined && scheduledTime < FIRST_EST_WEEKLY_BOUNDARY_AT) return false
   const boundaryAt = new Date(boundaryMs).toISOString()
   let boundary = await db.prepare(
     "SELECT stats_run_id AS statsRunId, gym_energy_run_id AS gymEnergyRunId FROM faction_weekly_boundary_runs WHERE faction_id = ? AND boundary_at = ?"
-  ).bind(NAUGHTY_SOULS_FACTION_ID, boundaryAt).first<{ statsRunId: string; gymEnergyRunId: string }>()
+  ).bind(factionId, boundaryAt).first<{ statsRunId: string; gymEnergyRunId: string }>()
   if (!boundary) {
     if (scheduledTime - boundaryMs < 0 || scheduledTime - boundaryMs > DAY * 1000) return false
     // Freeze the cohort that was known to be in-faction at this exact
@@ -1588,7 +1591,7 @@ async function enqueueFactionWeeklyBoundaryRun(env: WorkerEnv, scheduledTime: nu
     // left after the boundary, while excluding people who joined afterward.
     const active = await db.prepare(
       "SELECT user_id AS userId FROM faction_membership_intervals WHERE faction_id = ? AND COALESCE(estimated_joined_at, first_seen_at) <= ? AND (left_observed_at IS NULL OR left_observed_at > ?) ORDER BY user_id"
-    ).bind(NAUGHTY_SOULS_FACTION_ID, boundaryAt, boundaryAt).all<{ userId: string }>()
+    ).bind(factionId, boundaryAt, boundaryAt).all<{ userId: string }>()
     const targetUserIds = Array.from(new Set((active.results ?? [])
       .map((row) => String(row.userId))
       .filter((id) => /^[1-9]\d*$/.test(id))))
@@ -1599,14 +1602,14 @@ async function enqueueFactionWeeklyBoundaryRun(env: WorkerEnv, scheduledTime: nu
     const statsRunId = crypto.randomUUID()
     const gymRunId = crypto.randomUUID()
     const now = new Date().toISOString()
-    const statsKey = `${NAUGHTY_SOULS_FACTION_ID}:personalstats:weekly-boundary:${boundaryMs}`
-    const gymKey = `${NAUGHTY_SOULS_FACTION_ID}:gym_energy:weekly-boundary:${boundaryMs}`
+    const statsKey = `${factionId}:personalstats:weekly-boundary:${boundaryMs}`
+    const gymKey = `${factionId}:gym_energy:weekly-boundary:${boundaryMs}`
     await db.prepare(
       "INSERT OR IGNORE INTO faction_performance_collection_runs (run_id, collection_key, faction_id, collection_kind, status, scheduled_at, target_user_ids_json, next_index, created_at, updated_at) VALUES (?, ?, ?, 'personalstats', 'queued', ?, ?, 0, ?, ?)"
-    ).bind(statsRunId, statsKey, NAUGHTY_SOULS_FACTION_ID, boundaryAt, asJson(targetUserIds), now, now).run()
+    ).bind(statsRunId, statsKey, factionId, boundaryAt, asJson(targetUserIds), now, now).run()
     await db.prepare(
       "INSERT OR IGNORE INTO faction_performance_collection_runs (run_id, collection_key, faction_id, collection_kind, status, scheduled_at, target_user_ids_json, next_index, created_at, updated_at) VALUES (?, ?, ?, 'gym_energy', 'queued', ?, NULL, 0, ?, ?)"
-    ).bind(gymRunId, gymKey, NAUGHTY_SOULS_FACTION_ID, boundaryAt, now, now).run()
+    ).bind(gymRunId, gymKey, factionId, boundaryAt, now, now).run()
     const [savedStatsRun, savedGymRun] = await Promise.all([
       db.prepare("SELECT run_id AS runId FROM faction_performance_collection_runs WHERE collection_key = ?")
         .bind(statsKey).first<{ runId: string }>(),
@@ -1616,10 +1619,10 @@ async function enqueueFactionWeeklyBoundaryRun(env: WorkerEnv, scheduledTime: nu
     if (!savedStatsRun || !savedGymRun) throw new Error("Weekly boundary collection runs could not be initialized.")
     await db.prepare(
       "INSERT OR IGNORE INTO faction_weekly_boundary_runs (faction_id, boundary_at, stats_run_id, gym_energy_run_id, created_at) VALUES (?, ?, ?, ?, ?)"
-    ).bind(NAUGHTY_SOULS_FACTION_ID, boundaryAt, savedStatsRun.runId, savedGymRun.runId, now).run()
+    ).bind(factionId, boundaryAt, savedStatsRun.runId, savedGymRun.runId, now).run()
     boundary = await db.prepare(
       "SELECT stats_run_id AS statsRunId, gym_energy_run_id AS gymEnergyRunId FROM faction_weekly_boundary_runs WHERE faction_id = ? AND boundary_at = ?"
-    ).bind(NAUGHTY_SOULS_FACTION_ID, boundaryAt).first<{ statsRunId: string; gymEnergyRunId: string }>()
+    ).bind(factionId, boundaryAt).first<{ statsRunId: string; gymEnergyRunId: string }>()
   }
   if (!boundary) return false
 
@@ -1644,9 +1647,9 @@ async function enqueueFactionWeeklyBoundaryRun(env: WorkerEnv, scheduledTime: nu
 
 
 
-async function enqueueFactionBattleStatsBoundaryRun(env: WorkerEnv, scheduledTime: number): Promise<boolean> {
-  const apiKey = await loadOrganizationCredential(env, NAUGHTY_SOULS_FACTION_ID, "tornstats")
-    ?? env.TORNSTATS_API_KEY?.trim()
+async function enqueueFactionBattleStatsBoundaryRun(env: WorkerEnv, scheduledTime: number, factionId = NAUGHTY_SOULS_FACTION_ID): Promise<boolean> {
+  const apiKey = await loadOrganizationCredential(env, factionId, "tornstats")
+    ?? (factionId === NAUGHTY_SOULS_FACTION_ID ? env.TORNSTATS_API_KEY?.trim() : "")
   if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE || !apiKey) return false
   const db = requireDb(env)
   // Take one immutable snapshot at the exact fixed-EST weekly boundary
@@ -1655,10 +1658,10 @@ async function enqueueFactionBattleStatsBoundaryRun(env: WorkerEnv, scheduledTim
   if (scheduledTime - weeklyBoundaryStart > DAY * 1000) return false
   const bucketStart = weeklyBoundaryStart
   const snapshotAt = new Date(bucketStart).toISOString()
-  const collectionKey = `${NAUGHTY_SOULS_FACTION_ID}:tornstats:${bucketStart}`
+  const collectionKey = `${factionId}:tornstats:${bucketStart}`
   const active = await db.prepare(
     "SELECT user_id AS userId FROM faction_membership_intervals WHERE faction_id = ? AND COALESCE(estimated_joined_at, first_seen_at) <= ? AND (left_observed_at IS NULL OR left_observed_at > ?) ORDER BY user_id"
-  ).bind(NAUGHTY_SOULS_FACTION_ID, snapshotAt, snapshotAt).all<{ userId: string }>()
+  ).bind(factionId, snapshotAt, snapshotAt).all<{ userId: string }>()
   const targetUserIds = Array.from(new Set((active.results ?? [])
     .map(row => String(row.userId))
     .filter(id => /^[1-9]\d*$/.test(id))))
@@ -1668,7 +1671,7 @@ async function enqueueFactionBattleStatsBoundaryRun(env: WorkerEnv, scheduledTim
   const proposedRunId = crypto.randomUUID()
   await db.prepare(
     "INSERT OR IGNORE INTO faction_battle_stats_collection_runs (run_id, collection_key, faction_id, boundary_at, target_user_ids_json, next_index, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 'queued', ?, ?)"
-  ).bind(proposedRunId, collectionKey, NAUGHTY_SOULS_FACTION_ID, snapshotAt, asJson(targetUserIds), now, now).run()
+  ).bind(proposedRunId, collectionKey, factionId, snapshotAt, asJson(targetUserIds), now, now).run()
   const run = await db.prepare(
     "SELECT run_id AS runId, status, last_enqueued_at AS lastEnqueuedAt FROM faction_battle_stats_collection_runs WHERE collection_key = ?"
   ).bind(collectionKey).first<{ runId: string; status: string; lastEnqueuedAt: string | null }>()
@@ -1678,7 +1681,7 @@ async function enqueueFactionBattleStatsBoundaryRun(env: WorkerEnv, scheduledTim
   if (bucketStart === weeklyBoundaryStart) {
     await db.prepare(
       "UPDATE faction_weekly_boundary_runs SET battle_stats_run_id = ? WHERE faction_id = ? AND boundary_at = ? AND battle_stats_run_id IS NULL"
-    ).bind(run.runId, NAUGHTY_SOULS_FACTION_ID, snapshotAt).run()
+    ).bind(run.runId, factionId, snapshotAt).run()
   }
 
   if (["completed", "partial", "failed"].includes(run.status)) return false
@@ -1921,19 +1924,19 @@ async function runFactionBattleStatsCollection(env: WorkerEnv, runId: string): P
   return runFactionBattleStatsCollectionImpl(env, runId)
 }
 
-async function finalizeFactionWeeklyReport(env: WorkerEnv, weekStartMs: number): Promise<boolean> {
+async function finalizeFactionWeeklyReport(env: WorkerEnv, weekStartMs: number, factionId = NAUGHTY_SOULS_FACTION_ID): Promise<boolean> {
   if (!env.DB || !Number.isFinite(weekStartMs)) return false
   const db = requireDb(env)
   const weekStartAt = new Date(weekStartMs).toISOString()
   const weekEndAt = new Date(weeklyFactionWindowEnd(weekStartMs)).toISOString()
   const existing = await db.prepare(
     "SELECT report_status AS reportStatus FROM faction_weekly_reports WHERE faction_id = ? AND week_start_at = ?"
-  ).bind(NAUGHTY_SOULS_FACTION_ID, weekStartAt).first<{ reportStatus: string }>()
+  ).bind(factionId, weekStartAt).first<{ reportStatus: string }>()
   if (existing) return false
 
   const boundaries = await db.prepare(
     "SELECT boundary_at AS boundaryAt, stats_run_id AS statsRunId, gym_energy_run_id AS gymEnergyRunId FROM faction_weekly_boundary_runs WHERE faction_id = ? AND boundary_at IN (?, ?)"
-  ).bind(NAUGHTY_SOULS_FACTION_ID, weekStartAt, weekEndAt).all<{
+  ).bind(factionId, weekStartAt, weekEndAt).all<{
     boundaryAt: string; statsRunId: string; gymEnergyRunId: string
   }>()
   const boundaryByAt = new Map((boundaries.results ?? []).map((row) => [row.boundaryAt, row]))
@@ -1960,13 +1963,13 @@ async function finalizeFactionWeeklyReport(env: WorkerEnv, weekStartMs: number):
   const [membersRows, statsRows, gymRows, captureRows] = await Promise.all([
     db.prepare(
       "SELECT user_id AS userId, member_name AS name, position, level, estimated_joined_at AS estimatedJoinedAt, first_seen_at AS firstSeenAt, left_observed_at AS leftObservedAt FROM faction_membership_intervals WHERE faction_id = ? AND first_seen_at < ? AND (left_observed_at IS NULL OR left_observed_at > ?) ORDER BY member_name COLLATE NOCASE, user_id"
-    ).bind(NAUGHTY_SOULS_FACTION_ID, weekEndAt, weekStartAt).all<WeeklyMembership>(),
+    ).bind(factionId, weekEndAt, weekStartAt).all<WeeklyMembership>(),
     db.prepare(
       "SELECT snapshot_id AS snapshotId, run_id AS runId, user_id AS userId, captured_at AS capturedAt, scheduled_at AS scheduledAt, collection_status AS collectionStatus, xantaken, lsdtaken, drugsused, overdosed, alcoholused, boostersused, energydrinkused, refills, statenhancersused, networth, cantaken, exttaken, kettaken, opitaken, shrtaken, spetaken, pcptaken, victaken FROM faction_member_stat_snapshots WHERE faction_id = ? AND ((captured_at >= ? AND captured_at < ?) OR run_id IN (?, ?)) ORDER BY user_id, captured_at, snapshot_id"
-    ).bind(NAUGHTY_SOULS_FACTION_ID, weekStartAt, weekEndAt, startBoundary.statsRunId, endBoundary.statsRunId).all<WeeklySnapshot>(),
+    ).bind(factionId, weekStartAt, weekEndAt, startBoundary.statsRunId, endBoundary.statsRunId).all<WeeklySnapshot>(),
     db.prepare(
       "SELECT snapshot_id AS snapshotId, run_id AS runId, user_id AS userId, captured_at AS capturedAt, gym_energy_total AS gymEnergyTotal, collection_status AS collectionStatus FROM faction_gym_energy_snapshots WHERE faction_id = ? AND ((captured_at >= ? AND captured_at < ?) OR run_id IN (?, ?)) ORDER BY user_id, captured_at, snapshot_id"
-    ).bind(NAUGHTY_SOULS_FACTION_ID, weekStartAt, weekEndAt, startBoundary.gymEnergyRunId, endBoundary.gymEnergyRunId).all<WeeklySnapshot>(),
+    ).bind(factionId, weekStartAt, weekEndAt, startBoundary.gymEnergyRunId, endBoundary.gymEnergyRunId).all<WeeklySnapshot>(),
     db.prepare(
       "SELECT (SELECT MIN(captured_at) FROM faction_member_stat_snapshots WHERE run_id = ?) AS statsStartCapturedAt, (SELECT MIN(captured_at) FROM faction_member_stat_snapshots WHERE run_id = ?) AS statsEndCapturedAt, (SELECT MIN(captured_at) FROM faction_gym_energy_snapshots WHERE run_id = ?) AS gymStartCapturedAt, (SELECT MIN(captured_at) FROM faction_gym_energy_snapshots WHERE run_id = ?) AS gymEndCapturedAt"
     ).bind(startBoundary.statsRunId, endBoundary.statsRunId, startBoundary.gymEnergyRunId, endBoundary.gymEnergyRunId).first<{
@@ -2010,7 +2013,7 @@ async function finalizeFactionWeeklyReport(env: WorkerEnv, weekStartMs: number):
     db.prepare(
       "INSERT OR IGNORE INTO faction_weekly_reports (faction_id, week_start_at, week_end_at, report_status, stats_start_run_id, stats_end_run_id, gym_start_run_id, gym_end_run_id, stats_start_captured_at, stats_end_captured_at, gym_start_captured_at, gym_end_captured_at, member_count, complete_member_count, summary_json, finalized_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(
-      NAUGHTY_SOULS_FACTION_ID, weekStartAt, weekEndAt, reportStatus,
+      factionId, weekStartAt, weekEndAt, reportStatus,
       startBoundary.statsRunId, endBoundary.statsRunId, startBoundary.gymEnergyRunId, endBoundary.gymEnergyRunId,
       captureRows?.statsStartCapturedAt ?? null, captureRows?.statsEndCapturedAt ?? null,
       captureRows?.gymStartCapturedAt ?? null, captureRows?.gymEndCapturedAt ?? null,
@@ -2020,7 +2023,7 @@ async function finalizeFactionWeeklyReport(env: WorkerEnv, weekStartMs: number):
     ...calculated.map((member) => db.prepare(
       "INSERT OR IGNORE INTO faction_weekly_member_results (faction_id, week_start_at, user_id, member_name, position, level, participation, result_status, metrics_json, starting_networth, ending_networth, gym_energy, known_metric_count, anomaly_metrics_json, baseline_captured_at, ending_captured_at, ending_is_boundary, baseline_snapshot_id, ending_snapshot_id, gym_baseline_captured_at, gym_ending_captured_at, gym_ending_is_boundary, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(
-      NAUGHTY_SOULS_FACTION_ID, weekStartAt, member.userId, member.name, member.position, member.level,
+      factionId, weekStartAt, member.userId, member.name, member.position, member.level,
       member.participation, member.status, asJson(member.metrics), member.startingNetworth, member.endingNetworth,
       member.gymEnergy, member.knownMetricCount, asJson(member.anomalyMetrics),
       member.baselineCapturedAt, member.endingCapturedAt, member.endingIsBoundary ? 1 : 0,
