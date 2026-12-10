@@ -2585,7 +2585,7 @@ async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: st
   ])
   const bufferTuples = starIncomeBuffers.map((row) => [
     reportingDay, row.companyTypeId, row.companyType, row.starRating, row.minWeeklyIncome,
-    row.maxWeeklyIncome, row.thirdLowestWeeklyIncome, row.companyCount, sourceStartedAt, sourceCompletedAt,
+    row.maxWeeklyIncome, null, row.companyCount, sourceStartedAt, sourceCompletedAt,
   ])
   const benchmarkCompanyCount = starIncomeBuffers.reduce((sum, row) => sum + row.companyCount, 0)
   const companyTypeCount = new Set(companies.map((row) => row.companyTypeId)).size
