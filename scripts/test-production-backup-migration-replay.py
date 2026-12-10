@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory() as temp:
 
     # Every previously applied migration through 0046 must be present.
     missing_prior_sql = original_sql.replace(
-        "INSERT INTO d1_migrations (name) VALUES ('0047_fixture.sql');\n", ""
+        "INSERT INTO d1_migrations (name) VALUES ('0046_fixture.sql');\n", ""
     )
     sql.write_text(missing_prior_sql, encoding="utf-8")
     missing_prior_hash = hashlib.sha256(sql.read_bytes()).hexdigest()
