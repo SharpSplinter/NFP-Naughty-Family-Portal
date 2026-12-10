@@ -76,30 +76,36 @@ The following schema/semantic exceptions still require explicit treatment:
 
 ## Remaining migration and route audit
 
-The following items remain gated until each legacy route and scheduled path is traced end-to-end. Existing historical rows must remain intact; no production backfill or schema mutation is included in this audit change.
+The P1 directory lineage and scheduled-refresh work is implemented on this branch:
 
-1. **Legacy director/company directory history.** `faction_director_snapshots` is keyed by `player_id + company_id + snapshot_day` and has no explicit faction ID. Establish whether each read is constrained through the currently verified roster and member ownership; if the same director changes faction, old observations must not be attributed to the new faction. Prefer a lineage-preserving association/backfill over destructive rewrites.
-2. **Weekly star distribution.** `faction_star_weekly_counts` is keyed by `week_key + star_rating`, without a faction ID. Confirm whether it is a global benchmark or a faction-only aggregate. If global, rename/document its semantics and keep it out of tenant-scoped endpoints; if faction-specific, introduce a faction-keyed replacement and preserve the legacy table as historical evidence.
-3. **Faction membership and shared roster routes.** Trace every query using `players.faction_id`, `faction_member_cache`, and membership intervals. Request parameters must never select an arbitrary tenant. The authenticated session's verified faction and active `organization_factions` registration must determine scope.
-4. **Shared event archives.** Halloween and Christmas Town source logs are member-keyed. Verify every leaderboard/aggregate route applies the explicit sharing/consent policy and current-faction boundary before aggregation. Do not bulk-migrate personal event logs into organization scope.
-5. **Scheduled jobs and Queue messages.** Every queued faction job must carry a faction ID, validate that the faction is still active in its organization before each continuation, and use that faction's own credential (or the explicitly configured same-alliance TornStats Donor Key inheritance). A removed/suspended faction must stop collecting without deleting retained history.
-6. **Service-key and acceptance workflows.** Separate Naughty Souls-only legacy smoke tests from generic multi-faction validation. Any workflow that asserts the service-key owner must be faction 8317 must be explicitly labelled as a legacy production-owner check, not used as the acceptance contract for newly registered factions.
-7. **Cache and request-budget isolation.** Include faction/organization scope in readiness, deduplication, throttling, and idempotency keys wherever the underlying work is tenant-scoped. Keep member-private throttles keyed by player ID and preserve existing D1/Queue write budgets.
+- Migration 0046 adds faction lineage to director history and replaces the unscoped weekly star-count key with a faction-scoped key. Historical director rows are attributed only when the existing cache proves the player/company/faction relationship; ambiguous rows remain unassigned.
+- Daily and weekly scheduled company-directory refreshes enumerate active registered organization factions. Each faction uses its own validated organization Torn credential, except the explicitly retained legacy service-key fallback for faction 8317.
+- Weekly queue payloads persist the faction ID. Every continuation and retry revalidates active organization registration, reloads that faction's credential, and scopes directory sync, completion state, ranking snapshots, and weekly star counts to that faction.
+- A removed or suspended faction cannot continue a queued directory refresh. Its historical directory records are retained.
 
-## Safe migration sequence
+The following boundaries remain intentionally incomplete and must stay gated:
 
-1. Complete a route/query inventory for each table above, including Worker route, SQL, session-derived scope, consent check, scheduled producer, Queue consumer, and retention behavior.
-2. Add read-only fixtures containing at least two organizations, one primary and one sister faction, a removed faction, and members who change faction. Assert that each faction sees only its own shared records and that member-private records remain private.
-3. Add new tenant-aware tables or columns alongside legacy tables. Backfill only where source lineage can be proven; leave ambiguous rows quarantined/legacy rather than guessing ownership.
-4. Dual-read or shadow-compare the new scoped path against the legacy path for the original faction. Record counts and mismatches without increasing high-volume writes.
-5. Enable new tenants only after all affected routes, jobs, caches, and admin diagnostics pass the two-tenant isolation suite.
-6. Retain legacy tables and source rows through an audited rollback window. Any production D1 migration or deployment requires the existing explicit release approvals.
+1. **Shared seasonal aggregates.** Halloween event snapshots and historical member logs, Christmas Town logs, and gym-training history remain member-owned. The current changes validate current registered-faction membership for collection, but do not authorize organization-wide aggregation. Consent-filtered shared seasonal views, producer/consumer eligibility, retention, and cross-tenant isolation still need an end-to-end review before any faction aggregate is enabled.
+2. **Legacy administration and diagnostics.** `/api/dashboard-members` and selected admin-only weekly-boundary recovery/diagnostic operations retain Naughty Souls-specific predicates. Keep these behind the existing global-admin/tenant gates until deliberately redesigned.
+3. **Two-organization integration fixtures.** Existing regression coverage verifies tenant-scoped SQL/route contracts and faction-carrying scheduled continuations. A D1-backed fixture covering two organizations, an active sister faction, a removed faction, and a member changing factions is still required before declaring the full multi-faction data plane complete.
+4. **Real-account acceptance.** Dyhr's first production admin sign-in, non-admin denial, faction-permission admin behavior, Private Live consent, seasonal consent, TornStats source/fallback, API budget, mobile accessibility, and retry/write-budget checks require consenting real accounts and remain unchecked in `docs/PRODUCTION-ACCEPTANCE-CHECKLIST.md`.
+5. **Production release controls.** Migration 0046 has not been applied to production. Backup rehearsal, migration replay against the latest production backup, D1/Queue quota checks, Queue binding reconciliation, and production Worker/Pages release gates remain required.
 
 ## Acceptance criteria
 
 - No organization can read another organization's faction reports, rankings, company directory, activity, or shared event aggregates.
 - A faction ID cannot be claimed by two organizations; removed/suspended faction credentials stop working while historical data remains retained.
-- A member's company, private-live, training, Halloween, and Christmas Town records remain member-owned and respect their independent consent settings.
-- Faction jobs revalidate current organization membership and credentials before continuing.
+- A member's company, Private Live, training, Halloween, and Christmas Town records remain member-owned and respect their independent consent settings.
+- Scheduled faction-directory jobs carry and revalidate the faction ID through every continuation and retry, use that faction's credential, and scope all directory state and snapshots.
 - Cache readiness and cache entries are independently scoped by faction; incomplete data for one faction cannot unlock another faction's cache.
 - All new tenant paths pass tests with at least two organizations and no live production data is modified during test setup.
+- Shared seasonal aggregates remain disabled for additional organizations until their consent and tenant-isolation acceptance is complete.
+
+## Safe migration and release sequence
+
+1. Finish the two-organization D1-backed isolation fixture and remaining shared seasonal aggregate review.
+2. Complete the real-account checklist with sanitized pass/fail evidence only.
+3. Verify migration 0046 and the complete migration chain against the latest encrypted production backup; do not run migrations against production during rehearsal.
+4. Reconcile configured Queue bindings and verify D1/Queue usage headroom before any production writes.
+5. Merge only after all code-only checks and required reviews are clean. Keep production D1 migration, Worker deployment, Queue reconciliation, and Pages deployment behind their explicit release gates.
+6. Retain the rollback path and member-owned historical records through the audited release window.
