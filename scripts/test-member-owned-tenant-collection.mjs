@@ -40,6 +40,7 @@ assert.match(worker, /startScheduledWeeklyFactionDirectoryRefresh\(env, startedA
 assert.match(worker, /factionId,\s*automationRunId,/);
 assert.match(worker, /loadFactionDirectoryApiKey\(env, payload\.factionId\)/);
 assert.match(worker, /retryChunk, payload\.factionId/);
+assert.ok(worker.includes(String.raw`!/^[1-9]\d*$/.test(payload.factionId)`), "queued faction IDs must be validated as decimal IDs");
 assert.match(worker, /WHERE faction_id = \?\"\)\s*\.bind\(now, payload\.factionId\)/);
 
 console.log("Member-owned seasonal and gym collection tenant checks passed.");
