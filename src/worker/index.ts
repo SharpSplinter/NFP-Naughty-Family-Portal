@@ -1158,18 +1158,22 @@ async function enqueueOneFactionPerformanceRun(
   scheduledTime: number,
   kind: FactionPerformanceRunRow["collectionKind"],
   intervalMs: number,
+  factionId = factionId,
 ): Promise<boolean> {
-  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE || !workerServiceTornApiKey(env)) return false
+  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return false
+  const apiKey = await loadOrganizationCredential(env, factionId, "torn")
+    ?? (factionId === factionId ? workerServiceTornApiKey(env) : null)
+  if (!apiKey) return false
   const db = requireDb(env)
   const bucketStart = Math.floor(scheduledTime / intervalMs) * intervalMs
   const scheduledAt = new Date(bucketStart).toISOString()
-  const collectionKey = `${NAUGHTY_SOULS_FACTION_ID}:${kind}:${bucketStart}`
+  const collectionKey = `${factionId}:${kind}:${bucketStart}`
   let targetUserIds: string[] | null = null
 
   if (kind === "personalstats") {
     const active = await db.prepare(
       "SELECT user_id AS userId FROM faction_membership_intervals WHERE faction_id = ? AND left_observed_at IS NULL ORDER BY user_id"
-    ).bind(NAUGHTY_SOULS_FACTION_ID).all<{ userId: string }>()
+    ).bind(factionId).all<{ userId: string }>()
     targetUserIds = Array.from(new Set((active.results ?? []).map((row) => String(row.userId)).filter((id) => /^[1-9]\d*$/.test(id))))
     if (!targetUserIds.length) return false
   }
@@ -1183,7 +1187,7 @@ async function enqueueOneFactionPerformanceRun(
     const runId = crypto.randomUUID()
     await db.prepare(
       "INSERT OR IGNORE INTO faction_performance_collection_runs (run_id, collection_key, faction_id, collection_kind, status, scheduled_at, target_user_ids_json, next_index, created_at, updated_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, 0, ?, ?)"
-    ).bind(runId, collectionKey, NAUGHTY_SOULS_FACTION_ID, kind, scheduledAt, targetUserIds ? asJson(targetUserIds) : null, now, now).run()
+    ).bind(runId, collectionKey, factionId, kind, scheduledAt, targetUserIds ? asJson(targetUserIds) : null, now, now).run()
     run = await db.prepare(
       "SELECT run_id AS runId, faction_id AS factionId, collection_kind AS collectionKind, status, scheduled_at AS scheduledAt, target_user_ids_json AS targetUserIdsJson, next_index AS nextIndex, last_enqueued_at AS lastEnqueuedAt FROM faction_performance_collection_runs WHERE collection_key = ?"
     ).bind(collectionKey).first<FactionPerformanceRunRow>()
@@ -1472,13 +1476,16 @@ async function runFactionTornStatsCollection(env: WorkerEnv, runId: string): Pro
   else { await finishRun.run(); await updateState.run() }
 }
 
-async function enqueueFactionStatsCollection(env: WorkerEnv, scheduledTime: number): Promise<boolean> {
-  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE || !workerServiceTornApiKey(env)) return false
+async function enqueueFactionStatsCollection(env: WorkerEnv, scheduledTime: number, factionId = factionId): Promise<boolean> {
+  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return false
+  const apiKey = await loadOrganizationCredential(env, factionId, "torn")
+    ?? (factionId === factionId ? workerServiceTornApiKey(env) : null)
+  if (!apiKey) return false
   const db = requireDb(env)
   const intervalMs = FACTION_STATS_COLLECTION_INTERVAL_MS
   const bucketStart = Math.floor(scheduledTime / intervalMs) * intervalMs
   const scheduledAt = new Date(bucketStart).toISOString()
-  const collectionKey = `${NAUGHTY_SOULS_FACTION_ID}:faction_stats:${bucketStart}`
+  const collectionKey = `${factionId}:faction_stats:${bucketStart}`
   let run = await db.prepare(
     "SELECT run_id AS runId, status, last_enqueued_at AS lastEnqueuedAt FROM faction_stats_collection_runs WHERE collection_key = ?"
   ).bind(collectionKey).first<{ runId: string; status: string; lastEnqueuedAt: string | null }>()
@@ -1487,7 +1494,7 @@ async function enqueueFactionStatsCollection(env: WorkerEnv, scheduledTime: numb
     const runId = crypto.randomUUID()
     await db.prepare(
       "INSERT OR IGNORE INTO faction_stats_collection_runs (run_id, collection_key, faction_id, status, scheduled_at, created_at, updated_at) VALUES (?, ?, ?, 'queued', ?, ?, ?)"
-    ).bind(runId, collectionKey, NAUGHTY_SOULS_FACTION_ID, scheduledAt, now, now).run()
+    ).bind(runId, collectionKey, factionId, scheduledAt, now, now).run()
     run = await db.prepare(
       "SELECT run_id AS runId, status, last_enqueued_at AS lastEnqueuedAt FROM faction_stats_collection_runs WHERE collection_key = ?"
     ).bind(collectionKey).first<{ runId: string; status: string; lastEnqueuedAt: string | null }>()
@@ -1510,8 +1517,9 @@ async function runFactionStatsCollection(env: WorkerEnv, runId: string): Promise
     "SELECT run_id AS runId, faction_id AS factionId, status, scheduled_at AS scheduledAt FROM faction_stats_collection_runs WHERE run_id = ?"
   ).bind(runId).first<{ runId: string; factionId: string; status: string; scheduledAt: string }>()
   if (!run || ["completed", "failed"].includes(run.status)) return
-  const apiKey = workerServiceTornApiKey(env)
-  if (!apiKey) throw new Error("Worker service Torn API key is not configured.")
+  const apiKey = await loadOrganizationCredential(env, run.factionId, "torn")
+    ?? (run.factionId === NAUGHTY_SOULS_FACTION_ID ? workerServiceTornApiKey(env) : null)
+  if (!apiKey) throw new Error("No valid Torn API credential is configured for this faction.")
   const startedAt = new Date().toISOString()
   await db.prepare(
     "UPDATE faction_stats_collection_runs SET status = 'running', started_at = COALESCE(started_at, ?), updated_at = ? WHERE run_id = ? AND status IN ('queued', 'running')"
@@ -1534,21 +1542,30 @@ async function runFactionStatsCollection(env: WorkerEnv, runId: string): Promise
 
 async function enqueueFactionPerformanceCollections(env: WorkerEnv, scheduledTime: number): Promise<number> {
   if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return 0
-  let enqueued = 0
+  const db = requireDb(env)
   const schedulerBucket = Math.floor(scheduledTime / FIVE_MINUTE_SCHEDULER_TICK_MS)
-  if (schedulerBucket % FACTION_ROSTER_COLLECTION_TICK_INTERVAL === 0) {
-    if (await enqueueOneFactionPerformanceRun(env, scheduledTime, "roster", FACTION_ROSTER_COLLECTION_INTERVAL_MS)) enqueued += 1
+  const configured = await db.prepare(
+    "SELECT f.faction_id AS factionId FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' LEFT JOIN organization_credentials c ON c.organization_id = f.organization_id AND c.faction_id = f.faction_id AND c.provider = 'torn' AND c.validation_status = 'valid' WHERE f.status = 'active' AND c.ciphertext IS NOT NULL ORDER BY f.faction_id",
+  ).all<{ factionId: string }>()
+  const factionIds = new Set((configured.results ?? []).map(row => String(row.factionId)))
+  if (workerServiceTornApiKey(env)) factionIds.add(NAUGHTY_SOULS_FACTION_ID)
+  let enqueued = 0
+  for (const factionId of factionIds) {
+    if (schedulerBucket % FACTION_ROSTER_COLLECTION_TICK_INTERVAL === 0 &&
+        await enqueueOneFactionPerformanceRun(env, scheduledTime, "roster", FACTION_ROSTER_COLLECTION_INTERVAL_MS, factionId)) enqueued += 1
+    if (schedulerBucket % FACTION_STATS_COLLECTION_TICK_INTERVAL === 0) {
+      if (await enqueueOneFactionPerformanceRun(env, scheduledTime, "personalstats", FACTION_STATS_COLLECTION_INTERVAL_MS, factionId)) enqueued += 1
+      if (await enqueueOneFactionPerformanceRun(env, scheduledTime, "gym_energy", FACTION_STATS_COLLECTION_INTERVAL_MS, factionId)) enqueued += 1
+      if (await enqueueFactionStatsCollection(env, scheduledTime, factionId)) enqueued += 1
+    }
   }
   if (schedulerBucket % FACTION_STATS_COLLECTION_TICK_INTERVAL === 0) {
-    if (await enqueueOneFactionPerformanceRun(env, scheduledTime, "personalstats", FACTION_STATS_COLLECTION_INTERVAL_MS)) enqueued += 1
-    if (await enqueueOneFactionPerformanceRun(env, scheduledTime, "gym_energy", FACTION_STATS_COLLECTION_INTERVAL_MS)) enqueued += 1
-    if (await enqueueFactionStatsCollection(env, scheduledTime)) enqueued += 1
-    const configuredFactions = await requireDb(env).prepare(
+    const configuredTornStats = await db.prepare(
       "SELECT f.faction_id AS factionId FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' LEFT JOIN organization_credentials own ON own.organization_id = f.organization_id AND own.faction_id = f.faction_id AND own.provider = 'tornstats' AND own.validation_status = 'valid' LEFT JOIN organization_factions primary_f ON primary_f.organization_id = f.organization_id AND primary_f.relationship = 'primary' AND primary_f.status = 'active' LEFT JOIN organization_credentials inherited ON inherited.organization_id = primary_f.organization_id AND inherited.faction_id = primary_f.faction_id AND inherited.provider = 'tornstats' AND inherited.validation_status = 'valid' WHERE f.status = 'active' AND (own.ciphertext IS NOT NULL OR (o.organization_type = 'alliance' AND f.relationship = 'sister' AND inherited.ciphertext IS NOT NULL)) GROUP BY f.faction_id ORDER BY f.faction_id",
     ).all<{ factionId: string }>()
-    const factionIds = new Set((configuredFactions.results ?? []).map((row) => String(row.factionId)))
-    if (env.TORNSTATS_API_KEY?.trim()) factionIds.add(NAUGHTY_SOULS_FACTION_ID)
-    for (const factionId of factionIds) {
+    const tornStatsFactionIds = new Set((configuredTornStats.results ?? []).map(row => String(row.factionId)))
+    if (env.TORNSTATS_API_KEY?.trim()) tornStatsFactionIds.add(NAUGHTY_SOULS_FACTION_ID)
+    for (const factionId of tornStatsFactionIds) {
       if (await enqueueFactionTornStatsCollection(env, scheduledTime, factionId)) enqueued += 1
     }
   }
@@ -2195,8 +2212,9 @@ async function runFactionPerformanceCollection(env: WorkerEnv, runId: string): P
     "SELECT run_id AS runId, faction_id AS factionId, collection_kind AS collectionKind, status, scheduled_at AS scheduledAt, target_user_ids_json AS targetUserIdsJson, next_index AS nextIndex, last_enqueued_at AS lastEnqueuedAt FROM faction_performance_collection_runs WHERE run_id = ?"
   ).bind(runId).first<FactionPerformanceRunRow>()
   if (!run || run.status === "completed" || run.status === "partial" || run.status === "failed") return
-  const apiKey = workerServiceTornApiKey(env)
-  if (!apiKey) throw new Error("Worker service Torn API key is not configured.")
+  const apiKey = await loadOrganizationCredential(env, run.factionId, "torn")
+    ?? (run.factionId === NAUGHTY_SOULS_FACTION_ID ? workerServiceTornApiKey(env) : null)
+  if (!apiKey) throw new Error("No valid Torn API credential is configured for this faction.")
   const now = new Date().toISOString()
   await db.prepare(
     "UPDATE faction_performance_collection_runs SET status = 'running', started_at = COALESCE(started_at, ?), updated_at = ? WHERE run_id = ? AND status IN ('queued', 'running')"
