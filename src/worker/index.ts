@@ -5347,7 +5347,7 @@ async function finishScheduledWeeklyFactionDirectoryRefresh(
       .bind(now, asJson(payload), jobId).run()
   }
   if (payload.automationRunId) {
-    await db.prepare("UPDATE automation_runs SET status = 'succeeded', finished_at = ?, error_summary = NULL WHERE run_id = ?")
+    await db.prepare("UPDATE automation_runs SET status = CASE WHEN status = 'partial' THEN 'partial' ELSE 'succeeded' END, finished_at = ?, error_summary = CASE WHEN status = 'partial' THEN error_summary ELSE NULL END WHERE run_id = ?")
       .bind(now, payload.automationRunId).run()
   }
 }
@@ -6186,8 +6186,8 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   const alerts = await db.prepare("SELECT COUNT(*) AS count FROM alert_events WHERE created_at >= ?")
     .bind(startedAt).first<{ count: number }>().catch(() => null)
   const allTasksFailed = results.every((item) => item.status === "rejected")
-  const hasFailures = failures.length > 0 || companiesFailed > 0 || factionDirectoryFailures > 0 || staleRuleFailures > 0 || digestFailures > 0 || weeklyQueued
-  const status = allTasksFailed ? "failed" : (hasFailures ? "partial" : "succeeded")
+  const hasFailures = failures.length > 0 || companiesFailed > 0 || factionDirectoryFailures > 0 || staleRuleFailures > 0 || digestFailures > 0
+  const status = allTasksFailed ? "failed" : (hasFailures ? "partial" : (weeklyQueued ? "running" : "succeeded"))
   const finishedAt = new Date().toISOString()
   const summary = [
     ...failures,
