@@ -13,13 +13,13 @@ SET faction_id = (
   LIMIT 1
 )
 WHERE faction_id IS NULL
-  AND EXISTS (
-    SELECT 1
+  AND (
+    SELECT COUNT(DISTINCT cache.faction_id)
     FROM faction_member_cache cache
     WHERE cache.player_id = faction_director_snapshots.player_id
       AND cache.company_id = faction_director_snapshots.company_id
       AND cache.is_director = 1
-  );
+  ) = 1;
 
 CREATE INDEX IF NOT EXISTS faction_director_snapshots_faction_history_idx
   ON faction_director_snapshots(faction_id, player_id, company_id, snapshot_day);
