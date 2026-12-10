@@ -412,8 +412,8 @@ async function revalidateFactionMembershipBatch(env: WorkerEnv, scheduledTime: n
   const checkedBefore = new Date(scheduledTime - 30 * 60 * 1000).toISOString()
   const retryBefore = checkedBefore
   const candidates = await db.prepare(
-    "SELECT p.player_id AS playerId, p.membership_check_status AS membershipCheckStatus FROM players p LEFT JOIN dashboard_member_status st ON st.player_id = p.player_id WHERE p.faction_id = ? AND st.disabled_at IS NULL AND (p.membership_check_status = 'cleanup_pending' OR ((p.faction_verified_at IS NULL OR p.faction_verified_at < ?) AND (p.membership_check_attempted_at IS NULL OR p.membership_check_attempted_at < ?))) ORDER BY CASE WHEN p.membership_check_status = 'cleanup_pending' THEN 0 ELSE 1 END, COALESCE(p.membership_check_attempted_at, p.faction_verified_at, p.created_at) ASC LIMIT ?"
-  ).bind(NAUGHTY_SOULS_FACTION_ID, checkedBefore, retryBefore, Math.max(1, Math.min(10, batchSize))).all<{ playerId: string; membershipCheckStatus: string | null }>()
+    "SELECT p.player_id AS playerId, p.faction_id AS factionId, p.membership_check_status AS membershipCheckStatus FROM players p LEFT JOIN dashboard_member_status st ON st.player_id = p.player_id WHERE p.faction_id IN (SELECT f.faction_id FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' WHERE f.status = 'active') AND st.disabled_at IS NULL AND (p.membership_check_status = 'cleanup_pending' OR ((p.faction_verified_at IS NULL OR p.faction_verified_at < ?) AND (p.membership_check_attempted_at IS NULL OR p.membership_check_attempted_at < ?))) ORDER BY CASE WHEN p.membership_check_status = 'cleanup_pending' THEN 0 ELSE 1 END, COALESCE(p.membership_check_attempted_at, p.faction_verified_at, p.created_at) ASC LIMIT ?"
+  ).bind(checkedBefore, retryBefore, Math.max(1, Math.min(10, batchSize))).all<{ playerId: string; factionId: string; membershipCheckStatus: string | null }>()
   let checked = 0
   for (const candidate of candidates.results ?? []) {
     const playerId = String(candidate.playerId)
@@ -442,12 +442,16 @@ async function revalidateFactionMembershipBatch(env: WorkerEnv, scheduledTime: n
       if (checked > 0) await new Promise((resolve) => setTimeout(resolve, 800))
       const factionId = await verifyFactionMembershipWithKey(apiKey)
       checked++
-      if (factionId !== NAUGHTY_SOULS_FACTION_ID) {
+      if (factionId !== candidate.factionId) {
         try {
-          await removeDepartedFactionAccess(env, playerId)
+          if (candidate.factionId === NAUGHTY_SOULS_FACTION_ID) {
+            await removeDepartedFactionAccess(env, playerId)
+          } else {
+            await cleanupDepartedOrganizationFactionAccess(env, playerId, candidate.factionId)
+          }
         } catch {
-          // A confirmed departure is not an outage. Mark it so authenticated
-          // requests and the next sweep fail closed and retry cleanup.
+          // A confirmed departure is not an outage. Keep the old tenant
+          // session fail-closed and retry only the faction-scoped cleanup.
           await db.prepare("UPDATE players SET membership_check_status = 'cleanup_pending' WHERE player_id = ?")
             .bind(playerId).run().catch(() => undefined)
           continue
@@ -2842,6 +2846,21 @@ async function removeDepartedFactionAccess(env: WorkerEnv, playerId: string): Pr
   // must not block session/key invalidation or Halloween-data deletion.
   await db.prepare("DELETE FROM company_sharing_recipients WHERE owner_player_id = ? OR recipient_player_id = ?")
     .bind(playerId, playerId).run().catch(() => undefined)
+}
+
+async function cleanupDepartedOrganizationFactionAccess(env: WorkerEnv, playerId: string, factionId: string): Promise<void> {
+  const db = requireDb(env)
+  // Organization departure must not erase member-owned sessions, API keys,
+  // company history, training history, or personal event logs. Only revoke
+  // the old faction's shared Private Live credential and snapshots.
+  await db.prepare("DELETE FROM faction_member_private_live_snapshots WHERE player_id = ? AND faction_id = ?")
+    .bind(playerId, factionId).run()
+  await db.prepare("DELETE FROM member_private_live_keys WHERE player_id = ? AND faction_id = ?")
+    .bind(playerId, factionId).run()
+  await db.prepare("DELETE FROM member_private_live_api_throttles WHERE player_id = ? AND faction_id = ?")
+    .bind(playerId, factionId).run()
+  await db.prepare("DELETE FROM faction_member_cache WHERE player_id = ? AND faction_id = ?")
+    .bind(playerId, factionId).run()
 }
 
 async function applyConfirmedFactionDeparture(env: WorkerEnv, playerId: string, factionId: string): Promise<void> {
