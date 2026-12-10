@@ -14,9 +14,9 @@ import sys
 from pathlib import Path
 
 
-EXPECTED_MIGRATION_NUMBERS = list(range(13, 46))
-EXPECTED_RESTORED_MIGRATION_COUNT = 48
-EXPECTED_PENDING_MIGRATION_NUMBERS = [44, 45]
+EXPECTED_MIGRATION_NUMBERS = list(range(13, 47))
+EXPECTED_RESTORED_MIGRATION_COUNT = 50
+EXPECTED_PENDING_MIGRATION_NUMBERS = [46]
 
 
 def sha256_file(path: Path) -> str:
@@ -110,13 +110,13 @@ def replay_backup(
                 number = int(path.name.split("_", 1)[0])
             except ValueError:
                 continue
-            if 13 <= number <= 45:
+            if 13 <= number <= 46:
                 candidate_files.append(path)
 
         numbers = [int(path.name.split("_", 1)[0]) for path in candidate_files]
         if numbers != EXPECTED_MIGRATION_NUMBERS:
             raise RuntimeError(
-                "The checked-out migration directory must contain exactly one ordered migration for every prefix 0013 through 0045."
+                "The checked-out migration directory must contain exactly one ordered migration for every prefix 0013 through 0046."
             )
 
         # The selected production backup was created after migrations 0042 and
@@ -124,7 +124,7 @@ def replay_backup(
         # 0044 and 0045, so migrations 0013-0043 must be present and 0044-0045 pending.
         missing_applied = [
             path.name for path in candidate_files
-            if int(path.name.split("_", 1)[0]) <= 43 and path.name not in applied
+            if int(path.name.split("_", 1)[0]) <= 45 and path.name not in applied
         ]
         if missing_applied:
             raise RuntimeError(
@@ -136,14 +136,14 @@ def replay_backup(
         pending_numbers = [int(path.name.split("_", 1)[0]) for path in pending]
         if pending_numbers != EXPECTED_PENDING_MIGRATION_NUMBERS:
             raise RuntimeError(
-                "Expected only migrations 0044 and 0045 to be pending for this release candidate; "
+                "Expected only migration 0046 to be pending for this release candidate; "
                 f"found {pending_numbers}."
             )
 
         if len(applied) != EXPECTED_RESTORED_MIGRATION_COUNT:
             raise RuntimeError(
                 "Expected the production backup to contain "
-                f"{EXPECTED_RESTORED_MIGRATION_COUNT} applied migration ledger entries through 0043; "
+                f"{EXPECTED_RESTORED_MIGRATION_COUNT} applied migration ledger entries through 0045; "
                 f"found {len(applied)} entries."
             )
 
