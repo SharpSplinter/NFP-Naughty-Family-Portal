@@ -141,22 +141,30 @@ def replay_backup(
 
         pending = [path for path in candidate_files if path.name not in applied]
         pending_numbers = [int(path.name.split("_", 1)[0]) for path in pending]
-        if pending_numbers != [latest_migration_number]:
+        latest_migration_name = candidate_files[-1].name
+        latest_already_applied = latest_migration_name in applied
+        # A schema-changing release has exactly its newest migration pending.
+        # A code-only release is also valid when the backup already contains
+        # every migration in the candidate tree; that rehearsal is an integrity-
+        # checked no-op rather than an artificial schema change.
+        if pending_numbers not in ([], [latest_migration_number]):
             raise RuntimeError(
-                f"Expected only migration {latest_migration_number:04d} to be pending for this release candidate; "
-                f"found {pending_numbers}."
+                f"Expected either no pending migrations or only migration {latest_migration_number:04d} "
+                f"to be pending for this release candidate; found {pending_numbers}."
             )
 
         expected_restored_count = (
             EXPECTED_LEGACY_MIGRATION_LEDGER_ENTRIES
             + latest_migration_number
             - FIRST_RELEASE_MIGRATION_NUMBER
+            + int(latest_already_applied)
         )
+        expected_latest_applied = latest_migration_number if latest_already_applied else latest_migration_number - 1
         if len(applied) != expected_restored_count:
             raise RuntimeError(
                 "Expected the production backup to contain "
                 f"{expected_restored_count} applied migration ledger entries through "
-                f"{latest_migration_number - 1:04d}; found {len(applied)} entries."
+                f"{expected_latest_applied:04d}; found {len(applied)} entries."
             )
 
         before_counts = application_table_counts(connection)
