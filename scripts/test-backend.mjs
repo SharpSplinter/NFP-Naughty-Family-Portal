@@ -1804,6 +1804,9 @@ try {
         return {
           bind(...args) { values = args; return this },
           async first() {
+            if (normalized.startsWith("select 1 as active from organization_factions f join organizations o")) {
+              return String(values[0]) === "8317" ? { active: 1 } : null
+            }
             if (normalized.includes("from sessions s join players p")) {
               const session = sessions.get(String(values[0]))
               if (!session || session.expires_at <= Number(values[1])) return null
@@ -2202,7 +2205,8 @@ try {
     assert.ok(routeStart >= 0 && routeEnd > routeStart)
     const route = workerSource.slice(routeStart, routeEnd)
     assert.match(route, /authenticate\(request, env\)/)
-    assert.match(route, /session\.faction_id !== NAUGHTY_SOULS_FACTION_ID/)
+    assert.match(route, /const factionId = String\(session\.faction_id \?\? ""\)/)
+    assert.match(route, /isActiveOrganizationFaction\(env, factionId\)/)
     assert.match(route, /faction_member_roster_snapshots/)
     assert.match(route, /faction_member_stat_snapshots/)
     assert.match(route, /faction_gym_energy_snapshots/)
@@ -2277,9 +2281,9 @@ try {
     assert.ok(workerSource.includes("schedulerBucket % FACTION_ROSTER_COLLECTION_TICK_INTERVAL === 0"))
     assert.ok(workerSource.includes("const FACTION_STATS_COLLECTION_INTERVAL_MS = 4 * 60 * 60 * 1000"))
     assert.ok(workerSource.includes("schedulerBucket % FACTION_STATS_COLLECTION_TICK_INTERVAL === 0"))
-    assert.ok(workerSource.includes('enqueueOneFactionPerformanceRun(env, scheduledTime, "roster", FACTION_ROSTER_COLLECTION_INTERVAL_MS)'))
-    assert.ok(workerSource.includes('enqueueOneFactionPerformanceRun(env, scheduledTime, "personalstats", FACTION_STATS_COLLECTION_INTERVAL_MS)'))
-    assert.ok(workerSource.includes('enqueueOneFactionPerformanceRun(env, scheduledTime, "gym_energy", FACTION_STATS_COLLECTION_INTERVAL_MS)'))
+    assert.ok(workerSource.includes('enqueueOneFactionPerformanceRun(env, scheduledTime, "roster", FACTION_ROSTER_COLLECTION_INTERVAL_MS, factionId)'))
+    assert.ok(workerSource.includes('enqueueOneFactionPerformanceRun(env, scheduledTime, "personalstats", FACTION_STATS_COLLECTION_INTERVAL_MS, factionId)'))
+    assert.ok(workerSource.includes('enqueueOneFactionPerformanceRun(env, scheduledTime, "gym_energy", FACTION_STATS_COLLECTION_INTERVAL_MS, factionId)'))
     assert.ok(workerSource.includes("FACTION_STATS_COLLECTION_INTERVAL_MS / FIVE_MINUTE_SCHEDULER_TICK_MS"))
     assert.doesNotMatch(workerSource, /fiveMinuteBucket % 3 === 0/)
     assert.match(workerSource, /FACTION_PERFORMANCE_QUEUE_KIND/)
@@ -2330,7 +2334,7 @@ try {
     assert.ok(workerSource.includes('status === "completed" ? capturedAt : null'))
   })
 
-  await test("PR 219 faction reference rankings use fixed-EST weekly collection, authenticated endpoints, and cached Ranked War reports", () => {
+  await test("tenant-scoped faction reference rankings use fixed-EST weekly collection, authenticated endpoints, and cached Ranked War reports", () => {
     const workerSource = readFileSync(join(root, "src/worker/index.ts"), "utf8")
     const migration = readFileSync(join(root, "migrations/auth/0045_tornstats_battle_stats.sql"), "utf8")
     const weeklyRankingStart = workerSource.indexOf('if (url.pathname === "/api/faction/weekly-rankings" && request.method === "GET")')
@@ -2345,18 +2349,20 @@ try {
     const weeklyRoute = workerSource.slice(weeklyRouteStart, weeklyRouteEnd)
     const rankedRoute = workerSource.slice(rankedRouteStart, weeklyRouteStart)
     assert.match(weeklyRoute, /authenticate\(request, env\)/)
-    assert.match(weeklyRoute, /session\.faction_id !== NAUGHTY_SOULS_FACTION_ID/)
+    assert.match(weeklyRoute, /const factionId = String\(session\.faction_id \?\? ""\)/)
+    assert.match(weeklyRoute, /isActiveOrganizationFaction\(env, factionId\)/)
     assert.match(weeklyRoute, /isWeeklyFactionBoundary\(parsedStart\)/)
     assert.match(weeklyRoute, /faction_battle_stat_snapshots/)
     assert.match(weeklyRoute, /personalStatsSourceIsFresh/)
     assert.match(weeklyRoute, /rankBattleStatsMembers/)
     assert.match(rankedRoute, /authenticate\(request, env\)/)
-    assert.match(rankedRoute, /workerServiceTornApiKey\(env\)/)
-    assert.match(rankedRoute, /getFactionRankedWars\(NAUGHTY_SOULS_FACTION_ID, 20, 0\)/)
+    assert.match(rankedRoute, /loadOrganizationCredential\(env, factionId, "tornstats"\)/)
+    assert.match(rankedRoute, /factionId === NAUGHTY_SOULS_FACTION_ID \? env\.TORNSTATS_API_KEY/)
+    assert.match(rankedRoute, /getFactionRankedWars\(factionId, 20, 0\)/)
     assert.match(rankedRoute, /getFactionRankedWarReport\(war\.warId\)/)
     assert.match(rankedRoute, /faction_ranked_war_cache/)
     assert.match(rankedRoute, /forceRefresh/)
-    assert.match(workerSource, /enqueueFactionBattleStatsBoundaryRun\(env, scheduledTime\)/)
+    assert.match(workerSource, /enqueueFactionBattleStatsBoundaryRun\(env, scheduledTime, factionId\)/)
     assert.match(workerSource, /runFactionBattleStatsCollection\(env, runId\)/)
     assert.match(workerSource, /target_user_ids_json = CASE WHEN \? IN \('completed', 'partial'\) THEN '\[\]'/)
     assert.match(workerSource, /faction_personal_stats_json = CASE WHEN \? IN \('completed', 'partial'\) THEN NULL/)
@@ -2475,8 +2481,9 @@ try {
     assert.match(workerSource, /https:\/\/api\.torn\.com\/v2\/company\/snapshot/)
     assert.match(workerSource, /rankTrackedCompanySnapshotRows\(companies, trackedIds\)/)
     assert.match(workerSource, /company_type_count, star_rating, weekly_income/)
-    assert.match(scheduled, /isWeeklyFactionCaptureWindow\s*\?\s*startScheduledWeeklyFactionDirectoryRefresh\(env, startedAt, runId\)/)
-    assert.match(scheduled, /isWeeklyFactionCaptureWindow\s*\?\s*startScheduledWeeklyFactionDirectoryRefresh\(env, startedAt, null\)/)
+    assert.match(scheduled, /Promise\.allSettled\(\(await loadActiveOrganizationFactionIds\(env\)\)\.map\(\(factionId\) =>/)
+    assert.match(scheduled, /startScheduledWeeklyFactionDirectoryRefresh\(env, startedAt, runId, factionId\)/)
+    assert.match(scheduled, /startScheduledWeeklyFactionDirectoryRefresh\(env, startedAt, null, factionId\)/)
     assert.match(scheduled, /Weekly faction directory refresh continues in paced queue batches/)
     assert.match(workerSource, /WEEKLY_FACTION_DIRECTORY_BATCH_SIZE = 10/)
     assert.match(workerSource, /WEEKLY_FACTION_DIRECTORY_BATCH_DELAY_SECONDS = 60/)
@@ -2489,19 +2496,21 @@ try {
     assert.match(workerSource, /factionDirectoryFailureCategory/)
     assert.match(workerSource, /deferFailureRetry/)
     assert.match(workerSource, /targetPlayerIds\?: string\[\]/)
-    assert.match(workerSource, /if \(!deferCompletion\) await persistCompleteFactionRankingSnapshot\(db\)/)
+    assert.match(workerSource, /if \(!deferCompletion\) await persistCompleteFactionRankingSnapshot\(db, factionId\)(?:\.catch\(\(\) => false\))?/)
     assert.match(workerSource, /if \(!forceRefreshAll && checked && now - checked < freshnessWindowMs\) continue/, "the weekly refresh must advance through recent and never-checked members without re-fetching successful batches")
     const weeklyDispatcherStart = workerSource.indexOf("async function runFiveMinuteScheduledJobs")
     const weeklyDispatcherEnd = workerSource.indexOf("export default {", weeklyDispatcherStart)
     const weeklyDispatcher = workerSource.slice(weeklyDispatcherStart, weeklyDispatcherEnd)
     assert.match(weeklyDispatcher, /const weeklyBoundaryMs = weeklyFactionBoundaryStart\(scheduledTime\)/, "the five-minute scheduler must calculate the active transition-aware weekly boundary")
     assert.match(weeklyDispatcher, /scheduledTime >= FIRST_EST_WEEKLY_BOUNDARY_AT/, "new fixed-EST weekly captures must begin only at the configured transition")
-    assert.match(weeklyDispatcher, /finalizeFactionWeeklyReport\(env, weeklyFactionPreviousBoundaryStart\(weeklyBoundaryMs\)\)/, "weekly reports must finalize against the prior transition-aware window")
+    assert.match(weeklyDispatcher, /const factionIds = await getActiveOrganizationFactionIds\(env\)/, "weekly collection must enumerate active registered factions")
+    assert.match(weeklyDispatcher, /const reportWeekStart = scheduledTime >= FIRST_EST_WEEKLY_BOUNDARY_AT[\s\S]*?weeklyFactionPreviousBoundaryStart\(weeklyBoundaryMs\)/, "weekly reports must use the prior transition-aware window")
+    assert.match(weeklyDispatcher, /finalizeFactionWeeklyReport\(env, reportWeekStart, factionId\)/, "each tenant report must finalize with its own faction ID")
     assert.match(workerSource, /weeklyFactionWindow\(nowMs\)/, "the Faction Dashboard must use the active fixed-EST window")
     assert.match(workerSource, /isWeeklyFactionBoundary\(compareMs\)/, "legacy UTC and new fixed-EST report comparisons must remain valid")
     assert.match(workerSource, /const pendingCount = Math\.max\(pending \+ failedMemberCount, 0\)/)
     assert.match(workerSource, /if \(forceRefresh && \(typeof root\.rating !== "number" \|\| !Number\.isFinite\(root\.rating\)\)\)/)
-    assert.match(workerSource, /DELETE FROM faction_star_weekly_counts WHERE week_key = \?/)
+    assert.match(workerSource, /DELETE FROM faction_star_weekly_counts WHERE faction_id = \? AND week_key = \?/ )
     assert.match(workerSource, /await db\.batch\(statements\)/)
     assert.match(workerSource, /D1 batch support is required to publish a complete weekly faction star-count snapshot/)
     assert.match(workerSource, /runFiveMinuteScheduledJobs\(env, controller\.scheduledTime\)/)
@@ -2726,7 +2735,8 @@ try {
     const directorSyncStart = workerSource.indexOf("async function syncFactionDirectorDirectory")
     const directorSyncEnd = workerSource.indexOf("async function captureWeeklyFactionStarCounts", directorSyncStart)
     const directorSync = workerSource.slice(directorSyncStart, directorSyncEnd)
-    assert.match(directorSync, /SELECT player_id, checked_at FROM faction_member_cache WHERE faction_id = '8317'/)
+    assert.match(directorSync, /SELECT player_id, checked_at FROM faction_member_cache WHERE faction_id = \?/)
+    assert.match(directorSync, /\.bind\(factionId\)/, "directory refresh must read its own faction-scoped cache")
     assert.match(directorSync, /members\.sort\(\(left, right\) => checkedAtForPlayer\(left\.id\) - checkedAtForPlayer\(right\.id\)\)/,
       "faction directory batches must prioritize never-checked and oldest-checked members")
     assert.match(directorSync, /forceRefresh \? 15 \* 60 \* 1000 : 12 \* 60 \* 60 \* 1000/,
@@ -3823,9 +3833,10 @@ try {
           async run() { return { success: true, meta: { changes: 1 } } },
           async first() {
             const lower = sql.toLowerCase()
+            if (lower.startsWith("select 1 as active from organization_factions f join organizations o")) return { active: 1 }
             if (lower.includes("from sessions s join players p")) {
               return values[0] === tokenHash && Number(values[1]) < Math.floor(Date.now() / 1000) + 60
-                ? { player_id: "777", player_name: "Test Director" }
+                ? { player_id: "777", player_name: "Test Director", faction_id: "8317", faction_verified_at: new Date().toISOString() }
                 : null
             }
             if (lower.includes("from faction_member_cache")) return {

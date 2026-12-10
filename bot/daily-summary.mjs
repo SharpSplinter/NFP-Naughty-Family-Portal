@@ -177,13 +177,18 @@ export function summaryMetricValues(point, rankingRows, company, starIncomeBuffe
     weeklyIncome,
     starLevel,
   }, rankingRows, starIncomeBuffers);
-  const reportedDailyProfit = isFiniteNumber(point.dailyProfit) ? point.dailyProfit : null
+  // The company-history endpoint already reconstructs profit from saved
+  // daily income, advertising, wages, and stock-order expense when all inputs
+  // are complete. Keep that calculated value as the primary figure while
+  // preserving Torn's reported value separately for reconciliation.
+  const sourceDailyProfit = isFiniteNumber(point.dailyProfit) ? point.dailyProfit : null
   const calculatedDailyProfit = isFiniteNumber(point.calculatedDailyProfit) ? point.calculatedDailyProfit : null
-  const dailyProfit = calculatedDailyProfit ?? reportedDailyProfit
+  const reportedDailyProfit = point.dailyProfitSource === "reported" ? sourceDailyProfit : null
+  const dailyProfit = calculatedDailyProfit ?? sourceDailyProfit
   const dailyProfitSource = calculatedDailyProfit !== null
     ? "calculated"
     : point.dailyProfitSource === "reconstructed" ? "reconstructed"
-      : reportedDailyProfit !== null ? "reported" : "incomplete"
+      : sourceDailyProfit !== null ? "reported" : "incomplete"
   return {
     dailyIncome: isFiniteNumber(point.dailyIncome) ? point.dailyIncome : null,
     dailyProfit,
