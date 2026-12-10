@@ -578,7 +578,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
   }, [configHydrated, configStorageKey, configSnapshotJson])
 
   useEffect(() => {
-    const refreshInterval = window.setInterval(() => setRefreshKey(value => value + 1), 60 * 60 * 1000)
+    const refreshInterval = window.setInterval(() => setRefreshKey(value => value + 1), 15 * 60 * 1000)
     return () => window.clearInterval(refreshInterval)
   }, [])
 
@@ -1243,7 +1243,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
         <div className="tc-hero-stats">
           <span>LIVE TORN CONNECTION</span>
           <strong>{loading ? "Syncing profile…" : liveData ? "Connected · " + currentStatLabel : "Manual planning mode"}</strong>
-          <small>{liveData?.fetchedAt ? "Updated " + new Date(liveData.fetchedAt).toLocaleTimeString() + " · auto-refresh every hour" : apiError || "Connect your Torn key to load live values."}</small>
+          <small>{liveData?.fetchedAt ? "Updated " + new Date(liveData.fetchedAt).toLocaleTimeString() + " · auto-refresh every 15 min" : apiError || "Connect your Torn key to load live values."}</small>
           <div className="tc-header-actions">
             <button className="tc-refresh-button" onClick={() => setRefreshKey(value => value + 1)} disabled={!canRefresh}>↻ Refresh live data</button>
             <button type="button" className="tc-clear-config" data-testid="training-clear-config" onClick={clearCalculatorConfig}>Clear config</button>
