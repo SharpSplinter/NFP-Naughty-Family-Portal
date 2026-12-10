@@ -8792,9 +8792,9 @@ export default {
           }, 400, origin)
         }
         const factionId = await verifyFactionMembershipWithKey(apiKey)
-        if (factionId !== NAUGHTY_SOULS_FACTION_ID) {
+        if (!await isActiveOrganizationFaction(env, factionId)) {
           await applyConfirmedFactionDeparture(env, session.player_id, factionId)
-          return jsonResponse({ error: "Your Naughty Souls membership could not be confirmed." }, 403, origin)
+          return jsonResponse({ error: "Your membership in an active registered organization faction could not be confirmed." }, 403, origin)
         }
 
         const encrypted = await encryptKey(env, apiKey)
@@ -9598,9 +9598,9 @@ export default {
           }, 400, origin)
         }
         const factionId = await verifyFactionMembershipWithKey(apiKey)
-        if (factionId !== NAUGHTY_SOULS_FACTION_ID) {
+        if (!await isActiveOrganizationFaction(env, factionId)) {
           await applyConfirmedFactionDeparture(env, session.player_id, factionId)
-          return jsonResponse({ error: "Your Naughty Souls membership could not be confirmed." }, 403, origin)
+          return jsonResponse({ error: "Your membership in an active registered organization faction could not be confirmed." }, 403, origin)
         }
         const now = new Date().toISOString()
         await db.prepare(
