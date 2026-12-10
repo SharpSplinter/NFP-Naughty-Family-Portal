@@ -229,6 +229,37 @@ with tempfile.TemporaryDirectory() as temp:
     assert release_48["row_count_decreases"] == 0
     assert release_48["foreign_key_violations"] == 0
 
+    # The current production release now has migration 0049 pending after 0048.
+    # Preserve the older 0047/0048 fixtures above while exercising the newest tip.
+    migrations_49 = root / "migrations-0049"
+    migrations_49.mkdir()
+    for prior_migration in migrations_48.glob("*.sql"):
+        (migrations_49 / prior_migration.name).write_bytes(prior_migration.read_bytes())
+    migration_0049 = migrations_49 / "0049_fixture.sql"
+    migration_0049.write_text(
+        "CREATE TABLE faction_live_member_status_cache ("
+        "faction_id TEXT PRIMARY KEY, captured_at TEXT, "
+        "member_count INTEGER NOT NULL DEFAULT 0 CHECK (member_count >= 0), "
+        "members_json TEXT NOT NULL DEFAULT '[]', last_attempt_at TEXT, "
+        "last_error TEXT, updated_at TEXT NOT NULL);\\n",
+        encoding="utf-8",
+    )
+    snapshot_49 = root / "restored-through-0048.sql"
+    snapshot_49.write_text(
+        snapshot_48.read_text(encoding="utf-8")
+        + "\\n" + migration_0048.read_text(encoding="utf-8")
+        + "\\nINSERT INTO d1_migrations (name) VALUES ('0048_fixture.sql');\\n",
+        encoding="utf-8",
+    )
+    snapshot_49_hash = hashlib.sha256(snapshot_49.read_bytes()).hexdigest()
+    release_49 = module.replay_backup(snapshot_49, migrations_49, snapshot_49_hash)
+    assert release_49["result"] == "success"
+    assert release_49["starting_migration_count"] == 53
+    assert release_49["final_migration_count"] == 54
+    assert release_49["replayed_migrations"] == ["0049_fixture.sql"]
+    assert release_49["row_count_decreases"] == 0
+    assert release_49["foreign_key_violations"] == 0
+
 print(
     "PASS local production-backup migration replay harness: 51-entry current ledger through 0046, "
     "0047 pending, ambiguous director lineage quarantined, additive schema preservation, integrity, and checksum guard."
