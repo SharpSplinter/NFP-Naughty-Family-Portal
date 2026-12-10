@@ -51,14 +51,15 @@ import { calculateHalloweenEventMetrics, calculateHalloweenRevitalizeMetrics, em
 import { calculateHalloweenExchangeMarketValue, type HalloweenExchangeMarketPriceRecord, type HalloweenExchangeMarketValue } from "../lib/halloween/market-value"
 import { applyChristmasTownMarketPrices, calculateChristmasTownMetrics, type ChristmasTownEventLogRow } from "../lib/christmas-town/metrics"
 import { isGymTrainingLog } from "../lib/gym-training/logs"
-import { buildIncrementalGymLogUrl, hasBattleStatsChangedSinceLatestGymLogs, parseTornUserBattleStats } from "../lib/gym-training/battle-stats-refresh.js"
+import { parseGymHistoryLog } from "../lib/gym-training/history.js"
+import { parseTornUserBattleStats } from "../lib/gym-training/battle-stats-refresh.js"
 import { parsePrivateLiveBars, parsePrivateLiveCooldowns, parsePrivateLiveNetworth } from "../lib/faction-performance/private-live"
 import { officialSnapshotSourceTime, manualRecoverySnapshotSourceTime } from "./snapshot-provenance"
 import { weeklyFactionReportingDay } from "./weekly-faction-snapshot"
 import { withRollingWeeklyProfit, type DailyProfitHistoryPoint } from "./company-history"
 import { buildFactionCompanyRankSnapshots, isFactionDirectorySnapshotEligible, type FactionDirectorRankingInput } from "./ranking-snapshots"
 import { assertCompanySnapshotCompleteness, companySnapshotReportingDay, parseCompanySnapshotCsv, rankTrackedCompanySnapshotRows } from "./company-snapshot"
-import { buildGlobalStarIncomeBuffers, type GlobalStarIncomeBuffer, type GlobalStarIncomeBufferInput, type GlobalStarIncomeBufferPage } from "../lib/company/star-income-buffers"
+import { buildGlobalStarIncomeBuffers, buildRankedGlobalStarIncomeBuffers, type GlobalStarIncomeBuffer, type GlobalStarIncomeBufferInput, type GlobalStarIncomeBufferPage } from "../lib/company/star-income-buffers"
 import { withDailySnapshotReadCache, type DailyReadCacheKV } from "./daily-read-cache"
 import { D1RequestReadMeter, type D1Database } from "./d1-read-accounting"
 import { loadSessionAccess, sessionAccessIsDenied, readAutomationPreferences, reserveHalloweenRequestSlot, type SessionAccessMetadata } from "./d1-optimizations"
@@ -2574,7 +2575,7 @@ async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: st
   if (rankedCompanies.some((row) => !Number.isSafeInteger(row.companyTypeCount) || row.companyTypeCount < 1)) {
     throw new Error("A tracked global company rank had no valid all-star company-type denominator; the prior snapshot was preserved.")
   }
-  const starIncomeBuffers = buildGlobalStarIncomeBuffers(companies.map((company) => ({
+  const starIncomeBuffers = buildRankedGlobalStarIncomeBuffers(companies.map((company) => ({
     companyTypeId: company.companyTypeId, companyType: company.companyType,
     starRating: company.starRating, weeklyIncome: company.weeklyIncome,
   })))
@@ -2587,7 +2588,7 @@ async function captureDailyGlobalCompanySnapshot(env: WorkerEnv, scheduledAt: st
   ])
   const bufferTuples = starIncomeBuffers.map((row) => [
     reportingDay, row.companyTypeId, row.companyType, row.starRating, row.minWeeklyIncome,
-    row.maxWeeklyIncome, row.thirdLowestWeeklyIncome, row.companyCount, sourceStartedAt, sourceCompletedAt,
+    row.maxWeeklyIncome, null, row.companyCount, sourceStartedAt, sourceCompletedAt,
   ])
   const benchmarkCompanyCount = starIncomeBuffers.reduce((sum, row) => sum + row.companyCount, 0)
   const companyTypeCount = new Set(companies.map((row) => row.companyTypeId)).size
@@ -2783,7 +2784,7 @@ async function processGlobalRankingQueueMessage(env: WorkerEnv, runId: string): 
     for (let pageNumber = 0; pageNumber < maxPagesPerInvocation && typeIndex < types.length; pageNumber++) {
       const type = types[typeIndex]
       const response = await trackedTornFetch("global-company-ranking-page", "https://api.torn.com/v2/company/" + type.id + "/companies?offset=" + offset + "&limit=" + pageSize, {
-        headers: { Authorization: "ApiKey " + key, Accept: "application/json", "X-Http-Status-Codes": "true" },
+        headers: { Authorization: "ApiKey " + key, Accept: "application/json" },
         signal: AbortSignal.timeout(8000),
       })
       const body = await response.text()
@@ -4137,16 +4138,81 @@ async function sendGymTrainingCollectionJob(env: WorkerEnv, jobId: string): Prom
   await env.GLOBAL_RANKINGS_QUEUE.send({ kind: "gym-training-log-collection", jobId })
 }
 
+async function enqueueGymTrainingHistoryAfterBattleStatsChange(
+  env: WorkerEnv,
+  playerId: string,
+  battleStats: Record<string, number | null>,
+): Promise<void> {
+  if (!env.DB || !env.GLOBAL_RANKINGS_QUEUE) return
+  const db = requireDb(env)
+  const eligibility = await db.prepare(
+    "SELECT c.historical_collection_enabled AS enabled, k.player_id AS historicalKeyPlayerId, s.disabled_at AS disabledAt FROM portal_user_consents c LEFT JOIN gym_training_historical_keys k ON k.player_id = c.player_id LEFT JOIN dashboard_member_status s ON s.player_id = c.player_id WHERE c.player_id = ?",
+  ).bind(playerId).first<{ enabled: number; historicalKeyPlayerId: string | null; disabledAt: string | null }>()
+  if (Number(eligibility?.enabled) !== 1 || !eligibility?.historicalKeyPlayerId || eligibility.disabledAt) return
+  const recentLogs = await db.prepare(
+    "SELECT log_id AS logId, event_timestamp AS eventTimestamp, title, log_json AS logJson FROM gym_training_event_logs WHERE player_id = ? ORDER BY event_timestamp DESC, log_id DESC LIMIT 250",
+  ).bind(playerId).all<{ logId: string; eventTimestamp: number; title: string | null; logJson: string }>()
+  const rows = recentLogs.results ?? []
+  if (!rows.length) return
+
+  const latestAfterByStat = new Map<string, number>()
+  for (const row of rows) {
+    let record: unknown = null
+    try { record = JSON.parse(row.logJson) as unknown } catch { continue }
+    const parsed = parseGymHistoryLog({ title: row.title || "Gym training", record: isRecord(record) ? record : {} })
+    if (parsed.stat && parsed.statAfter !== null && !latestAfterByStat.has(parsed.stat)) {
+      latestAfterByStat.set(parsed.stat, parsed.statAfter)
+    }
+    if (latestAfterByStat.size === 4) break
+  }
+  const changed = Array.from(latestAfterByStat.entries()).some(([stat, lastLoggedAfter]) => {
+    const live = battleStats[stat]
+    return typeof live === "number" && Number.isFinite(live) && Math.abs(live - lastLoggedAfter) > 0.01
+  })
+  if (!changed) return
+
+  const latestEventAt = Number(rows[0].eventTimestamp)
+  if (!Number.isFinite(latestEventAt) || latestEventAt <= 0) return
+  const signature = ["strength", "defense", "speed", "dexterity"]
+    .map((stat) => `${stat}:${typeof battleStats[stat] === "number" ? battleStats[stat] : "missing"}`)
+    .join("|")
+  const job = await db.prepare(
+    "SELECT job_id AS jobId, status, last_battle_stats_signature AS lastBattleStatsSignature FROM gym_training_collection_jobs WHERE player_id = ?",
+  ).bind(playerId).first<{ jobId: string; status: string; lastBattleStatsSignature: string | null }>()
+  if (job && ["queued", "running"].includes(job.status)) return
+  if (job?.status === "complete" && job.lastBattleStatsSignature === signature) return
+
+  const now = new Date().toISOString()
+  const jobId = job?.jobId || crypto.randomUUID()
+  if (job) {
+    await db.prepare(
+      "UPDATE gym_training_collection_jobs SET status = 'queued', cursor_url = NULL, cursor_direction = NULL, stop_before_timestamp = ?, last_battle_stats_signature = ?, pages_collected = 0, logs_scanned = 0, logs_collected = 0, last_error = NULL, completed_at = NULL, updated_at = ? WHERE player_id = ?",
+    ).bind(latestEventAt, signature, now, playerId).run()
+  } else {
+    await db.prepare(
+      "INSERT INTO gym_training_collection_jobs (job_id, player_id, status, cursor_url, cursor_direction, stop_before_timestamp, last_battle_stats_signature, pages_collected, logs_scanned, logs_collected, created_at, updated_at) VALUES (?, ?, 'queued', NULL, NULL, ?, ?, 0, 0, 0, ?, ?)",
+    ).bind(jobId, playerId, latestEventAt, signature, now, now).run()
+  }
+  try {
+    await sendGymTrainingCollectionJob(env, jobId)
+  } catch {
+    await db.prepare("UPDATE gym_training_collection_jobs SET status = 'failed', last_battle_stats_signature = NULL, last_error = ?, updated_at = ? WHERE job_id = ?")
+      .bind("The incremental gym-history job could not be queued. It will be retried on the next Battle Stats refresh.", new Date().toISOString(), jobId).run()
+    throw new Error("The incremental gym-history job could not be queued.")
+  }
+}
+
 async function runGymTrainingCollectionPage(env: WorkerEnv, jobId: string): Promise<void> {
   const db = requireDb(env)
   const job = await db.prepare(
-    "SELECT job_id, player_id, status, cursor_url, cursor_direction, pages_collected, logs_scanned, logs_collected FROM gym_training_collection_jobs WHERE job_id = ?"
+    "SELECT job_id, player_id, status, cursor_url, cursor_direction, stop_before_timestamp, pages_collected, logs_scanned, logs_collected FROM gym_training_collection_jobs WHERE job_id = ?"
   ).bind(jobId).first<{
     job_id: string
     player_id: string
     status: string
     cursor_url: string | null
     cursor_direction: string | null
+    stop_before_timestamp: number | null
     pages_collected: number
     logs_scanned: number
     logs_collected: number
@@ -4243,8 +4309,13 @@ async function runGymTrainingCollectionPage(env: WorkerEnv, jobId: string): Prom
     const collectedAt = new Date().toISOString()
     let scanned = 0
     let inserted = 0
+    let reachedStopBoundary = false
     for (const raw of payload.log) {
       if (!isRecord(raw) || raw.id == null || !Number.isFinite(Number(raw.timestamp))) continue
+      if (job.stop_before_timestamp !== null && Number(raw.timestamp) < Number(job.stop_before_timestamp)) {
+        reachedStopBoundary = true
+        break
+      }
       scanned += 1
       if (!isGymTrainingLog(raw)) continue
       const details = isRecord(raw.details) ? raw.details : {}
@@ -4274,6 +4345,12 @@ async function runGymTrainingCollectionPage(env: WorkerEnv, jobId: string): Prom
     scannedTotal += scanned
     logsTotal += inserted
     const now = new Date().toISOString()
+
+    if (reachedStopBoundary) {
+      await db.prepare("UPDATE gym_training_collection_jobs SET status = 'complete', cursor_url = NULL, cursor_direction = NULL, pages_collected = ?, logs_scanned = ?, logs_collected = ?, last_error = NULL, completed_at = ?, updated_at = ? WHERE job_id = ?")
+        .bind(pages, scannedTotal, logsTotal, now, now, jobId).run()
+      return
+    }
 
     if (nextUrl) {
       const next = new URL(nextUrl, parsedUrl)
@@ -8296,43 +8373,17 @@ async function runUserBattleStatsRefresh(env: WorkerEnv, playerId: string): Prom
   }
   const root = isRecord(payload) ? payload : {}
   const sourceTimestamp = typeof root.timestamp === "number" && Number.isFinite(root.timestamp) ? Math.floor(root.timestamp) : null
-  const previous = await db.prepare("SELECT source_timestamp AS sourceTimestamp, captured_at AS capturedAt FROM member_battle_stats_snapshots WHERE player_id = ?")
-    .bind(playerId).first<{ sourceTimestamp: number | null; capturedAt: string | null }>()
+  const previous = await db.prepare("SELECT source_timestamp AS sourceTimestamp FROM member_battle_stats_snapshots WHERE player_id = ?")
+    .bind(playerId).first<{ sourceTimestamp: number | null }>()
   const previousSource = previous?.sourceTimestamp == null ? null : Number(previous.sourceTimestamp)
   const isOlder = previousSource !== null && (sourceTimestamp === null || sourceTimestamp < previousSource)
-  if (!isOlder) {
-    await db.prepare("INSERT INTO member_battle_stats_snapshots (player_id, captured_at, source_timestamp, stats_json, last_attempt_at, last_error, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?) ON CONFLICT(player_id) DO UPDATE SET captured_at = excluded.captured_at, source_timestamp = excluded.source_timestamp, stats_json = excluded.stats_json, last_attempt_at = excluded.last_attempt_at, last_error = NULL, updated_at = excluded.updated_at WHERE member_battle_stats_snapshots.source_timestamp IS NULL OR (excluded.source_timestamp IS NOT NULL AND excluded.source_timestamp >= member_battle_stats_snapshots.source_timestamp)")
-      .bind(playerId, now, sourceTimestamp, asJson(isRecord(root.battlestats) ? root.battlestats : stats), now, now).run()
-  }
   if (isOlder) return
 
-  const [historyConsent, historyKey, latestLogs] = await Promise.all([
-    db.prepare("SELECT historical_collection_enabled AS enabled FROM portal_user_consents WHERE player_id = ?").bind(playerId).first<{ enabled: number }>(),
-    db.prepare("SELECT player_id FROM gym_training_historical_keys WHERE player_id = ?").bind(playerId).first<{ player_id: string }>(),
-    db.prepare("SELECT event_timestamp AS timestamp, log_json AS logJson FROM gym_training_event_logs WHERE player_id = ? ORDER BY event_timestamp DESC, log_id DESC LIMIT 500").bind(playerId).all<{ timestamp: number; logJson: string }>(),
-  ])
-  const logRows = latestLogs.results ?? []
-  if (Number(historyConsent?.enabled) !== 1 || !historyKey || !logRows.length || !hasBattleStatsChangedSinceLatestGymLogs(stats, logRows.map((row) => row.logJson))) return
-  const latestTimestamp = Math.max(...logRows.map((row) => Number(row.timestamp)).filter(Number.isFinite))
-  if (!Number.isFinite(latestTimestamp) || latestTimestamp <= 0) return
-  const job = await db.prepare("SELECT job_id AS jobId, status FROM gym_training_collection_jobs WHERE player_id = ?")
-    .bind(playerId).first<{ jobId: string; status: string }>()
-  if (job && ["queued", "running"].includes(job.status)) return
-  const jobId = job?.jobId || crypto.randomUUID()
-  const cursorUrl = buildIncrementalGymLogUrl(latestTimestamp)
-  if (job) {
-    await db.prepare("UPDATE gym_training_collection_jobs SET status = 'queued', cursor_url = ?, cursor_direction = NULL, pages_collected = 0, logs_scanned = 0, logs_collected = 0, last_error = NULL, completed_at = NULL, updated_at = ? WHERE player_id = ?")
-      .bind(cursorUrl, now, playerId).run()
-  } else {
-    await db.prepare("INSERT INTO gym_training_collection_jobs (job_id, player_id, status, cursor_url, cursor_direction, pages_collected, logs_scanned, logs_collected, created_at, updated_at) VALUES (?, ?, 'queued', ?, NULL, 0, 0, 0, ?, ?)")
-      .bind(jobId, playerId, cursorUrl, now, now).run()
-  }
-  try {
-    await sendGymTrainingCollectionJob(env, jobId)
-  } catch {
-    await db.prepare("UPDATE gym_training_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
-      .bind("Incremental gym training history could not be queued; the next hourly Battle Stats check can retry.", new Date().toISOString(), jobId).run()
-  }
+  await db.prepare("INSERT INTO member_battle_stats_snapshots (player_id, captured_at, source_timestamp, stats_json, last_attempt_at, last_error, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?) ON CONFLICT(player_id) DO UPDATE SET captured_at = excluded.captured_at, source_timestamp = excluded.source_timestamp, stats_json = excluded.stats_json, last_attempt_at = excluded.last_attempt_at, last_error = NULL, updated_at = excluded.updated_at WHERE member_battle_stats_snapshots.source_timestamp IS NULL OR (excluded.source_timestamp IS NOT NULL AND excluded.source_timestamp >= member_battle_stats_snapshots.source_timestamp)")
+    .bind(playerId, now, sourceTimestamp, asJson(isRecord(root.battlestats) ? root.battlestats : stats), now, now).run()
+
+  // Reuse main's consent-gated, bounded incremental gym-history collector.
+  await enqueueGymTrainingHistoryAfterBattleStatsChange(env, playerId, stats)
 }
 
 async function enqueueHourlyUserBattleStatsRefresh(env: WorkerEnv, scheduledTime: number): Promise<number> {
@@ -9231,15 +9282,15 @@ export default {
         if (publicCacheEntry && Date.now() - publicCacheEntry.fetchedAt < 900000) return publicCacheEntry.payload
         try {
           const response = await trackedTornFetch(workload, baseUrl + path, {
-            headers: { Authorization: "ApiKey " + key, Accept: "application/json" },
+            headers: { Authorization: "ApiKey " + key, Accept: "application/json", "X-Http-Status-Codes": "true" },
             signal: AbortSignal.timeout(12000),
           }, fetcher, playerScoped ? session.player_id : undefined)
           const payload: unknown = await response.json().catch(() => null)
           const apiError = isRecord(payload) && isRecord(payload.error) ? payload.error : null
           if (!response.ok || apiError || !isRecord(payload)) {
-            const code = typeof apiError?.code === "number" ? apiError.code : null
-            const message = (typeof apiError?.error === "string" ? apiError.error : "Torn did not return this selection (HTTP " + response.status + ").") + (code === null ? "" : ` (Torn API error ${code})`)
-            throw new Error(message)
+            const message = typeof apiError?.error === "string" ? apiError.error : "Torn did not return this selection (HTTP " + response.status + ")."
+            const code = typeof apiError?.code === "number" ? "Torn API error " + apiError.code + ": " : ""
+            throw new Error(code + message)
           }
           if (!playerScoped) publicCache.set(path, { payload, fetchedAt: Date.now() })
           return payload
@@ -9260,9 +9311,16 @@ export default {
       const battleStatsRequest = battleStatsSnapshotFresh && battleStatsSnapshotPayload
         ? Promise.resolve(battleStatsSnapshotPayload)
         : getJson("/user/battlestats", memberKey, "training-calculator-battle-stats", "battleStats")
+
       const userRequests = [
         getJson("/user/profile", memberKey, "training-calculator-live-profile", "liveProfile"),
         battleStatsRequest,
+        getJson("/user/gym", memberKey, "training-calculator-gym", "gym"),
+        getJson("/user/bars", memberKey, "training-calculator-bars", "bars"),
+        getJson("/user/refills", memberKey, "training-calculator-refills", "refills"),
+        getJson("/user/cooldowns", memberKey, "training-calculator-cooldowns", "cooldowns"),
+        getJson("/user/job", memberKey, "training-calculator-job", "job"),
+        getJson("/user/jobpoints", memberKey, "training-calculator-job-points", "jobPoints"),
         getJson("/user/perks", memberKey, "training-calculator-perks", "perks"),
       ]
       const fetchGymCatalogue = async (): Promise<Record<string, unknown> | null> => {
@@ -9294,14 +9352,8 @@ export default {
         getJson("/torn/items?cat=Special", publicKey, "training-calculator-item-catalogue", "specialItems", false),
         getJson("/torn/items?cat=Enhancer", publicKey, "training-calculator-item-catalogue", "enhancerItems", false),
       ]
-      const [liveProfilePayload, battleStatsPayload, perksPayload, gymsPayload, cityStatsPayload, drugItemsPayload, drinkItemsPayload, boosterItemsPayload, specialItemsPayload, enhancerItemsPayload] =
+      const [, battleStatsPayload, gymPayload, barsPayload, refillsPayload, cooldownsPayload, jobPayload, jobPointsPayload, perksPayload, gymsPayload, cityStatsPayload, drugItemsPayload, drinkItemsPayload, boosterItemsPayload, specialItemsPayload, enhancerItemsPayload] =
         await Promise.all([...userRequests, ...publicRequests])
-      const gymPayload = liveProfilePayload
-      const barsPayload = liveProfilePayload
-      const refillsPayload = liveProfilePayload
-      const cooldownsPayload = liveProfilePayload
-      const jobPayload = liveProfilePayload
-      const jobPointsPayload = liveProfilePayload
 
       const list = (payload: Record<string, unknown> | null, key: string): Record<string, unknown>[] => {
         const rows = payload && Array.isArray(payload[key]) ? payload[key] as unknown[] : []
@@ -9589,6 +9641,13 @@ export default {
         speed: battleValue("speed"),
         dexterity: battleValue("dexterity"),
         total: battles && typeof battles.total === "number" ? battles.total : null,
+      }
+      if ([battleStats.strength, battleStats.defense, battleStats.speed, battleStats.dexterity].some(value => typeof value === "number")) {
+        try {
+          await enqueueGymTrainingHistoryAfterBattleStatsChange(env, session.player_id, battleStats)
+        } catch {
+          console.error("Gym training history reconciliation could not be queued", { playerId: session.player_id })
+        }
       }
       const battleStatModifiers = Object.fromEntries(["strength", "defense", "speed", "dexterity"].map(stat => {
         const detail = battles && isRecord(battles[stat]) ? battles[stat] as Record<string, unknown> : null
