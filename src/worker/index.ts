@@ -6169,6 +6169,11 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   try { digestFailures = await deliverDailyAutomationDigests(env) } catch { digestFailures = 1 }
   const refresh = results[0]
   const refreshSummary = refresh.status === "fulfilled" ? refresh.value as { companiesChecked?: number; companiesFailed?: number } : { companiesChecked: 0, companiesFailed: 0 }
+  const directoryResult = results[1]
+  const directorySummary = !isWeeklyFactionCaptureWindow && directoryResult?.status === "fulfilled" && isRecord(directoryResult.value)
+    ? directoryResult.value as { factionsChecked?: number; factionsFailed?: number }
+    : null
+  const factionDirectoryFailures = Number(directorySummary?.factionsFailed ?? 0)
   const weeklyQueueResults = isWeeklyFactionCaptureWindow && results[1]?.status === "fulfilled" && Array.isArray(results[1].value)
     ? results[1].value as Array<PromiseSettledResult<unknown>>
     : []
@@ -6181,12 +6186,13 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   const alerts = await db.prepare("SELECT COUNT(*) AS count FROM alert_events WHERE created_at >= ?")
     .bind(startedAt).first<{ count: number }>().catch(() => null)
   const allTasksFailed = results.every((item) => item.status === "rejected")
-  const hasFailures = failures.length > 0 || companiesFailed > 0 || staleRuleFailures > 0 || digestFailures > 0 || weeklyQueued
+  const hasFailures = failures.length > 0 || companiesFailed > 0 || factionDirectoryFailures > 0 || staleRuleFailures > 0 || digestFailures > 0 || weeklyQueued
   const status = allTasksFailed ? "failed" : (hasFailures ? "partial" : "succeeded")
   const finishedAt = new Date().toISOString()
   const summary = [
     ...failures,
     ...(companiesFailed ? [`${companiesFailed} company refresh(es) failed.`] : []),
+    ...(factionDirectoryFailures ? [`${factionDirectoryFailures} registered faction directory refresh(es) failed.`] : []),
     ...(weeklyQueued ? ["Weekly faction directory refresh continues in paced queue batches for one or more registered factions."] : []),
     ...(staleRuleFailures ? [`${staleRuleFailures} stale-data rule evaluation(s) failed.`] : []),
     ...(digestFailures ? [`${digestFailures} daily digest delivery group(s) failed.`] : []),
