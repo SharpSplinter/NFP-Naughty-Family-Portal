@@ -3176,7 +3176,7 @@ async function loadRecordedHalloweenEventWindows(db: D1Database): Promise<Array<
   return Array.from(windows.values()).sort((a, b) => b.eventYear - a.eventYear)
 }
 
-async function loadHalloweenAllTimeArchive(env: WorkerEnv, db: D1Database, signedInPlayerId: string) {
+async function loadHalloweenAllTimeArchive(env: WorkerEnv, db: D1Database, signedInPlayerId: string, factionId = NAUGHTY_SOULS_FACTION_ID) {
   const events = await loadRecordedHalloweenEventWindows(db)
   const eventYears = events.map((event) => Number(event.eventYear))
   const membersResult = await db.prepare(
@@ -9754,6 +9754,8 @@ export default {
     if (url.pathname === "/api/me/halloween/live" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const yearValue = Number(url.searchParams.get("year") || new Date().getUTCFullYear())
       if (!Number.isInteger(yearValue) || yearValue < 2000 || yearValue > 2100) return jsonResponse({ error: "A valid Halloween event year is required." }, 400, origin)
       await ensureHalloweenEventDefinition(env, session.player_id, yearValue)
@@ -9763,7 +9765,7 @@ export default {
       if (!event) return jsonResponse({ error: "No Halloween event window is configured for that year." }, 404, origin)
       const rows = await db.prepare(
         "SELECT p.player_id AS playerId, p.player_name AS playerName, es.start_minute_of_day AS startMinuteOfDay, (SELECT s.treats_current FROM halloween_live_snapshots s WHERE s.event_year = ? AND s.player_id = p.player_id ORDER BY s.captured_at DESC LIMIT 1) AS treatsCurrent, (SELECT s.treats_total FROM halloween_live_snapshots s WHERE s.event_year = ? AND s.player_id = p.player_id ORDER BY s.captured_at DESC LIMIT 1) AS treatsTotal, (SELECT s.upgrades_json FROM halloween_live_snapshots s WHERE s.event_year = ? AND s.player_id = p.player_id ORDER BY s.captured_at DESC LIMIT 1) AS upgradesJson, (SELECT s.captured_at FROM halloween_live_snapshots s WHERE s.event_year = ? AND s.player_id = p.player_id ORDER BY s.captured_at DESC LIMIT 1) AS capturedAt, (SELECT s.snapshot_kind FROM halloween_live_snapshots s WHERE s.event_year = ? AND s.player_id = p.player_id ORDER BY s.captured_at DESC LIMIT 1) AS snapshotKind, (SELECT s.source_timestamp FROM halloween_live_snapshots s WHERE s.event_year = ? AND s.player_id = p.player_id ORDER BY s.captured_at DESC LIMIT 1) AS sourceTimestamp, COALESCE(pc.private_data_visibility, 'self') AS privateDataVisibility FROM players p LEFT JOIN dashboard_member_status st ON st.player_id = p.player_id LEFT JOIN portal_user_consents pc ON pc.player_id = p.player_id LEFT JOIN halloween_member_event_slots es ON es.player_id = p.player_id AND es.event_year = ? WHERE p.faction_id = ? AND st.disabled_at IS NULL"
-      ).bind(yearValue, yearValue, yearValue, yearValue, yearValue, yearValue, yearValue, NAUGHTY_SOULS_FACTION_ID).all<Record<string, unknown>>()
+      ).bind(yearValue, yearValue, yearValue, yearValue, yearValue, yearValue, yearValue, factionId).all<Record<string, unknown>>()
       const liveRows = rows.results ?? []
       const needsFactionAccess = liveRows.some(row => String(row.playerId) !== session.player_id && normalizePrivateDataVisibility(row.privateDataVisibility) === "faction_access")
       const viewerHasFactionAccess = needsFactionAccess && await memberHasFactionApiAccess(env, session.player_id)
@@ -9827,9 +9829,11 @@ export default {
     if (url.pathname === "/api/me/halloween/archive" && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const db = requireDb(env)
       const requestedYear = (url.searchParams.get("year") || String(new Date().getUTCFullYear())).trim().toLowerCase()
-      if (requestedYear === "all") return jsonResponse(await loadHalloweenAllTimeArchive(env, db, session.player_id), 200, origin)
+      if (requestedYear === "all") return jsonResponse(await loadHalloweenAllTimeArchive(env, db, session.player_id, factionId), 200, origin)
       const yearValue = Number(requestedYear)
       if (!Number.isInteger(yearValue) || yearValue < 2000 || yearValue > 2100) return jsonResponse({ error: "A valid Halloween event year is required." }, 400, origin)
       await ensureHalloweenEventDefinition(env, session.player_id, yearValue)
@@ -9838,7 +9842,7 @@ export default {
       if (!event) return jsonResponse({ error: "No Halloween event window is configured for that year." }, 404, origin)
       const members = await db.prepare(
         "SELECT p.player_id AS playerId, p.player_name AS playerName, es.start_minute_of_day AS startMinuteOfDay, EXISTS(SELECT 1 FROM halloween_historical_keys k WHERE k.player_id = p.player_id) AS keyConnected, (SELECT j.status FROM halloween_collection_jobs j WHERE j.player_id = p.player_id AND j.event_year = ? ORDER BY j.updated_at DESC LIMIT 1) AS collectionStatus, (SELECT j.pages_collected FROM halloween_collection_jobs j WHERE j.player_id = p.player_id AND j.event_year = ? ORDER BY j.updated_at DESC LIMIT 1) AS pagesCollected, (SELECT j.status FROM halloween_attack_metrics_jobs j WHERE j.player_id = p.player_id AND j.event_year = ? ORDER BY j.updated_at DESC LIMIT 1) AS attackMetricsStatus, (SELECT j.outcomes_version FROM halloween_attack_metrics_jobs j WHERE j.player_id = p.player_id AND j.event_year = ? ORDER BY j.updated_at DESC LIMIT 1) AS attackOutcomesVersion, (SELECT COUNT(*) FROM halloween_event_logs l WHERE l.event_year = ? AND l.player_id = p.player_id) AS storedLogCount, (SELECT COALESCE(SUM(l.is_hit), 0) FROM halloween_event_logs l WHERE l.event_year = ? AND l.player_id = p.player_id) AS storedHitCount, (SELECT MAX(l.collected_at) FROM halloween_event_logs l WHERE l.event_year = ? AND l.player_id = p.player_id) AS lastCollectedAt, COALESCE(pc.private_data_visibility, 'self') AS privateDataVisibility FROM players p LEFT JOIN dashboard_member_status st ON st.player_id = p.player_id LEFT JOIN portal_user_consents pc ON pc.player_id = p.player_id LEFT JOIN halloween_member_event_slots es ON es.player_id = p.player_id AND es.event_year = ? WHERE p.faction_id = ? AND st.disabled_at IS NULL"
-      ).bind(yearValue, yearValue, yearValue, yearValue, yearValue, yearValue, yearValue, yearValue, NAUGHTY_SOULS_FACTION_ID).all<Record<string, unknown>>()
+      ).bind(yearValue, yearValue, yearValue, yearValue, yearValue, yearValue, yearValue, yearValue, factionId).all<Record<string, unknown>>()
       const archiveRows = members.results ?? []
       const needsFactionAccess = archiveRows.some(row => String(row.playerId) !== session.player_id && normalizePrivateDataVisibility(row.privateDataVisibility) === "faction_access")
       const viewerHasFactionAccess = needsFactionAccess && await memberHasFactionApiAccess(env, session.player_id)
@@ -9913,6 +9917,8 @@ export default {
     if (halloweenMemberMatch && request.method === "GET") {
       const session = await authenticate(request, env)
       if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
+      const factionId = String(session.faction_id ?? "")
+      if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const targetId = halloweenMemberMatch[1]
       const requestedYear = (url.searchParams.get("year") || String(new Date().getUTCFullYear())).trim().toLowerCase()
       const allTimeDetail = requestedYear === "all"
@@ -9920,8 +9926,8 @@ export default {
       if (!allTimeDetail && (!Number.isInteger(yearValue) || yearValue < 2000 || yearValue > 2100)) return jsonResponse({ error: "A valid Halloween event year is required." }, 400, origin)
       const db = requireDb(env)
       const member = await db.prepare("SELECT p.player_id AS playerId, p.player_name AS playerName FROM players p LEFT JOIN dashboard_member_status st ON st.player_id = p.player_id WHERE p.player_id = ? AND p.faction_id = ? AND st.disabled_at IS NULL")
-        .bind(targetId, NAUGHTY_SOULS_FACTION_ID).first<{ playerId: string; playerName: string }>()
-      if (!member) return jsonResponse({ error: "That member is not currently verified as a Naughty Souls member." }, 404, origin)
+        .bind(targetId, factionId).first<{ playerId: string; playerName: string }>()
+      if (!member) return jsonResponse({ error: "That member is not currently verified in your faction." }, 404, origin)
        if (!(await privateDataVisibilityAllows(env, targetId, session.player_id))) {
          return jsonResponse({ error: "This member's private-data visibility does not include your account." }, 403, origin)
        }
