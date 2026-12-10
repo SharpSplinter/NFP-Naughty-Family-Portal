@@ -5347,8 +5347,13 @@ async function finishScheduledWeeklyFactionDirectoryRefresh(
       .bind(now, asJson(payload), jobId).run()
   }
   if (payload.automationRunId) {
-    await db.prepare("UPDATE automation_runs SET status = CASE WHEN status = 'partial' THEN 'partial' ELSE 'succeeded' END, finished_at = ?, error_summary = CASE WHEN status = 'partial' THEN error_summary ELSE NULL END WHERE run_id = ?")
-      .bind(now, payload.automationRunId).run()
+    const pending = await db.prepare(
+      "SELECT COUNT(*) AS count FROM admin_jobs WHERE job_type = 'scheduled-faction-directory' AND status = 'running' AND json_extract(job_payload_json, '$.automationRunId') = ?",
+    ).bind(payload.automationRunId).first<{ count: number }>()
+    if (Number(pending?.count ?? 0) === 0) {
+      await db.prepare("UPDATE automation_runs SET status = CASE WHEN status = 'partial' THEN 'partial' ELSE 'succeeded' END, finished_at = ?, error_summary = CASE WHEN status = 'partial' THEN error_summary ELSE NULL END WHERE run_id = ?")
+        .bind(now, payload.automationRunId).run()
+    }
   }
 }
 
@@ -5444,7 +5449,7 @@ async function continueScheduledWeeklyFactionDirectoryRefresh(env: WorkerEnv, jo
     throw new Error("The scheduled weekly faction-directory job state is invalid.")
   }
   const payload = rawPayload as unknown as ScheduledWeeklyFactionDirectoryPayload
-  if (typeof payload.factionId !== "string" || !/^[1-9]\\d*$/.test(payload.factionId) ||
+  if (typeof payload.factionId !== "string" || !/^[1-9]\d*$/.test(payload.factionId) ||
       !await isActiveOrganizationFaction(env, payload.factionId)) {
     throw new Error("The scheduled directory continuation faction is no longer active.")
   }
