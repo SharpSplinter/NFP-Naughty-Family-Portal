@@ -1,5 +1,19 @@
 import assert from "node:assert/strict"
-import { buildRankedGlobalStarIncomeBuffers, resolveStarIncomeProgress } from "../src/lib/company/star-income-buffers.ts"
+import { createRequire } from "node:module"
+import { readFileSync, writeFileSync, unlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+// Compile the focused TypeScript module with the project's installed compiler;
+// CI intentionally runs Node 20, which does not provide native type stripping.
+const require = createRequire(import.meta.url)
+const ts = require("typescript")
+const source = readFileSync(new URL("../src/lib/company/star-income-buffers.ts", import.meta.url), "utf8")
+const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
+const compiledPath = path.join(tmpdir(), `nfp-star-income-buffers-${process.pid}.cjs`)
+writeFileSync(compiledPath, compiled.outputText)
+const { buildRankedGlobalStarIncomeBuffers, resolveStarIncomeProgress } = require(compiledPath)
+unlinkSync(compiledPath)
 
 const rows = []
 for (let index = 0; index < 75; index += 1) {
