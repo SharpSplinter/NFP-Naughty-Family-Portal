@@ -96,6 +96,12 @@ type Session = {
 const jsonHeaders = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
 const DAY = 86400
 const ADMIN_PLAYER_ID = "351311"
+const DYHR_PLAYER_ID = "3120841"
+const BUILT_IN_ADMINISTRATORS = [{ playerId: DYHR_PLAYER_ID, playerName: "Dyhr" }] as const
+const BUILT_IN_ADMIN_PLAYER_IDS = new Set<string>(BUILT_IN_ADMINISTRATORS.map((admin) => admin.playerId))
+function isBuiltInPortalAdministrator(playerId: string): boolean {
+  return BUILT_IN_ADMIN_PLAYER_IDS.has(playerId)
+}
 const NAUGHTY_SOULS_FACTION_ID = "8317"
 const PORTAL_CONSENT_VERSION = "portal-data-policy-v4"
 const PORTAL_POLICY_VERSION = "2026-11-15-v2"
@@ -477,7 +483,7 @@ async function authenticateUncached(request: Request, env: WorkerEnv): Promise<S
     requireDb(env), hash, Math.floor(Date.now() / 1000),
   )
   if (!session || sessionAccessIsDenied(session)) return null
-  const normalizedSession = { ...session, is_admin: Number(session.is_admin ?? 0) }
+  const normalizedSession = { ...session, is_admin: isBuiltInPortalAdministrator(session.player_id) ? 1 : Number(session.is_admin ?? 0) }
 
   // D1 rows on the migrated schema always include faction fields. Undefined is
   // tolerated only by lightweight legacy test doubles.
@@ -7365,7 +7371,18 @@ async function handleAdminRequest(
     const rows = await db.prepare(
       "SELECT a.player_id AS playerId, p.player_name AS playerName, a.granted_by AS grantedBy, grantor.player_name AS grantedByName, a.granted_at AS grantedAt, a.revoked_by AS revokedBy, revoker.player_name AS revokedByName, a.revoked_at AS revokedAt FROM administrators a JOIN players p ON p.player_id = a.player_id LEFT JOIN players grantor ON grantor.player_id = a.granted_by LEFT JOIN players revoker ON revoker.player_id = a.revoked_by ORDER BY CASE WHEN a.revoked_at IS NULL THEN 0 ELSE 1 END, p.player_name COLLATE NOCASE"
     ).all<Record<string, unknown>>()
-    return respondWithAdminReadCache({ administrators: rows.results ?? [] }, 60_000)
+    const administrators = [...(rows.results ?? [])]
+    for (const player of BUILT_IN_ADMINISTRATORS) {
+      const existing = administrators.find((admin) => String(admin.playerId) === player.playerId)
+      if (existing) {
+        existing.builtIn = true
+        existing.grantedByName = "Built-in"
+      } else {
+        administrators.push({ playerId: player.playerId, playerName: player.playerName, grantedBy: player.playerId, grantedByName: "Built-in", grantedAt: null, revokedAt: null, builtIn: true })
+      }
+    }
+    administrators.sort((a, b) => String(a.playerName ?? "").localeCompare(String(b.playerName ?? "")))
+    return respondWithAdminReadCache({ administrators }, 60_000)
   }
   if (url.pathname === "/api/admin/administrators/grant" && request.method === "POST") {
     const body: unknown = await request.json().catch(() => null)
@@ -7391,6 +7408,10 @@ async function handleAdminRequest(
     const targetId = isRecord(body) && typeof body.playerId === "string" ? body.playerId.trim() : ""
     if (!/^\d{1,20}$/.test(targetId) || !positiveId(targetId)) return jsonResponse({ error: "Enter a valid Torn player ID." }, 400, origin)
     if (targetId === session.player_id) return jsonResponse({ error: "You cannot revoke your own administrator role. Another administrator must do that." }, 409, origin)
+    if (isBuiltInPortalAdministrator(targetId)) {
+      await writeAdminAudit(env, session, "administrator.revocation_blocked", "administrator", targetId, "denied", "Blocked revocation of a built-in portal administrator.", { playerId: targetId, builtIn: true })
+      return jsonResponse({ error: "Built-in portal administrator access cannot be revoked." }, 409, origin)
+    }
     const target = await db.prepare("SELECT p.player_name, a.revoked_at FROM administrators a JOIN players p ON p.player_id = a.player_id WHERE a.player_id = ?")
       .bind(targetId).first<{ player_name: string; revoked_at: string | null }>()
     if (!target || target.revoked_at) return jsonResponse({ error: "That player does not have an active administrator role." }, 404, origin)
@@ -7923,7 +7944,7 @@ async function handleAdminRequest(
   }
   if (memberMatch && memberMatch[2] === "status" && request.method === "POST") {
     const targetId = memberMatch[1]
-    if (targetId === ADMIN_PLAYER_ID) return jsonResponse({ error: "The primary administrator account cannot be disabled from the admin panel." }, 409, origin)
+    if (targetId === ADMIN_PLAYER_ID || isBuiltInPortalAdministrator(targetId)) return jsonResponse({ error: "Protected portal administrator accounts cannot be disabled from the admin panel." }, 409, origin)
     const target = await db.prepare("SELECT player_id FROM players WHERE player_id = ?").bind(targetId).first<{ player_id: string }>()
     if (!target) return jsonResponse({ error: "That dashboard member does not exist." }, 404, origin)
     const body: unknown = await request.json().catch(() => null)
@@ -8247,7 +8268,7 @@ export default {
         const activeGlobalRole = await db.prepare(
           "SELECT player_id FROM administrators WHERE player_id = ? AND revoked_at IS NULL",
         ).bind(player.id).first<{ player_id: string }>()
-        const isPlatformAdministrator = player.id === ADMIN_PLAYER_ID || Boolean(activeGlobalRole)
+        const isPlatformAdministrator = player.id === ADMIN_PLAYER_ID || isBuiltInPortalAdministrator(player.id) || Boolean(activeGlobalRole)
         const isLegacyNaughtySoulsFaction = player.factionId === NAUGHTY_SOULS_FACTION_ID
         if (!existingOrganizationFaction && !isPlatformAdministrator && !isLegacyNaughtySoulsFaction) {
           try {
@@ -8272,7 +8293,7 @@ export default {
           await db.prepare("INSERT OR IGNORE INTO administrators (player_id, granted_by, granted_at) VALUES (?, ?, ?)").bind(player.id, player.id, now).run()
         }
         const adminRole = await db.prepare("SELECT player_id FROM administrators WHERE player_id = ? AND revoked_at IS NULL").bind(player.id).first<{ player_id: string }>()
-        if (await readAdminBoolean(env, "maintenanceMode", false) && !adminRole) {
+        if (await readAdminBoolean(env, "maintenanceMode", false) && !adminRole && !isBuiltInPortalAdministrator(player.id)) {
           return jsonResponse({ error: "The dashboard is in maintenance mode. Please try again later." }, 503, origin)
         }
 
@@ -8295,8 +8316,8 @@ export default {
           token,
           expiresAt,
           player,
-          isAdmin: Boolean(adminRole),
-          canManageOrganization: Boolean(organizationRoleIsAdmin(organization?.organizationRole) || adminRole),
+          isAdmin: Boolean(adminRole) || isBuiltInPortalAdministrator(player.id),
+          canManageOrganization: Boolean(organizationRoleIsAdmin(organization?.organizationRole) || adminRole || isBuiltInPortalAdministrator(player.id)),
           organizationSetupRequired: !organization,
           organization: organization ? {
             organizationId: organization.organizationId,
