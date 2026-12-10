@@ -3187,7 +3187,7 @@ async function loadHalloweenAllTimeArchive(env: WorkerEnv, db: D1Database, signe
      LEFT JOIN portal_user_consents pc ON pc.player_id = p.player_id
      WHERE p.faction_id = ? AND st.disabled_at IS NULL
      ORDER BY p.player_name`
-  ).bind(NAUGHTY_SOULS_FACTION_ID).all<{ playerId: string; playerName: string; keyConnected: number; privateDataVisibility: string }>()
+  ).bind(factionId).all<{ playerId: string; playerName: string; keyConnected: number; privateDataVisibility: string }>()
   const memberRows = membersResult.results ?? []
   const needsFactionAccess = memberRows.some(member =>
     member.playerId !== signedInPlayerId && normalizePrivateDataVisibility(member.privateDataVisibility) === "faction_access",
