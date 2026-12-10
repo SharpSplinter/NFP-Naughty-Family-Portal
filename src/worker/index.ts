@@ -6187,7 +6187,7 @@ async function runScheduledAutomation(controller: { scheduledTime: number; cron:
   const summary = [
     ...failures,
     ...(companiesFailed ? [`${companiesFailed} company refresh(es) failed.`] : []),
-    ...(weeklyQueued ? [`Weekly faction directory refresh continues in paced queue batches (${weeklyQueueResult?.pending ?? 0} pending).`] : []),
+    ...(weeklyQueued ? ["Weekly faction directory refresh continues in paced queue batches for one or more registered factions."] : []),
     ...(staleRuleFailures ? [`${staleRuleFailures} stale-data rule evaluation(s) failed.`] : []),
     ...(digestFailures ? [`${digestFailures} daily digest delivery group(s) failed.`] : []),
   ].join(" ").slice(0, 500) || null
