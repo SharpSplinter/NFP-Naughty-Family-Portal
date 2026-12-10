@@ -1,305 +1,247 @@
-name: Restore production backup migration rehearsal (local SQLite)
+name: Manual Cloudflare Pages Production Deploy
 
 on:
   workflow_dispatch:
     inputs:
-      candidate_commit:
-        description: Exact portal release commit whose migrations are to be replayed
-        required: true
-        type: string
-      backup_format:
-        description: Select encrypted Google Drive/GPG archive, GitHub artifact, or signed Cloudflare D1 SQL export
+      confirm_target:
+        description: Confirm the production Pages project
         required: true
         type: choice
         options:
-          - gpg
-          - github-artifact
-          - google-drive
-          - d1-sql
-      archive_sha256:
-        description: SHA-256 of the selected backup source; for d1-sql, this is the raw SQL export digest
+          - naughtyfamily
+      release_authorization:
+        description: Explicitly authorize production Pages publication
+        required: true
+        type: choice
+        options:
+          - I approve production Pages deployment
+      candidate_commit:
+        description: Exact release commit to build and publish
         required: true
         type: string
-      artifact_run_id:
-        description: Successful production backup workflow run ID (required for github-artifact)
-        required: false
-        type: string
-      artifact_id:
-        description: Encrypted production backup artifact ID (required for github-artifact)
-        required: false
-        type: string
-      drive_file_id:
-        description: Private Google Drive encrypted archive file ID (required for google-drive)
-        required: false
+      worker_deployment_run_url:
+        description: Successful production Worker deployment run URL for this exact commit
+        required: true
         type: string
 
 permissions:
   actions: read
   contents: read
+  deployments: write
 
 concurrency:
-  group: production-backup-restore-rehearsal
+  group: naughtyfamily-pages-production-deploy
   cancel-in-progress: false
 
 jobs:
-  restore-rehearsal:
-    if: (github.ref == 'refs/heads/portal-rebuild' || github.ref == 'refs/heads/main') && inputs.candidate_commit == github.sha
+  deploy:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_target == 'naughtyfamily'
+    environment:
+      name: production
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Check out the exact candidate commit
+      - name: Check out the exact release commit
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.candidate_commit }}
 
-      - name: Verify inputs and protected backup secrets
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify Worker deployment and Pages target before build
         env:
-          CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+          GITHUB_TOKEN: ${{ github.token }}
           GITHUB_SHA: ${{ github.sha }}
-          GITHUB_TOKEN: ${{ github.token }}
-          BACKUP_URL: ${{ secrets.PRODUCTION_D1_BACKUP_URL }}
-          BACKUP_PASSWORD: ${{ secrets.PRODUCTION_D1_BACKUP_PASSWORD }}
-          BACKUP_FORMAT: ${{ inputs.backup_format }}
-          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
-          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
-          ARTIFACT_ID: ${{ inputs.artifact_id }}
-          DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
-          DRIVE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
+          CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+          RELEASE_AUTHORIZATION: ${{ inputs.release_authorization }}
+          WORKER_DEPLOYMENT_RUN_URL: ${{ inputs.worker_deployment_run_url }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          set +x
-          test "$CANDIDATE_COMMIT" = "$GITHUB_SHA"
-          [[ "$CANDIDATE_COMMIT" =~ ^[a-fA-F0-9]{40}$ ]]
-          [[ "$ARCHIVE_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
-          case "$BACKUP_FORMAT" in
-            gpg)
-              [[ "$BACKUP_URL" == https://* ]]
-              test -n "$BACKUP_PASSWORD"
-              command -v gpg
-              ;;
-            github-artifact)
-              [[ "$ARTIFACT_RUN_ID" =~ ^[0-9]+$ ]]
-              [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
-              test -n "$GITHUB_TOKEN"
-              test -n "$BACKUP_PASSWORD"
-              command -v gpg
-              command -v unzip
-              ;;
-            google-drive)
-              [[ "$DRIVE_FILE_ID" =~ ^[A-Za-z0-9_-]{10,}$ ]]
-              test -n "$DRIVE_SERVICE_ACCOUNT"
-              test -n "$BACKUP_PASSWORD"
-              command -v gpg
-              ;;
-            d1-sql)
-              [[ "$BACKUP_URL" == https://* ]]
-              python3 - "$BACKUP_URL" <<'PY'
-          import sys
-          from urllib.parse import urlparse
-          url = urlparse(sys.argv[1])
-          if url.scheme != "https" or not url.hostname or not url.hostname.endswith(".r2.cloudflarestorage.com"):
-              raise SystemExit("Raw SQL source must use a signed Cloudflare R2 HTTPS URL.")
-          if not url.path.startswith("/d1-sqlio-outgoing-prod/") or not url.path.endswith(".sql"):
-              raise SystemExit("Raw SQL source must point to the Cloudflare D1 export bucket and a .sql object.")
-          if not url.query:
-              raise SystemExit("Raw SQL source must retain its temporary signed query string.")
-          PY
-              ;;
-            *)
-              echo "::error::Unsupported backup source format."
-              exit 1
-              ;;
-          esac
-          echo "Candidate SHA, protected backup source, and source checksum format are valid." >> "$GITHUB_STEP_SUMMARY"
+          node --input-type=module <<'NODE'
+          const fail = (message) => { console.error(message); process.exit(1); };
+          const repo = "SharpSplinter/NFP-Naughty-Family-Portal";
+          const candidate = process.env.CANDIDATE_COMMIT;
+          if (process.env.CONFIRM_TARGET !== "naughtyfamily") fail("Production Pages target confirmation failed.");
+          if (process.env.RELEASE_AUTHORIZATION !== "I approve production Pages deployment") fail("Explicit production Pages authorization is required.");
+          if (!/^[a-f0-9]{40}$/i.test(candidate) || candidate !== process.env.GITHUB_SHA) fail("Candidate commit must match the exact main workflow commit.");
+          if (!process.env.CLOUDFLARE_API_TOKEN) fail("CLOUDFLARE_API_TOKEN is missing.");
 
-      - name: Authenticate to Google Drive for restore rehearsal
-        if: inputs.backup_format == 'google-drive'
-        id: google-auth
-        uses: google-github-actions/auth@v2
+          const match = process.env.WORKER_DEPLOYMENT_RUN_URL.match(
+            /^https:\/\/github\.com\/SharpSplinter\/NFP-Naughty-Family-Portal\/actions\/runs\/(\d+)\/?$/
+          );
+          if (!match) fail("Worker deployment reference must be a GitHub Actions run URL in this repository.");
+
+          const gh = async (path) => {
+            const response = await fetch(`https://api.github.com/repos/${repo}${path}`, {
+              headers: {
+                Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
+                Accept: "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+              },
+              signal: AbortSignal.timeout(15000),
+            });
+            if (!response.ok) fail(`GitHub evidence request failed with HTTP ${response.status}.`);
+            return response.json();
+          };
+          const workerRun = await gh(`/actions/runs/${match[1]}`);
+          if (workerRun.status !== "completed" || workerRun.conclusion !== "success") fail("Referenced production Worker deployment has not completed successfully.");
+          if (workerRun.path !== ".github/workflows/worker-deploy.yml" || workerRun.event !== "workflow_dispatch") fail("Referenced run is not the manual production Worker deployment workflow.");
+          if (workerRun.head_branch !== "main" || workerRun.head_sha?.toLowerCase() !== candidate.toLowerCase()) fail("Worker deployment did not deploy this exact main release commit.");
+
+          const cfResponse = await fetch("https://api.cloudflare.com/client/v4/accounts/6c03b978ed9a59adc3f61c715bdad45c/pages/projects/naughtyfamily", {
+            headers: { Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, Accept: "application/json" },
+            signal: AbortSignal.timeout(15000),
+          });
+          const cf = await cfResponse.json().catch(() => null);
+          const project = cf?.result;
+          if (!cfResponse.ok || cf?.success !== true || project?.name !== "naughtyfamily") fail("Cloudflare Pages project lookup failed.");
+          if (!project.domains?.includes("naughtyfamily.pages.dev")) fail("Expected production Pages domain is missing.");
+          if (project.production_branch !== "main") fail("Pages production branch is not main.");
+          if (String(project.source?.config?.repo_id ?? "") !== "1410860936") fail("Pages project is not linked to the current GitHub repository.");
+          if (project.deployment_configs?.production?.env_vars?.VITE_API_BASE_URL?.value !== "https://naughtyfamily-api.kboone801.workers.dev") fail("Pages production API URL does not target the production Worker.");
+          if (project.source?.config?.production_deployments_enabled !== false) fail("Automatic Pages production deployments must remain disabled.");
+          if (project.source?.config?.deployments_enabled !== false) fail("Automatic Pages deployments must remain disabled.");
+          if (project.source?.config?.preview_deployment_setting !== "none") fail("Pages preview deployments must remain disabled.");
+
+          console.log("Pages target, main branch, repository link, production API URL, manual-only configuration, and successful same-commit Worker deployment verified.");
+          await import("node:fs/promises").then(({ appendFile }) =>
+            appendFile(process.env.GITHUB_STEP_SUMMARY, [
+              "## Production Pages preflight",
+              "",
+              "- Exact main release commit confirmed",
+              "- Successful production Worker deployment for the same commit confirmed",
+              "- Cloudflare Pages project, production domain, branch, repository ID, and Worker API URL confirmed",
+              "- Automatic production Pages deployments remain disabled",
+              "- No Pages publication has occurred yet in this step",
+              "",
+            ].join("\n"))
+          );
+          NODE
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run regression tests
+        run: npm test
+
+      - name: Build production frontend
+        run: npm run build
+        env:
+          VITE_API_BASE_URL: https://naughtyfamily-api.kboone801.workers.dev
+
+      - name: Verify production API URL is embedded in the build
+        run: |
+          set -euo pipefail
+          grep -R -l --fixed-strings "https://naughtyfamily-api.kboone801.workers.dev" dist >/dev/null
+
+      - name: Deploy to production Pages
+        id: pages-deploy
+        uses: cloudflare/wrangler-action@v4
         with:
-          credentials_json: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT_JSON }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/drive.readonly
+          wranglerVersion: "4.156.2"
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: 6c03b978ed9a59adc3f61c715bdad45c
+          command: pages deploy dist --project-name=naughtyfamily --branch=main
+          gitHubToken: ${{ github.token }}
 
-      - name: Download and verify private Google Drive archive
-        if: inputs.backup_format == 'google-drive'
+      - name: Verify immutable Pages deployment, production hostname, and Worker health
         env:
-          DRIVE_ACCESS_TOKEN: ${{ steps.google-auth.outputs.access_token }}
-          DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
-          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
-        shell: bash
+          DEPLOYMENT_URL: ${{ steps.pages-deploy.outputs.deployment-url }}
+          DEPLOYMENT_ALIAS_URL: ${{ steps.pages-deploy.outputs.pages-deployment-alias-url }}
         run: |
-          set -euo pipefail
-          set +x
-          test -n "$DRIVE_ACCESS_TOKEN"
-          [[ "$DRIVE_FILE_ID" =~ ^[A-Za-z0-9_-]{10,}$ ]]
-          python3 - "$DRIVE_ACCESS_TOKEN" "$DRIVE_FILE_ID" "$ARCHIVE_SHA256" "$RUNNER_TEMP/production-d1-backup.source" <<'PY'
-          import hashlib, pathlib, sys, urllib.error, urllib.request
-          token, file_id, expected, destination = sys.argv[1:]
-          request = urllib.request.Request(f"https://www.googleapis.com/drive/v3/files/{file_id}?alt=media", headers={"Authorization": "Bearer " + token})
-          try:
-              with urllib.request.urlopen(request, timeout=180) as response:
-                  data = response.read()
-          except urllib.error.HTTPError as exc:
-              raise SystemExit(f"Google Drive download failed (HTTP {exc.code}); verify the file ID and service-account folder access.")
-          actual = hashlib.sha256(data).hexdigest()
-          if not data or actual != expected:
-              raise SystemExit("Google Drive archive SHA-256 mismatch or empty file.")
-          pathlib.Path(destination).write_bytes(data)
-          print(f"Private Google Drive archive downloaded and verified; bytes={len(data)}; SHA-256={actual}.")
-          PY
+          node --input-type=module <<'NODE'
+          import { appendFile } from "node:fs/promises";
 
-      - name: Download and verify the selected backup source
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          BACKUP_URL: ${{ secrets.PRODUCTION_D1_BACKUP_URL }}
-          BACKUP_FORMAT: ${{ inputs.backup_format }}
-          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
-          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id }}
-          ARTIFACT_ID: ${{ inputs.artifact_id }}
-          DRIVE_FILE_ID: ${{ inputs.drive_file_id }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +x
-          source_file="$RUNNER_TEMP/production-d1-backup.source"
-          if [[ "$BACKUP_FORMAT" == "google-drive" ]]; then
-            echo "Google Drive download is performed after service-account authentication."
-          elif [[ "$BACKUP_FORMAT" == "github-artifact" ]]; then
-            api="https://api.github.com/repos/SharpSplinter/NFP-Naughty-Family-Portal"
-            artifact_name="production-d1-backup-$ARTIFACT_RUN_ID"
-            metadata="$(curl --fail --silent --show-error --retry 2 --retry-delay 2 \
-              -H "Authorization: Bearer $GITHUB_TOKEN" \
-              -H 'Accept: application/vnd.github+json' \
-              "$api/actions/runs/$ARTIFACT_RUN_ID/artifacts?per_page=100")"
-            jq -e --argjson id "$ARTIFACT_ID" --arg name "$artifact_name" \
-              '.artifacts[] | select(.id == $id and .name == $name and .expired == false)' \
-              <<<"$metadata" >/dev/null || {
-                echo "::error::The selected encrypted backup artifact is missing, expired, or does not belong to the declared run."
-                exit 1
-              }
-            curl --fail --location --silent --show-error --retry 3 --retry-delay 2 \
-              -H "Authorization: Bearer $GITHUB_TOKEN" \
-              -H 'Accept: application/vnd.github+json' \
-              --output "$source_file" "$api/actions/artifacts/$ARTIFACT_ID/zip"
-          elif [[ "$BACKUP_FORMAT" != "google-drive" ]]; then
-            download_url="$BACKUP_URL"
-            if [[ "$BACKUP_FORMAT" == "gpg" && "$BACKUP_URL" == https://drive.google.com/uc\?* ]]; then
-              download_url="https://drive.usercontent.google.com/download?${BACKUP_URL#*\?}"
-              [[ "$download_url" == *confirm=* ]] || download_url="${download_url}&confirm=t"
-              [[ "$download_url" == *authuser=* ]] || download_url="${download_url}&authuser=0"
-            fi
-            curl --fail --location --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 \
-              --connect-timeout 30 --max-time 1800 \
-              --header 'Accept: application/octet-stream' \
-              --output "$source_file" "$download_url"
-          fi
-          if [[ "$BACKUP_FORMAT" != "google-drive" ]]; then
-            test -s "$source_file"
-          fi
-          if [[ "$BACKUP_FORMAT" != "google-drive" ]]; then
-            actual="$(sha256sum "$source_file" | awk '{print $1}')"
-            actual_bytes="$(stat -c '%s' "$source_file")"
-          fi
-          if [[ "$BACKUP_FORMAT" != "google-drive" && "$actual" != "$ARCHIVE_SHA256" ]]; then
-            echo "::error::Backup source checksum mismatch (expected $ARCHIVE_SHA256, received $actual, bytes $actual_bytes)."
-            exit 1
-          fi
-          if [[ "$BACKUP_FORMAT" == "github-artifact" ]]; then
-            artifact_dir="$RUNNER_TEMP/production-d1-backup-artifact"
-            mkdir -p "$artifact_dir"
-            unzip -q "$source_file" -d "$artifact_dir"
-            gpg_file="$artifact_dir/production-d1-backup.sql.gpg"
-            sidecar="$artifact_dir/production-export.sql.sha256"
-            test -s "$gpg_file"
-            test -s "$sidecar"
-            expected_sql_sha="$(awk '{print $1}' "$sidecar")"
-            [[ "$expected_sql_sha" =~ ^[a-fA-F0-9]{64}$ ]]
-            printf '%s' "$expected_sql_sha" > "$RUNNER_TEMP/expected-sql.sha256"
-            cp "$gpg_file" "$RUNNER_TEMP/production-d1-backup.sql.gpg"
-          fi
-          if [[ "$BACKUP_FORMAT" != "google-drive" ]]; then
-            echo "Selected backup source downloaded and its SHA-256 verified; source bytes=$actual_bytes."
-          fi
+          const workerUrl = "https://naughtyfamily-api.kboone801.workers.dev";
+          const deploymentUrl = process.env.DEPLOYMENT_URL?.trim();
+          const aliasUrl = process.env.DEPLOYMENT_ALIAS_URL?.trim();
+          const fail = (message) => { throw new Error(message); };
 
-      - name: Prepare normalized SQL export in ephemeral runner storage
-        env:
-          BACKUP_PASSWORD: ${{ secrets.PRODUCTION_D1_BACKUP_PASSWORD }}
-          BACKUP_FORMAT: ${{ inputs.backup_format }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          set +x
-          source_file="$RUNNER_TEMP/production-d1-backup.source"
-          restore_dir="$RUNNER_TEMP/production-d1-restore"
-          mkdir -p "$restore_dir"
-          if [[ "$BACKUP_FORMAT" == "d1-sql" ]]; then
-            cp "$source_file" "$restore_dir/production-export.sql"
-            echo "Signed Cloudflare D1 SQL export copied to ephemeral runner storage."
-          else
-            if [[ "$BACKUP_FORMAT" == "github-artifact" ]]; then
-              encrypted_file="$RUNNER_TEMP/production-d1-backup.sql.gpg"
-            else
-              encrypted_file="$source_file"
-            fi
-            printf '%s\n' "$BACKUP_PASSWORD" | gpg --batch --yes --pinentry-mode loopback \
-              --passphrase-fd 0 --decrypt --output "$restore_dir/production-export.sql" "$encrypted_file"
-            echo "Encrypted SQL export decrypted successfully in ephemeral runner storage."
-          fi
-          test -s "$restore_dir/production-export.sql"
+          if (!deploymentUrl) fail("Wrangler did not expose its immutable Pages deployment URL.");
+          const deployment = new URL(deploymentUrl);
+          if (deployment.protocol !== "https:" || !deployment.hostname.endsWith(".naughtyfamily.pages.dev") ||
+              deployment.hostname === "naughtyfamily.pages.dev") {
+            fail("Wrangler returned an invalid immutable deployment URL for the naughtyfamily Pages project.");
+          }
 
-      - name: Calculate and verify SQL export digest
-        shell: bash
-        run: |
-          set -euo pipefail
-          sql_file="$RUNNER_TEMP/production-d1-restore/production-export.sql"
-          actual="$(sha256sum "$sql_file" | awk '{print $1}')"
-          [[ "$actual" =~ ^[a-fA-F0-9]{64}$ ]]
-          if [[ -f "$RUNNER_TEMP/expected-sql.sha256" ]]; then
-            expected="$(cat "$RUNNER_TEMP/expected-sql.sha256")"
-            [[ "$actual" == "$expected" ]] || {
-              echo "::error::Decrypted SQL digest does not match the encrypted backup's SQL sidecar."
-              exit 1
+          async function inspectSite(baseUrl, label) {
+            const response = await fetch(baseUrl, { signal: AbortSignal.timeout(15000), redirect: "follow" });
+            const html = await response.text();
+            if (!response.ok || !response.headers.get("content-type")?.includes("text/html")) {
+              fail(`${label} did not return HTML (HTTP ${response.status}).`);
             }
-          fi
-          echo "SQL_EXPORT_SHA256=$actual" >> "$GITHUB_ENV"
-          echo "Normalized SQL export SHA-256 verified."
+            const assets = [...html.matchAll(/<(?:script|link)\b[^>]*(?:src|href)=["']([^"']+\.js(?:\?[^"']*)?)["'][^>]*>/gi)]
+              .map((match) => new URL(match[1], baseUrl).href);
+            if (!assets.length) fail(`${label} HTML contains no JavaScript bundle references.`);
+            let apiBundleFound = false;
+            const assetPaths = [];
+            for (const assetUrl of [...new Set(assets)]) {
+              const assetResponse = await fetch(assetUrl, { signal: AbortSignal.timeout(15000) });
+              const source = await assetResponse.text();
+              if (!assetResponse.ok) fail(`${label} JavaScript asset failed (HTTP ${assetResponse.status}).`);
+              assetPaths.push(new URL(assetUrl).pathname);
+              if (source.includes(workerUrl)) apiBundleFound = true;
+            }
+            if (!apiBundleFound) fail(`${label} JavaScript bundles do not contain the configured production Worker URL.`);
+            return { assetPaths, title: html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1] ?? "" };
+          }
 
-      - name: Verify restored data and candidate migration ledger locally
-        env:
-          SQL_FILE: ${{ runner.temp }}/production-d1-restore/production-export.sql
-        run: |
-          python3 scripts/replay-production-backup-migrations.py \
-            --sql-file "$SQL_FILE" \
-            --migrations-dir migrations/auth \
-            --expected-sql-sha256 "$SQL_EXPORT_SHA256" \
-            --report "$RUNNER_TEMP/production-restore-rehearsal-report.json"
+          const immutable = await inspectSite(deploymentUrl, "Immutable Pages deployment");
+          console.log(`Immutable Pages deployment verified: ${deployment.origin}; ${immutable.assetPaths.length} JavaScript asset(s).`);
 
-      - name: Publish sanitized rehearsal report only
-        uses: actions/upload-artifact@v4
-        with:
-          name: production-restore-migration-rehearsal
-          path: ${{ runner.temp }}/production-restore-rehearsal-report.json
-          if-no-files-found: error
-          retention-days: 14
+          if (aliasUrl) {
+            const alias = new URL(aliasUrl);
+            if (alias.protocol !== "https:" || !alias.hostname.endsWith(".naughtyfamily.pages.dev")) {
+              fail("Wrangler returned an invalid Pages deployment alias URL.");
+            }
+            await inspectSite(aliasUrl, "Pages deployment alias");
+          }
 
-      - name: Add sanitized verification summary
-        run: |
-          echo "## Local production-data migration rehearsal" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "${{ inputs.backup_format }}" == "github-artifact" ]]; then
-            echo "- GitHub encrypted backup artifact SHA-256 verified." >> "$GITHUB_STEP_SUMMARY"
-            echo "- GPG decryption completed and the plaintext SQL SHA-256 matched the encrypted archive sidecar." >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "${{ inputs.backup_format }}" == "d1-sql" ]]; then
-            echo "- Short-lived signed Cloudflare D1 SQL export SHA-256 verified before replay." >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "${{ inputs.backup_format }}" == "google-drive" ]]; then
-            echo "- Private Google Drive encrypted archive downloaded with service-account access and SHA-256 verified before decryption." >> "$GITHUB_STEP_SUMMARY"
-            echo "- GPG decryption completed successfully in ephemeral runner storage." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- Encrypted GPG source SHA-256 verified before decryption." >> "$GITHUB_STEP_SUMMARY"
-          fi
-          echo "- Normalized SQL export SHA-256 rechecked by the offline replay tool." >> "$GITHUB_STEP_SUMMARY"
-          echo "- The restored production ledger is checked against every repository migration from 0013 through 0043. This release candidate has no pending D1 migrations; an unexpected pending or missing migration fails the rehearsal." >> "$GITHUB_STEP_SUMMARY"
-          echo "- SQLite integrity check, foreign-key check, final migration ledger, and non-decreasing pre-existing table counts verified." >> "$GITHUB_STEP_SUMMARY"
-          echo "- Only the sanitized report is retained as a workflow artifact; backup, SQL, and database remain in ephemeral runner storage." >> "$GITHUB_STEP_SUMMARY"
-          echo "- This workflow uses local SQLite only. It makes no Cloudflare, D1, Worker, Torn, or Queue API calls." >> "$GITHUB_STEP_SUMMARY"
+          // Wait for the production hostname to serve this exact deployment's hashed assets.
+          let productionVerified = false;
+          let lastProductionError = "Production hostname has not switched to the new deployment.";
+          for (let attempt = 0; attempt < 18; attempt++) {
+            try {
+              const production = await inspectSite("https://naughtyfamily.pages.dev", "Production Pages hostname");
+              const expected = new Set(immutable.assetPaths);
+              if (production.assetPaths.some((path) => expected.has(path))) {
+                productionVerified = true;
+                break;
+              }
+              lastProductionError = "Production hostname is still serving a different deployment's asset hashes.";
+            } catch (error) {
+              lastProductionError = error instanceof Error ? error.message : String(error);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+          }
+          if (!productionVerified) fail(`Production Pages hostname did not converge to the verified deployment within 90 seconds: ${lastProductionError}`);
+
+          const worker = await fetch(`${workerUrl}/health`, { signal: AbortSignal.timeout(15000) });
+          const body = await worker.json().catch(() => null);
+          if (!worker.ok || body?.ok !== true || body?.database !== "ok" || body?.keyEncryption !== "ok") {
+            fail("Production Worker health or key-encryption readiness failed after Pages publication.");
+          }
+
+          await appendFile(process.env.GITHUB_STEP_SUMMARY, [
+            "## Production Pages publication verification",
+            "",
+            `- Immutable deployment: ${deployment.origin}`,
+            `- Deployment alias: ${aliasUrl || "not provided by Wrangler"}`,
+            "- Immutable HTML and JavaScript bundles verified",
+            "- Production Worker URL found in deployed JavaScript",
+            "- Production hostname serves the new deployment asset hashes",
+            "- Production Worker health, D1, and key-encryption readiness passed",
+            "",
+          ].join("\n"));
+          console.log("Immutable Pages deployment, production hostname, and production Worker health checks passed.");
+          NODE

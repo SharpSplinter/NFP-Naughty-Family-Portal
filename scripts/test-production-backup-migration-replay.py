@@ -18,12 +18,13 @@ with tempfile.TemporaryDirectory() as temp:
     migrations.mkdir()
     sql = root / "restored.sql"
 
-    # Model the current production backup after migration 0045:
-    # 17 historical ledger entries + migrations 0013-0045 = 50 entries.
+    # Model the current production backup after migration 0046:
+    # 17 historical ledger entries + migrations 0013-0046 = 51 entries.
     statements = [
         "PRAGMA defer_foreign_keys=TRUE;",
         "CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);",
         "CREATE TABLE companies (id INTEGER PRIMARY KEY, company_name TEXT NOT NULL);",
+        "CREATE TABLE gym_training_collection_jobs (id INTEGER PRIMARY KEY);",
         "INSERT INTO companies (id, company_name) VALUES (1, 'Company A'), (2, 'Company B');",
         "CREATE TABLE archive_children (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL, FOREIGN KEY(parent_id) REFERENCES archive_parents(id));",
         "INSERT INTO archive_children (id, parent_id) VALUES (1, 7);",
@@ -47,7 +48,7 @@ with tempfile.TemporaryDirectory() as temp:
         statements.append("INSERT INTO d1_migrations (name) VALUES ('base_migration_%02d.sql');" % index)
     sql.write_text("\n".join(statements) + "\n", encoding="utf-8")
 
-    for number in range(13, 47):
+    for number in range(13, 48):
         if number == 13:
             body = "ALTER TABLE companies ADD COLUMN notes TEXT;"
         elif number == 14:
@@ -72,11 +73,16 @@ with tempfile.TemporaryDirectory() as temp:
             body = "CREATE TABLE faction_ranked_war_cache_fixture (faction_id TEXT PRIMARY KEY, captured_at TEXT NOT NULL);"
         elif number == 46:
             body = "ALTER TABLE companies ADD COLUMN tenant_fixture TEXT;"
+        elif number == 47:
+            body = (
+                "ALTER TABLE gym_training_collection_jobs ADD COLUMN stop_before_timestamp INTEGER; "
+                "ALTER TABLE gym_training_collection_jobs ADD COLUMN last_battle_stats_signature TEXT;"
+            )
         else:
             body = f"CREATE TABLE migration_test_{number} (id INTEGER PRIMARY KEY);"
         filename = f"{number:04d}_fixture.sql"
         (migrations / filename).write_text(body + "\n", encoding="utf-8")
-        if number < 46:
+        if number < 47:
             with sql.open("a", encoding="utf-8") as stream:
                 stream.write("INSERT INTO d1_migrations (name) VALUES ('" + filename + "');\n")
 
@@ -85,9 +91,9 @@ with tempfile.TemporaryDirectory() as temp:
 
     result = module.replay_backup(sql, migrations, sql_hash)
     assert result["result"] == "success"
-    assert result["starting_migration_count"] == 50
-    assert result["final_migration_count"] == 51
-    assert result["replayed_migrations"] == ["0046_fixture.sql"]
+    assert result["starting_migration_count"] == 51
+    assert result["final_migration_count"] == 52
+    assert result["replayed_migrations"] == ["0047_fixture.sql"]
     assert result["preserved_existing_tables"] == result["starting_application_table_count"]
     assert result["row_count_decreases"] == 0
     assert result["foreign_key_violations"] == 0
@@ -133,9 +139,9 @@ with tempfile.TemporaryDirectory() as temp:
     finally:
         verification.close()
 
-    # Every previously applied migration through 0045 must be present.
+    # Every previously applied migration through 0046 must be present.
     missing_prior_sql = original_sql.replace(
-        "INSERT INTO d1_migrations (name) VALUES ('0045_fixture.sql');\n", ""
+        "INSERT INTO d1_migrations (name) VALUES ('0047_fixture.sql');\n", ""
     )
     sql.write_text(missing_prior_sql, encoding="utf-8")
     missing_prior_hash = hashlib.sha256(sql.read_bytes()).hexdigest()
@@ -145,10 +151,10 @@ with tempfile.TemporaryDirectory() as temp:
     except RuntimeError as error:
         assert "missing applied migrations" in str(error)
 
-    # The release-candidate migration must remain pending on the 0045 backup.
+    # The release-candidate migration must remain pending on the 0046 backup.
     sql.write_text(
         original_sql
-        + "INSERT INTO d1_migrations (name) VALUES ('0046_fixture.sql');\n",
+        + "INSERT INTO d1_migrations (name) VALUES ('0047_fixture.sql');\n",
         encoding="utf-8",
     )
     already_applied_hash = hashlib.sha256(sql.read_bytes()).hexdigest()
@@ -156,15 +162,16 @@ with tempfile.TemporaryDirectory() as temp:
         module.replay_backup(sql, migrations, already_applied_hash)
         raise AssertionError("Expected an already-applied migration to be rejected.")
     except RuntimeError as error:
-        assert "Expected only migration 0046 to be pending" in str(error)
+        assert "Expected only migration 0047 to be pending" in str(error)
 
     # The additive migration may not reduce rows in a retained table.
     sql.write_text(original_sql, encoding="utf-8")
-    target = migrations / "0046_fixture.sql"
+    target = migrations / "0047_fixture.sql"
     original_target = target.read_text(encoding="utf-8")
     target.write_text(
         "DELETE FROM companies;\n"
-        "ALTER TABLE companies ADD COLUMN tenant_fixture TEXT;\n",
+        "ALTER TABLE gym_training_collection_jobs ADD COLUMN stop_before_timestamp INTEGER;\n"
+        "ALTER TABLE gym_training_collection_jobs ADD COLUMN last_battle_stats_signature TEXT;\n",
         encoding="utf-8",
     )
     try:
@@ -195,6 +202,6 @@ with tempfile.TemporaryDirectory() as temp:
         assert "SHA-256 did not match" in str(error)
 
 print(
-    "PASS local production-backup migration replay harness: 50-entry current ledger through 0045, "
-    "0046 pending, ambiguous director lineage quarantined, additive schema preservation, integrity, and checksum guard."
+    "PASS local production-backup migration replay harness: 51-entry current ledger through 0046, "
+    "0047 pending, ambiguous director lineage quarantined, additive schema preservation, integrity, and checksum guard."
 )
