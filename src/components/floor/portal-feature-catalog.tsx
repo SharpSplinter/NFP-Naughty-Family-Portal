@@ -190,7 +190,7 @@ export function PortalFeatureCatalog({ signals }: { signals?: PortalFeatureSigna
           </div>
         </section>
       )) : <div className="empty-state">No portal features match this search and filter.</div>}
-      <p className="portal-feature-catalog-footnote">Planned items are not represented as deployed. Tenant-limited means a legacy route or dataset is not yet migrated to the multi-faction organization boundary. Member-private means administrators can inspect capability and collection health only, not underlying personal records.</p>
+      <details className="fine-print"><summary>What the statuses mean</summary><p>Planned items are not represented as deployed. Tenant-limited means a legacy route or dataset is not yet migrated to the multi-faction organization boundary. Member-private means administrators can inspect capability and collection health only, not underlying personal records.</p></details>
     </section>
   )
 }

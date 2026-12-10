@@ -326,11 +326,11 @@ function PriceField({ label, value, autoValue, onChange, hint, testId }: {
 function Metric({ label, value, detail, tone = "violet" }: { label: string; value: string; detail?: string; tone?: string }) {
   return <article className={"tc-metric tc-metric-" + tone}><span>{label}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</article>
 }
-function Panel({ title, eyebrow, description, children }: { title: string; eyebrow?: string; description?: string; children: ReactNode }) {
+function Panel({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
     <section className="tc-panel">
-      {(eyebrow || title || description) && <header className="tc-panel-heading">
-        {eyebrow && <span>{eyebrow}</span>}<h2>{title}</h2>{description && <p>{description}</p>}
+      {(title || description) && <header className="tc-panel-heading">
+        <h2>{title}</h2>{description && <p>{description}</p>}
       </header>}
       {children}
     </section>
@@ -1231,14 +1231,13 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
   return (
     <div className="training-calculator-page">
       <div className="tc-topbar">
-        <button className="tc-back-link" onClick={() => onNavigate("/")}>← Back to Naughty Family Portal</button>
+        <button className="tc-back-link" onClick={() => onNavigate("/")}>← Portal</button>
         <div className="tc-user"><span className="tc-user-avatar">{playerName.slice(0, 1).toUpperCase()}</span><span>{playerName}</span></div>
       </div>
       <header className="tc-hero">
         <div className="tc-hero-copy">
-          <span className="tc-eyebrow">TORN TRAINING INTELLIGENCE</span>
-          <h1>Train with a <em>plan.</em></h1>
-          <p>Live battle stats, gym and perk modifiers, energy timing, consumable prices and historical training activity in one place. Estimates only. Nothing is used in-game on your behalf.</p>
+          <h1>Training</h1>
+          <p>Plan gains from your live stats. Estimates only.</p>
         </div>
         <div className="tc-hero-stats">
           <span>LIVE TORN CONNECTION</span>
@@ -1287,7 +1286,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
 
       {activeTab === "session" && <main className="tc-layout">
         <div className="tc-results-column">
-          <Panel title="Gym training forecast" eyebrow="YOUR TRAINING SCENARIO" description="Choose a battle stat, gym and exact number of individual trains. The forecast works even when your live Torn Energy bar is empty.">
+          <Panel title="Gym training forecast" description="Choose a battle stat, gym and exact number of individual trains. The forecast works even when your live Torn Energy bar is empty.">
             <div className="tc-form-grid">
               <label className="tc-field"><span>Battle stat</span><select data-testid="training-stat-select" value={selectedStat} onChange={event => setSelectedStat(event.target.value as StatKey)}>
                 {STAT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -1304,7 +1303,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
             </div>
             {gymTrainModifierBonuses.length > 0 && <div className="tc-inline-note"><strong>Live perk sources:</strong> {gymTrainModifierBonuses.join(" · ")}</div>}
           </Panel>
-          <Panel title="Gym-session daily supply estimate" eyebrow="GYM SCENARIO · SEPARATE DAILY MODEL" description="This recurring daily supply estimate belongs to the Gym Trains scenario. It is independent of the exact train count and separate from the Long-term Plan tab, which has its own stat, gym, duration and supply inputs. Current Energy is deliberately excluded.">
+          <Panel title="Gym-session daily supply estimate" description="This recurring daily supply estimate belongs to the Gym Trains scenario. It is independent of the exact train count and separate from the Long-term Plan tab, which has its own stat, gym, duration and supply inputs. Current Energy is deliberately excluded.">
             <div className="tc-form-grid">
               <NumberField label="MCS benefit blocks held" value={gymTrainMcsBlocks} onChange={setGymTrainMcsBlocks} min={0} max={100}
                 hint="Each block contributes another 100E every 7 days. Multiple blocks stack together." testId="training-gym-mcs" />
@@ -1334,7 +1333,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
           </Panel>
         </div>
         <aside className="tc-results-column">
-          <Panel title="Gym train result" eyebrow="EXACT USER-SELECTED TRAIN COUNT">
+          <Panel title="Gym train result">
             <div className="tc-metric-grid">
               <Metric label="Projected stat gain" value={"+" + fmt(gymTrainSession.statGain, 2)} detail={gymTrainSession.trains + " individual trains"} tone="green" />
               <Metric label="First 1× train" value={"+" + fmt(gymTrainOne.statGain, 2)} detail={fmt(gymTrainGym.energyCost) + "E · " + gymTrainStatLabel} tone="blue" />
@@ -1343,7 +1342,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
             </div>
             <div className="tc-result-total"><span>Starting happiness from live Torn bar</span><strong>{fmt(currentHappyFromApi)}</strong></div>
           </Panel>
-          <Panel title="Individual train breakdown" eyebrow="STEP-BY-STEP GAINS" description="Each row applies the remaining happiness and the stat after the previous train.">
+          <Panel title="Individual train breakdown" description="Each row applies the remaining happiness and the stat after the previous train.">
             {gymTrainSession.rows.length ? <div className="tc-train-table-scroll" role="region" aria-label="Individual gym train stat gains" tabIndex={0}>
               <table className="tc-train-table"><thead><tr><th>Train</th><th>Happy</th><th>Gain</th><th>Stat after</th></tr></thead>
                 <tbody>{gymTrainSession.rows.map(row => <tr key={row.train}><td>#{row.train}</td><td>{fmt(row.happyBefore)}</td><td>+{fmt(row.gain, 2)}</td><td>{fmt(row.statAfter, 2)}</td></tr>)}</tbody>
@@ -1355,7 +1354,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
 
       {activeTab === "energy" && <main className="tc-layout">
         <div className="tc-results-column">
-          <Panel title="Build your usable energy plan" eyebrow="NATURAL ENERGY + CONSUMABLES" description="Choose the book you will use, then enter the quantities of Xanax, FHCs and energy drinks. Refill items assume you train down before each full-bar refill.">
+          <Panel title="Build your usable energy plan" description="Choose the book you will use, then enter the quantities of Xanax, FHCs and energy drinks. Refill items assume you train down before each full-bar refill.">
             <div className="tc-form-grid">
               <label className="tc-field"><span>Book for this training plan</span><select data-testid="training-book-choice" value={bookChoice} onChange={event => setBookChoice(event.target.value)}>
                 <option value="auto">Use active book from API</option><option value="none">No energy book</option>
@@ -1410,7 +1409,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
           </Panel>
         </div>
         <aside className="tc-results-column">
-          <Panel title="Usable energy forecast" eyebrow="SEQUENTIAL ENERGY BUDGET" description="Total training energy across the planned refills and consumables.">
+          <Panel title="Usable energy forecast" description="Total training energy across the planned refills and consumables.">
             <div className="tc-energy-total"><strong>{fmt(usableEnergy)}</strong><span>usable energy for this training plan</span></div>
             <div className="tc-condition-list">
               <div><span>Current energy + natural regen</span><strong>{fmt(energyAfterNatural)}E</strong></div>
@@ -1428,7 +1427,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
             <div className="tc-inline-note"><strong>Point refill estimate:</strong> {liveData?.pointsAverageCost ? "25 points × " + money(liveData.pointsAverageCost) + " average cost per point = " + money(pointPrice) + "." : "Torn's points_average_cost is not available; refill cost is omitted."}</div>
             {liveData?.marketUpdatedAt ? <p className="tc-muted">Item Market cache timestamp: {currentMarketTimestamp}. Prices are Torn's market average, not guaranteed purchase quotes.</p> : <p className="tc-muted">Item Market prices appear here when the public Torn key and market selections are available.</p>}
           </Panel>
-          <Panel title="Energy rules in this plan" eyebrow="AUTOMATIC GAME LIMITS">
+          <Panel title="Energy rules in this plan">
             <div className="tc-condition-list">
               <div><span>Energy held hard cap</span><strong>1,000E</strong></div>
               <div><span>Current bar maximum</span><strong>{fmt(refillBarMaximum)}E</strong></div>
@@ -1445,7 +1444,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
 
       {activeTab === "happy" && <main className="tc-layout">
         <div className="tc-results-column">
-          <Panel title="99K Happy Jump sequence" eyebrow="PROJECTION INPUTS ONLY" description="Every quantity, starting happiness and training choice is a scenario input. Live data is limited to your battle stats and Item Market prices.">
+          <Panel title="99K Happy Jump sequence" description="Every quantity, starting happiness and training choice is a scenario input. Live data is limited to your battle stats and Item Market prices.">
             <div className="tc-happy-meter">
               <div className="tc-happy-meter-top"><span>Projected happiness before training</span><strong>{fmt(happyJump.finalHappy)}</strong></div>
               <div className="tc-meter-track"><i style={{ width: (happyJump.finalHappy / HAPPY_CAP * 100) + "%" }} /></div>
@@ -1477,7 +1476,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
             </div>
             <div className="tc-inline-note"><strong>Projected sequence:</strong> Xanax → FHC → Erotic DVDs → Yellow Easter Eggs → Poison Mistletoe → other happiness → Ecstasy → train. No inventory, bars, job, faction perk or cooldown values are borrowed from another calculator.</div>
           </Panel>
-          <Panel title="Post-jump training scenario" eyebrow="STAT GAIN PROJECTION">
+          <Panel title="Post-jump training scenario">
             <div className="tc-form-grid">
               <label className="tc-field"><span>Battle stat</span><select data-testid="training-happy-stat-select" value={selectedStat} onChange={event => setSelectedStat(event.target.value as StatKey)}>
                 {STAT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -1509,7 +1508,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
           </Panel>
         </div>
         <aside className="tc-results-column">
-          <Panel title="Happy jump forecast" eyebrow="PRE-TRAIN RESULT">
+          <Panel title="Happy jump forecast">
             <div className="tc-metric-grid">
               <Metric label="After all happiness items" value={fmt(happyJump.beforeEcstasy)} detail="Before Ecstasy" tone="blue" />
               <Metric label="After Ecstasy" value={fmt(happyJump.finalHappy)} detail="Hard cap 99,999" tone="green" />
@@ -1519,7 +1518,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
             <div className="tc-result-total"><span>Happy used as the first training input</span><strong>{fmt(happyJump.finalHappy)}</strong></div>
             <p className="tc-muted">Battle stats and Item Market prices are live. All Happy Jump quantities, starting happiness, gym, train count and multiplier are projection inputs. No other calculator setup is used.</p>
           </Panel>
-          <Panel title="Projection checklist" eyebrow="SCENARIO SUMMARY">
+          <Panel title="Projection checklist">
             <div className="tc-condition-list">
               <div><span>Projected Xanax doses</span><strong>{happyJumpXanaxCount} planned</strong></div>
               <div><span>Projected FHCs</span><strong>{happyJumpFhcCount} planned</strong></div>
@@ -1533,7 +1532,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
 
       {activeTab === "enhancers" && <main className="tc-layout">
         <div className="tc-results-column">
-          <Panel title="Permanent Stat Enhancers" eyebrow="LIVE MARKET + 1% STAT INCREASE" description="Torn's four Stat Enhancers permanently increase one battle stat by 1% each. Every use adds 6 hours of booster cooldown.">
+          <Panel title="Permanent Stat Enhancers" description="Torn's four Stat Enhancers permanently increase one battle stat by 1% each. Every use adds 6 hours of booster cooldown.">
             <div className="tc-form-grid">
               <label className="tc-field"><span>Stat to enhance</span><select value={seTargetStat} onChange={event => setSeTargetStat(event.target.value as StatKey)}>
                 {STAT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -1549,7 +1548,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
           </Panel>
         </div>
         <aside className="tc-results-column">
-          <Panel title="Stat enhancer forecast" eyebrow="PERMANENT STAT GAIN">
+          <Panel title="Stat enhancer forecast">
             <div className="tc-metric-grid">
               <Metric label="Projected stat gain" value={"+" + fmt(seCalculation.gain, 2)} detail={seCalculation.count + " Stat Enhancers"} tone="green" />
               <Metric label="Gain per enhancer" value={"+" + fmt(seCalculation.perEnhancer, 2)} detail="1% of current stat, max 5T per SE" />
@@ -1559,7 +1558,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
             <div className="tc-result-total"><span>Projected ending {STAT_OPTIONS.find(option => option.value === seTargetStat)?.label.toLowerCase()}</span><strong>{fmt(seCalculation.endingStat, 2)}</strong></div>
             <div className="tc-inline-note"><strong>Item mapping:</strong> Dumbbells → Strength · Boxing Gloves → Defense · Skateboard → Speed · Parachute → Dexterity.</div>
           </Panel>
-          <Panel title="Permanent stat books" eyebrow="31-DAY COMPLETION BONUS" description="Toggle the books you intend to complete. Their one-time 5% bonus is estimated from each battle stat projected at the end of the 31-day read, capped at 10,000,000 gain per book.">
+          <Panel title="Permanent stat books" description="Toggle the books you intend to complete. Their one-time 5% bonus is estimated from each battle stat projected at the end of the 31-day read, capped at 10,000,000 gain per book.">
             <div className="tc-condition-list">
               {permanentStatBookProjections.map(book => <div className="tc-stat-book-row" key={book.stat}>
                 <label className="tc-check-field">
@@ -1583,7 +1582,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
             <div className="tc-result-total"><span>Combined one-time book gain</span><strong>+{fmt(totalPermanentStatBookGain, 2)}</strong></div>
             <p className="tc-muted">Books are not tradeable and have no Item Market price. This estimate assumes the same daily energy, gym and perk scenario throughout the read, with natural happy regeneration capped at your live bar maximum. Recheck it when the book finishes because actual training may differ.</p>
           </Panel>
-          <Panel title="Company job-point stat gains" eyebrow="LIVE JOB + JOBPOINTS API" description="Some company specials award permanent battle-stat gains through job points. Current company, rating and saved points are read automatically.">
+          <Panel title="Company job-point stat gains" description="Some company specials award permanent battle-stat gains through job points. Current company, rating and saved points are read automatically.">
             <div className="tc-condition-list">
               <div><span>Current job / company</span><strong>{currentJobName || "Not returned by Torn API"}</strong></div>
               <div><span>Company rating / position</span><strong>{currentJob ? fmt(currentJobRating) + "★ · " + (currentJob.position || "Position unavailable") : "Not available"}</strong></div>
@@ -1616,7 +1615,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
 
       {activeTab === "projection" && <main className="tc-layout">
         <div className="tc-results-column">
-          <Panel title="Long-term training plan" eyebrow="INDEPENDENT DAILY SUPPLY PROJECTION" description="Set the sustainable consumable usage you expect each day. This plan has its own gym, stat and energy assumptions and does not reuse the Gym Trains tab's daily supply inputs.">
+          <Panel title="Long-term training plan" description="Set the sustainable consumable usage you expect each day. This plan has its own gym, stat and energy assumptions and does not reuse the Gym Trains tab's daily supply inputs.">
             <div className="tc-form-grid">
               <label className="tc-field"><span>Projection stat</span><select data-testid="training-projection-stat" value={selectedStat} onChange={event => setSelectedStat(event.target.value as StatKey)}>
                 {STAT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -1650,7 +1649,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
           </Panel>
         </div>
         <aside className="tc-results-column">
-          <Panel title="Projected training progress" eyebrow="COMPOUNDED DAILY MODEL">
+          <Panel title="Projected training progress">
             <div className="tc-metric-grid">
               <Metric label="Projected stat gain" value={"+" + fmt(longTermProjection.totalGain, 2)} detail={longTermProjection.trains + " individual trains over " + longTermProjection.days + " days"} tone="green" />
               <Metric label="Projected ending stat" value={fmt(longTermProjection.stat, 2)} detail={projectionStatLabel + " · " + projectionGym.name} />
@@ -1658,7 +1657,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
               <Metric label="Average daily supply" value={fmt(projectionDailySupply.averageDailyEnergy, 2) + "E"} detail={projectionMcsBlocks ? "Includes " + fmt(projectionMcsBlocks * 100) + "E MCS every 7 days" : "MCS not included"} />
             </div>
           </Panel>
-          <Panel title="Projection assumptions" eyebrow="TRANSPARENT INPUTS">
+          <Panel title="Projection assumptions">
             <div className="tc-condition-list">
               <div><span>Starting battle stat</span><strong>{fmt(projectionStartingStat, 2)}</strong></div>
               <div><span>Selected gym</span><strong>{projectionGym.name}</strong></div>
@@ -1738,7 +1737,6 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
       {liveData?.errors && Object.keys(liveData.errors).length > 0 && <details className="tc-data-warnings"><summary>Live data fields that could not be refreshed ({Object.keys(liveData.errors).length})</summary>
         {Object.entries(liveData.errors).map(([key, message]) => <p key={key}><strong>{key}:</strong> {message}</p>)}
       </details>}
-      <footer className="tc-footer"><span>NAUGHTY FAMILY · TRAINING CALCULATOR · TORN API-POWERED</span><span>Estimates only · never sends training actions to Torn</span></footer>
     </div>
   )
 }

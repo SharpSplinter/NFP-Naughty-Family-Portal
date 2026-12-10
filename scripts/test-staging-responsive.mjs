@@ -167,7 +167,7 @@ try {
   const companyData = await companyDataResponse.json();
   assert.equal(String(companyData.companyId ?? ""), companyId, "The selected company details must belong to the expected fixture.");
 
-  const companyWorkspaceCard = page.getByRole("button", { name: /Company Dashboard/ });
+  const companyWorkspaceCard = page.getByRole("link", { name: /^Company/ });
   await companyWorkspaceCard.waitFor({ state: "visible", timeout: 20000 });
   await companyWorkspaceCard.click();
   await page.locator(".company-module").waitFor({ state: "visible", timeout: 15000 });
