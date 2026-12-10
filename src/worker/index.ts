@@ -3447,8 +3447,10 @@ async function runHalloweenAttackMetricsPage(env: WorkerEnv, jobId: string): Pro
 
   await throttleHalloweenRequest(env, job.player_id)
   const factionId = await verifyFactionMembershipWithKey(apiKey)
-  if (factionId !== NAUGHTY_SOULS_FACTION_ID) {
+  if (!await isActiveOrganizationFaction(env, factionId)) {
     await applyConfirmedFactionDeparture(env, job.player_id, factionId)
+    await db.prepare("UPDATE halloween_attack_metrics_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
+      .bind("Historical collection requires current membership in an active registered organization faction.", new Date().toISOString(), jobId).run()
     return
   }
 
@@ -3818,8 +3820,10 @@ async function runHalloweenLogCollectionPage(env: WorkerEnv, jobId: string): Pro
   }
   await throttleHalloweenRequest(env, job.player_id)
   const factionId = await verifyFactionMembershipWithKey(apiKey)
-  if (factionId !== NAUGHTY_SOULS_FACTION_ID) {
+  if (!await isActiveOrganizationFaction(env, factionId)) {
     await applyConfirmedFactionDeparture(env, job.player_id, factionId)
+    await db.prepare("UPDATE halloween_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
+      .bind("Historical collection requires current membership in an active registered organization faction.", new Date().toISOString(), jobId).run()
     return
   }
 
@@ -3975,8 +3979,10 @@ async function runChristmasTownLogCollectionPage(env: WorkerEnv, jobId: string):
 
   await throttleHalloweenRequest(env, job.player_id)
   const factionId = await verifyFactionMembershipWithKey(apiKey)
-  if (factionId !== NAUGHTY_SOULS_FACTION_ID) {
+  if (!await isActiveOrganizationFaction(env, factionId)) {
     await applyConfirmedFactionDeparture(env, job.player_id, factionId)
+    await db.prepare("UPDATE christmas_town_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
+      .bind("Historical collection requires current membership in an active registered organization faction.", new Date().toISOString(), jobId).run()
     return
   }
 
@@ -4158,8 +4164,10 @@ async function runGymTrainingCollectionPage(env: WorkerEnv, jobId: string): Prom
 
   await throttleHalloweenRequest(env, job.player_id)
   const factionId = await verifyFactionMembershipWithKey(apiKey)
-  if (factionId !== NAUGHTY_SOULS_FACTION_ID) {
+  if (!await isActiveOrganizationFaction(env, factionId)) {
     await applyConfirmedFactionDeparture(env, job.player_id, factionId)
+    await db.prepare("UPDATE gym_training_collection_jobs SET status = 'failed', last_error = ?, updated_at = ? WHERE job_id = ?")
+      .bind("Historical collection requires current membership in an active registered organization faction.", new Date().toISOString(), jobId).run()
     return
   }
 
@@ -4286,9 +4294,9 @@ async function runHalloweenLiveSnapshot(env: WorkerEnv, playerId: string, eventY
   if (!apiKey) throw new Error("This member has no saved faction login key.")
   await throttleHalloweenRequest(env, playerId)
   const factionId = await verifyFactionMembershipWithKey(apiKey)
-  if (factionId !== NAUGHTY_SOULS_FACTION_ID) {
+  if (!await isActiveOrganizationFaction(env, factionId)) {
     await applyConfirmedFactionDeparture(env, playerId, factionId)
-    throw new Error("This member is no longer in Naughty Souls. Their sessions, faction login key, administrator role, and Halloween contributions were removed.")
+    throw new Error("This member is not in an active registered organization faction. Halloween snapshots were not collected.")
   }
 
   await throttleHalloweenRequest(env, playerId)
