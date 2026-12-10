@@ -29,7 +29,7 @@ for (const route of ["/api/me/christmas-town/key", "/api/me/gym-training/key"]) 
   assert.ok(routeStart >= 0, `${route} POST handler must exist`);
   const routeEnd = worker.indexOf('if (url.pathname === "/api/', routeStart + 1);
   const source = worker.slice(routeStart, routeEnd < 0 ? worker.length : routeEnd);
-  assert.match(source, /isActiveOrganizationFaction\\(env, factionId\\)/, `${route} must validate active organization membership before saving the key`);
+  assert.match(source, /isActiveOrganizationFaction\(env, factionId\)/, `${route} must validate active organization membership before saving the key`);
 }
 
 // Scheduled directory refreshes must enumerate active tenants, persist faction scope,
