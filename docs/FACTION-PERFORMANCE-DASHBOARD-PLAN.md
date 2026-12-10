@@ -737,6 +737,7 @@ Still to implement or validate:
 **Public-roster Live Member Status, sampled historical faction activity, and member-specific inactivity trends are implemented on the PR branch; manual mobile/accessibility acceptance remains.**
 
 - [x] Display Online / Idle / Offline / Unknown from the latest completed faction roster and use the Unix last-action timestamp for relative time and inactivity.
+- [x] Keep immutable hourly roster history separate from Live Member Status: while the live tab is open, request a current Torn roster every five minutes into a single latest-only faction cache row; poll the endpoint in the browser every minute, mark captures older than ten minutes stale, and preserve the last successful capture on upstream failures.
 - [x] Add independent 24-hour and 72-hour inactivity summary counts and filters. Missing timestamps remain Unknown.
 - [x] Display public status description/details and a returned status-until timer when the field can be parsed; do not manufacture a hospital reason or countdown.
 - [x] Keep the target's configured `revive_setting` separate from owner/key-specific `is_revivable`.

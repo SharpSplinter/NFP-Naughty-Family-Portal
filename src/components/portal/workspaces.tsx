@@ -1309,6 +1309,15 @@ type FactionLivePayload = {
   generatedAt: string
   roster: { runId: string; capturedAt: string; scheduledAt: string; memberCount: number } | null
   collection: Array<{ collectionKind: string; lastSuccessAt: string | null; lastError: string | null }>
+  liveStatus: {
+    freshness: "fresh" | "stale" | "unavailable"
+    capturedAt: string | null
+    ageSeconds: number | null
+    lastAttemptAt: string | null
+    lastError: string | null
+    memberCount: number
+    refreshIntervalSeconds: number
+  }
   members: FactionLiveMember[]
 }
 
@@ -1405,25 +1414,45 @@ function FactionLiveStatus({ playerName, onNavigate, apiBase, sessionToken }: Fa
   const [search, setSearch] = useState("")
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState("")
+  const loadInFlight = useRef(false)
 
-  const load = async () => {
-    setBusy(true)
+  const load = async (showBusy = true) => {
+    if (loadInFlight.current) return
+    loadInFlight.current = true
+    if (showBusy) setBusy(true)
     setError("")
     try {
-      const response = await fetch(apiBase + "/api/faction/performance", {
+      const response = await fetch(apiBase + "/api/faction/performance?liveStatus=1", {
+        cache: "no-store",
         headers: { Authorization: "Bearer " + sessionToken },
       })
       const result = await response.json() as { error?: string } & Partial<FactionLivePayload>
       if (!response.ok) throw new Error(result.error || "Could not load the latest faction roster.")
-      if (!result.roster || !Array.isArray(result.members)) throw new Error("The latest faction roster is not available yet.")
+      if (!Array.isArray(result.members)) throw new Error("The latest faction roster is not available yet.")
       setPayload(result as FactionLivePayload)
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not load live member status.")
-      setPayload(null)
-    } finally { setBusy(false) }
+      // Keep the last successful capture visible; its age/freshness label remains authoritative.
+      setError(caught instanceof Error ? caught.message : "Could not refresh live member status.")
+    } finally {
+      loadInFlight.current = false
+      if (showBusy) setBusy(false)
+    }
   }
 
-  useEffect(() => { void load() }, [apiBase, sessionToken])
+  useEffect(() => {
+    void load()
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(false)
+    }, 60_000)
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") void load(false)
+    }
+    document.addEventListener("visibilitychange", handleVisibilityChange)
+    return () => {
+      window.clearInterval(refreshTimer)
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
+    }
+  }, [apiBase, sessionToken])
 
   const nowMs = Date.now()
   const allMembers = payload?.members || []
@@ -1480,10 +1509,13 @@ function FactionLiveStatus({ playerName, onNavigate, apiBase, sessionToken }: Fa
   const formatRosterCapture = (value: string) => new Intl.DateTimeFormat(undefined, {
     timeZone: "UTC", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
   }).format(new Date(value)) + " UTC"
-  const rosterAgeMinutes = payload?.roster?.capturedAt
-    ? Math.max(0, Math.floor((nowMs - Date.parse(payload.roster.capturedAt)) / 60000))
-    : null
-  const rosterStale = rosterAgeMinutes !== null && rosterAgeMinutes > 15
+  const liveStatus = payload?.liveStatus
+  const liveStatusAgeMinutes = liveStatus?.ageSeconds === null || liveStatus?.ageSeconds === undefined
+    ? null
+    : Math.floor(liveStatus.ageSeconds / 60)
+  const liveStatusCapturedAt = liveStatus?.capturedAt ?? null
+  const liveStatusFreshness = liveStatus?.freshness ?? "unavailable"
+  const liveStatusStale = liveStatusFreshness !== "fresh"
   const statusCollection = payload?.collection.find(item => item.collectionKind === "roster")
 
   return (
@@ -1491,15 +1523,18 @@ function FactionLiveStatus({ playerName, onNavigate, apiBase, sessionToken }: Fa
       <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
       <section className="module-heading"><h1>Member status</h1><p>Who is online, in hospital, or available to revive.</p></section>
       {error && <p className="settings-feedback error" role="alert">{error}</p>}
-      <section className={"faction-live-freshness " + (rosterStale ? "stale" : "")}>
-        <span>Roster snapshot: <strong>{payload?.roster ? formatRosterCapture(payload.roster.capturedAt) : "—"}</strong></span>
-        <span>Age: <strong>{rosterAgeMinutes === null ? "—" : rosterAgeMinutes + " min"}</strong></span>
-        <span>Collector: <strong>{statusCollection?.lastError ? "Last run reported an error" : "Last successful collection " + (statusCollection?.lastSuccessAt ? formatRosterCapture(statusCollection.lastSuccessAt) : "not available")}</strong></span>
+      <section className={"faction-live-freshness " + (liveStatusStale ? "stale" : "")}>
+        <span>Live status: <strong>{liveStatusFreshness === "fresh" ? "Current" : liveStatusFreshness === "stale" ? "Stale" : "Unavailable"}</strong></span>
+        <span>Last live update: <strong>{liveStatusCapturedAt ? formatRosterCapture(liveStatusCapturedAt) : "—"}</strong></span>
+        <span>Age: <strong>{liveStatusAgeMinutes === null ? "—" : liveStatusAgeMinutes + " min"}</strong></span>
+        <span>Refresh cadence: <strong>Every 5 minutes while this view is open</strong></span>
+        <span>History capture: <strong>{statusCollection?.lastSuccessAt ? formatRosterCapture(statusCollection.lastSuccessAt) : "not available"}</strong></span>
         <button type="button" onClick={() => void load()} disabled={busy}>{busy ? "Refreshing…" : "Refresh ↻"}</button>
       </section>
-      {rosterStale && <p className="faction-live-warning" role="status">The most recent completed roster is more than 15 minutes old. Activity and hospital details may be stale.</p>}
+      {liveStatusStale && <p className="faction-live-warning" role="status">{liveStatusFreshness === "unavailable" ? "A live Torn status capture is not available yet." : "The last successful live status capture is older than 10 minutes."} {liveStatus?.lastError ? "Last refresh: " + liveStatus.lastError : "The last saved roster remains visible; automatic refresh will retry while this view is open."}</p>}
+      {liveStatus?.lastError && !liveStatusStale && <p className="faction-live-warning" role="status">The latest refresh attempt failed, but the last successful capture is still within the freshness window: {liveStatus.lastError}</p>}
       <section className="faction-live-summary">
-        <article><small>ROSTER MEMBERS</small><strong>{payload?.roster?.memberCount ?? "—"}</strong><span>Last completed roster</span></article>
+        <article><small>ROSTER MEMBERS</small><strong>{liveStatus?.memberCount ?? payload?.roster?.memberCount ?? "—"}</strong><span>Latest available public roster</span></article>
         <article><small>ONLINE</small><strong>{payload ? onlineCount : "—"}</strong><span>Latest Torn action status</span></article>
         <article><small>IDLE</small><strong>{payload ? idleCount : "—"}</strong><span>Latest Torn action status</span></article>
         <article><small>INACTIVE 24H+</small><strong>{payload ? countInactive(24) : "—"}</strong><span>Based on Unix last-action time</span></article>

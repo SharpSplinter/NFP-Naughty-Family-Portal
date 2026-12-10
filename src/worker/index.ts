@@ -3,6 +3,7 @@ import { evaluateFactionApiPermissions } from "../lib/torn/faction-key-permissio
 import { TornStatsApiClient, TornStatsApiClientError, TornStatsApiError, parseTornStatsFactionSpyResponse as parseTornStatsPersonalStatsFactionSpyResponse, type TornStatsFactionMemberPersonalData, type TornStatsPersonalStat, type TornStatsUserData } from "../lib/tornstats/client"
 import { mergeTornStatsPersonalStats, parseTornV2PublicPersonalStats, shouldFallbackToTornPersonalStats, isPersonalStatsTimestampFresh } from "../lib/tornstats/personalstats"
 import { parseRankedWarHistory, parseRankedWarReport, buildRankedWarMatrix } from "../lib/faction-performance/ranked-wars"
+import { FACTION_LIVE_STATUS_REFRESH_INTERVAL_MS, getFactionLiveStatusAgeSeconds, getFactionLiveStatusFreshness, parseStoredFactionLiveStatusMembers, shouldRefreshFactionLiveStatus } from "../lib/faction-performance/live-status"
 import { calculateWeeklyBattleStats as calculateReferenceWeeklyBattleStats, rankBattleStatsMembers, type TornStatsBattleSnapshot } from "../lib/faction-performance/battle-stats"
 import {
   applyTornPublicPersonalStats,
@@ -11145,14 +11146,14 @@ export default {
         }, 200, origin, { "cache-control": "private, max-age=300" })
       }
 
-      const apiKey = await loadOrganizationCredential(env, factionId, "tornstats")
-        ?? (factionId === NAUGHTY_SOULS_FACTION_ID ? env.TORNSTATS_API_KEY?.trim() : "")
+      const apiKey = await loadOrganizationCredential(env, factionId, "torn")
+        ?? (factionId === NAUGHTY_SOULS_FACTION_ID ? workerServiceTornApiKey(env) || null : null)
       if (!apiKey) {
         if (isRecord(cachedData)) return jsonResponse({
           ...cachedData,
-          cache: { status: "stale", capturedAt: cached?.capturedAt ?? null, warning: "Faction TornStats credential is unavailable; showing the last cached war matrix." },
+          cache: { status: "stale", capturedAt: cached?.capturedAt ?? null, warning: "Faction Torn API credential is unavailable; showing the last cached war matrix." },
         }, 200, origin, { "cache-control": "private, max-age=60" })
-        return jsonResponse({ error: "A TornStats credential is not configured for this faction." }, 503, origin)
+        return jsonResponse({ error: "A Torn API credential is not configured for this faction in Organization → API Connections." }, 503, origin)
       }
 
       try {
@@ -11454,7 +11455,7 @@ export default {
       if (!await isActiveOrganizationFaction(env, factionId)) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
       const db = requireDb(env)
       try {
-        const [collectionRows, rosterHeader, rosterRows, statRows, gymRows, privateLiveRows] = await Promise.all([
+        const [collectionRows, rosterHeader, rosterRows, statRows, gymRows, privateLiveRows, liveStatusCacheRow] = await Promise.all([
           db.prepare(
             "SELECT collection_kind AS collectionKind, last_success_at AS lastSuccessAt, last_run_id AS lastRunId, last_error AS lastError, updated_at AS updatedAt FROM faction_performance_collection_state WHERE faction_id = ? ORDER BY collection_kind",
           ).bind(factionId).all<Record<string, unknown>>(),
@@ -11473,7 +11474,62 @@ export default {
           db.prepare(
             "SELECT s.player_id AS userId, s.captured_at AS privateCapturedAt, s.bars_json AS barsJson, s.cooldowns_json AS cooldownsJson, s.networth_json AS networthJson, s.source_timestamps_json AS sourceTimestampsJson, k.include_networth AS includeNetworth, k.last_error AS lastError, COALESCE(pc.private_data_visibility, 'self') AS privateDataVisibility FROM faction_member_private_live_snapshots s JOIN member_private_live_keys k ON k.player_id = s.player_id AND k.faction_id = s.faction_id AND k.share_with_faction = 1 LEFT JOIN dashboard_member_status st ON st.player_id = s.player_id LEFT JOIN portal_user_consents pc ON pc.player_id = s.player_id WHERE s.faction_id = ? AND st.disabled_at IS NULL",
           ).bind(factionId).all<Record<string, unknown>>(),
+          db.prepare(
+            "SELECT captured_at AS capturedAt, member_count AS memberCount, members_json AS membersJson, last_attempt_at AS lastAttemptAt, last_error AS lastError FROM faction_live_member_status_cache WHERE faction_id = ?",
+          ).bind(factionId).first<Record<string, unknown>>(),
         ])
+        let liveStatusMembers = parseStoredFactionLiveStatusMembers(parseStoredJson(liveStatusCacheRow?.membersJson))
+        let liveStatusCapturedAt = liveStatusCacheRow?.capturedAt == null ? null : String(liveStatusCacheRow.capturedAt)
+        let liveStatusLastAttemptAt = liveStatusCacheRow?.lastAttemptAt == null ? null : String(liveStatusCacheRow.lastAttemptAt)
+        let liveStatusLastError = liveStatusCacheRow?.lastError == null ? null : String(liveStatusCacheRow.lastError)
+        let liveStatusMemberCount = Number(liveStatusCacheRow?.memberCount ?? liveStatusMembers.length)
+        const liveStatusRequested = url.searchParams.get("liveStatus") === "1"
+        if (liveStatusRequested && shouldRefreshFactionLiveStatus(liveStatusLastAttemptAt)) {
+          const attemptedAt = new Date().toISOString()
+          const retryAfter = new Date(Date.now() - FACTION_LIVE_STATUS_REFRESH_INTERVAL_MS).toISOString()
+          // A conditional upsert is the per-faction lease: concurrent viewers can
+          // trigger at most one Torn request and one latest-row write per 5-minute window.
+          const claim = await db.prepare(
+            "INSERT INTO faction_live_member_status_cache (faction_id, last_attempt_at, updated_at) VALUES (?, ?, ?) ON CONFLICT(faction_id) DO UPDATE SET last_attempt_at = excluded.last_attempt_at, updated_at = excluded.updated_at WHERE faction_live_member_status_cache.last_attempt_at IS NULL OR faction_live_member_status_cache.last_attempt_at <= ?",
+          ).bind(factionId, attemptedAt, attemptedAt, retryAfter).run()
+          if (Number(claim.meta?.changes ?? 0) > 0) {
+            liveStatusLastAttemptAt = attemptedAt
+            const apiKey = await loadOrganizationCredential(env, factionId, "torn").catch(() => null)
+              ?? (factionId === NAUGHTY_SOULS_FACTION_ID ? workerServiceTornApiKey(env) || null : null)
+            try {
+              if (!apiKey) throw new Error("A valid Torn API credential is not configured for this faction.")
+              const refreshedMembers = parseFactionRosterResponse(
+                await createTornApiClient(env, apiKey, "faction-live-member-status").getFactionMembersForRoster(),
+              )
+              if (!refreshedMembers.length) throw new Error("Torn returned an empty faction roster; the last live-status capture was preserved.")
+              const capturedAt = new Date().toISOString()
+              const serializedMembers = asJson(refreshedMembers)
+              await db.prepare(
+                "UPDATE faction_live_member_status_cache SET captured_at = ?, member_count = ?, members_json = ?, last_error = NULL, updated_at = ? WHERE faction_id = ? AND last_attempt_at = ?",
+              ).bind(capturedAt, refreshedMembers.length, serializedMembers, capturedAt, factionId, attemptedAt).run()
+              liveStatusMembers = refreshedMembers
+              liveStatusCapturedAt = capturedAt
+              liveStatusMemberCount = refreshedMembers.length
+              liveStatusLastError = null
+            } catch (error) {
+              liveStatusLastError = error instanceof Error && error.message === "A valid Torn API credential is not configured for this faction."
+                ? error.message
+                : factionCollectionSafeError(error).summary
+              await db.prepare(
+                "UPDATE faction_live_member_status_cache SET last_error = ?, updated_at = ? WHERE faction_id = ? AND last_attempt_at = ?",
+              ).bind(liveStatusLastError, new Date().toISOString(), factionId, attemptedAt).run()
+            }
+          }
+        }
+        const liveStatus = {
+          freshness: getFactionLiveStatusFreshness(liveStatusCapturedAt),
+          capturedAt: liveStatusCapturedAt,
+          ageSeconds: getFactionLiveStatusAgeSeconds(liveStatusCapturedAt),
+          lastAttemptAt: liveStatusLastAttemptAt,
+          lastError: liveStatusLastError,
+          memberCount: liveStatusMemberCount,
+          refreshIntervalSeconds: Math.floor(FACTION_LIVE_STATUS_REFRESH_INTERVAL_MS / 1000),
+        }
         const statsByUser = new Map((statRows.results ?? []).map((row) => [String(row.userId), row]))
         const gymByUser = new Map((gymRows.results ?? []).map((row) => [String(row.userId), row]))
         const candidatePrivateLiveRows = privateLiveRows.results ?? []
@@ -11487,7 +11543,10 @@ export default {
           return visibility === "faction_members" || (visibility === "faction_access" && viewerHasFactionAccess)
         })
         const privateLiveByUser = new Map(visiblePrivateLiveRows.map((row) => [String(row.userId), row]))
-        const members = (rosterRows.results ?? []).map((roster) => {
+        const liveStatusRows: Array<Record<string, unknown>> = liveStatusMembers.length
+          ? liveStatusMembers.map((member) => ({ ...member, rosterCapturedAt: liveStatusCapturedAt ?? "" }))
+          : rosterRows.results ?? []
+        const members = liveStatusRows.map((roster) => {
           const userId = String(roster.userId)
           let missingMetrics: unknown = []
           const stats = statsByUser.get(userId) ?? null
@@ -11496,10 +11555,11 @@ export default {
           }
           return {
             ...roster,
-            isRevivable: roster.isRevivable == null ? null : roster.isRevivable === 1,
-            isOnWall: roster.isOnWall == null ? null : roster.isOnWall === 1,
-            isInOc: roster.isInOc == null ? null : roster.isInOc === 1,
-            hasEarlyDischarge: roster.hasEarlyDischarge == null ? null : roster.hasEarlyDischarge === 1,
+            name: String(roster.name ?? "Unknown member"),
+            isRevivable: roster.isRevivable == null ? null : roster.isRevivable === true || Number(roster.isRevivable) === 1,
+            isOnWall: roster.isOnWall == null ? null : roster.isOnWall === true || Number(roster.isOnWall) === 1,
+            isInOc: roster.isInOc == null ? null : roster.isInOc === true || Number(roster.isInOc) === 1,
+            hasEarlyDischarge: roster.hasEarlyDischarge == null ? null : roster.hasEarlyDischarge === true || Number(roster.hasEarlyDischarge) === 1,
             stats: stats ? { ...stats, missingMetrics } : null,
             gymEnergy: gymByUser.get(userId) ?? null,
             privateLive: (() => {
@@ -11527,11 +11587,12 @@ export default {
           generatedAt: new Date().toISOString(),
           roster: rosterHeader ?? null,
           collection,
+          liveStatus,
           members,
-        }, 200, origin, { "cache-control": "private, max-age=30" })
+        }, 200, origin, { "cache-control": "private, no-store" })
       } catch {
         return jsonResponse({
-          error: "Faction performance storage is not initialized or is temporarily unavailable. Apply migration 0019 and verify the collection worker.",
+          error: "Faction performance or live-status storage is not initialized or is temporarily unavailable. Apply the latest faction-performance migration and verify the collection worker.",
         }, 503, origin)
       }
     }

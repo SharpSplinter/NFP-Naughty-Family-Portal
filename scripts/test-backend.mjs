@@ -21,6 +21,7 @@ const sourceFiles = [
   "src/lib/faction-performance/ranked-wars.ts",
   "src/lib/tornstats/personalstats.ts",
   "src/lib/faction-performance/collector.ts",
+  "src/lib/faction-performance/live-status.ts",
   "src/lib/faction-performance/activity.ts",
   "src/lib/faction-performance/weekly.ts",
   "src/lib/faction-performance/leaderboard.ts",
@@ -94,6 +95,7 @@ try {
     filterCurrentFactionStats,
     countCompletePublicMetrics,
   } = require(join(temp, "lib/faction-performance/collector.js"))
+  const { shouldRefreshFactionLiveStatus, getFactionLiveStatusFreshness, getFactionLiveStatusAgeSeconds, parseStoredFactionLiveStatusMembers } = require(join(temp, "lib/faction-performance/live-status.js"))
   const {
     WEEKLY_METRIC_NAMES,
     WEEK_MS,
@@ -2358,8 +2360,9 @@ try {
     assert.match(weeklyRoute, /personalStatsSourceIsFresh/)
     assert.match(weeklyRoute, /rankBattleStatsMembers/)
     assert.match(rankedRoute, /authenticate\(request, env\)/)
-    assert.match(rankedRoute, /loadOrganizationCredential\(env, factionId, "tornstats"\)/)
-    assert.match(rankedRoute, /factionId === NAUGHTY_SOULS_FACTION_ID \? env\.TORNSTATS_API_KEY/)
+    assert.match(rankedRoute, /loadOrganizationCredential\(env, factionId, "torn"\)/)
+    assert.match(rankedRoute, /workerServiceTornApiKey\(env\)/)
+    assert.doesNotMatch(rankedRoute, /loadOrganizationCredential\(env, factionId, "tornstats"\)|TORNSTATS_API_KEY/)
     assert.match(rankedRoute, /getFactionRankedWars\(factionId, 20, 0\)/)
     assert.match(rankedRoute, /getFactionRankedWarReport\(war\.warId\)/)
     assert.match(rankedRoute, /faction_ranked_war_cache/)
@@ -3044,6 +3047,51 @@ try {
       123,
       "the separate items.used.energy_drinks field is the energy-drink metric, not items.used.energy",
     )
+  })
+
+  await test("Live Member Status refresh is rate-bounded and freshness is explicit", () => {
+    const now = Date.parse("2026-12-10T18:00:00.000Z")
+    assert.equal(shouldRefreshFactionLiveStatus(null, now), true)
+    assert.equal(shouldRefreshFactionLiveStatus("invalid", now), true)
+    assert.equal(shouldRefreshFactionLiveStatus(new Date(now + 1_000).toISOString(), now), true)
+    assert.equal(shouldRefreshFactionLiveStatus(new Date(now - 299_999).toISOString(), now), false)
+    assert.equal(shouldRefreshFactionLiveStatus(new Date(now - 300_000).toISOString(), now), true)
+    assert.equal(getFactionLiveStatusFreshness(null, now), "unavailable")
+    assert.equal(getFactionLiveStatusFreshness(new Date(now - 600_000).toISOString(), now), "fresh")
+    assert.equal(getFactionLiveStatusFreshness(new Date(now - 600_001).toISOString(), now), "stale")
+    assert.equal(getFactionLiveStatusFreshness(new Date(now + 1_000).toISOString(), now), "stale")
+    assert.equal(getFactionLiveStatusAgeSeconds(new Date(now - 90_000).toISOString(), now), 90)
+    assert.equal(getFactionLiveStatusAgeSeconds(new Date(now + 1_000).toISOString(), now), null)
+  })
+
+  await test("Live Member Status cache parser preserves unknowns and rejects malformed/duplicate members", () => {
+    const parsed = parseStoredFactionLiveStatusMembers([
+      { userId: "123456", name: "Example", lastActionStatus: "Online", lastActionTimestamp: 1794000000, reviveSetting: "Friends & faction", isRevivable: false, isOnWall: true },
+      { userId: "123456", name: "Duplicate" },
+      { userId: "not-a-torn-id", name: "Invalid" },
+      { userId: "123457", name: "Unknown values", lastActionStatus: "away", reviveSetting: "Restricted", statusDetails: null },
+      null,
+    ])
+    assert.equal(parsed.length, 2)
+    assert.equal(parsed[0].lastActionStatus, "Online")
+    assert.equal(parsed[0].reviveSetting, "Friends & faction")
+    assert.equal(parsed[0].isRevivable, false)
+    assert.equal(parsed[0].isOnWall, true)
+    assert.equal(parsed[1].lastActionStatus, null)
+    assert.equal(parsed[1].reviveSetting, "Unknown")
+    assert.equal(parsed[1].lastActionTimestamp, null)
+  })
+
+  await test("Ranked War refresh uses a Torn faction credential rather than the TornStats donor key", () => {
+    const workerSource = readFileSync(join(root, "src/worker/index.ts"), "utf8")
+    const start = workerSource.indexOf('if (url.pathname === "/api/faction/rw-rankings"')
+    const end = workerSource.indexOf('if (url.pathname === "/api/faction/weekly-battle-stats"', start)
+    assert.ok(start >= 0 && end > start, "ranked-war route must remain discoverable")
+    const route = workerSource.slice(start, end)
+    assert.ok(route.includes('loadOrganizationCredential(env, factionId, "torn")'))
+    assert.ok(route.includes('workerServiceTornApiKey(env)'))
+    assert.ok(!route.includes('loadOrganizationCredential(env, factionId, "tornstats")'))
+    assert.ok(!route.includes("TORNSTATS_API_KEY"))
   })
 
   await test("faction roster parser rejects redacted placeholder identifiers in sanitized fixtures", () => {
