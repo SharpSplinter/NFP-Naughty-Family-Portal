@@ -141,7 +141,8 @@ assert.ok(worker.includes("Number(raw.timestamp) < Number(job.stop_before_timest
 assert.ok(!worker.includes("/user?selections=battlestats%2Cgym%2Cbars%2Crefills%2Ccooldowns%2Cjob%2Cjobpoints"));
 assert.ok(incrementalMigration.includes("ADD COLUMN stop_before_timestamp INTEGER"));
 assert.ok(incrementalMigration.includes("ADD COLUMN last_battle_stats_signature TEXT"));
-assert.ok(calculator.includes("window.setInterval(() => setRefreshKey(value => value + 1), 60 * 60 * 1000)"));
+assert.ok(calculator.includes("window.setInterval(() => setRefreshKey(value => value + 1), 15 * 60 * 1000)"));
+assert.ok(calculator.includes("auto-refresh every 15 min"));
 assert.ok(calculator.includes('import { estimateEnergyEquivalentGain } from "../../lib/gym-training/gains.js"'));
 assert.ok(calculator.includes('import { parseGymHistoryLog } from "../../lib/gym-training/history.js"'));
 assert.ok(calculator.includes("details.statAfter"));
