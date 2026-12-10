@@ -36,24 +36,43 @@ This enables the directory/compare module for registered tenants only. It does *
 
 The branch changes the readiness probe to bind the requesting faction ID and includes that ID in both the isolate-local readiness key and the shared KV readiness key. Queries without a valid bound faction ID fail closed and bypass the cache. Regression coverage verifies that a second faction cannot inherit the first faction's readiness marker.
 
-## Confirmed legacy single-faction execution paths
+## Tenant-aware faction modules verified in the follow-up branch
 
-The production Worker still contains a broad legacy Naughty Souls execution path. This is not a claim that every route leaks data; it means the new organization registry is not yet the routing authority for all features.
+The following shared faction modules now derive their tenant from the authenticated session, require an active organization/faction registration, and scope their data queries by that faction ID:
 
-- The scheduled membership revalidation sweep selects candidates using the original faction constant. A newly registered faction is not covered by that legacy sweep.
-- The legacy faction performance scheduler, faction-stat scheduler, weekly boundary/report finalizer, and parts of the faction company-directory refresh build run keys or SQL predicates using the original faction constant.
-- The directory refresh path writes `faction_member_cache` rows and `faction_directory_sync_state` using literal faction ID `8317`; the corresponding director ranking and star-count readers also select that faction explicitly.
-- Faction Dashboard routes for activity, weekly reports, ranked wars, director rankings, and related comparisons contain Naughty Souls-only session gates and/or bind the original faction ID directly.
-- Private Live routes explicitly restrict use and snapshot lookup to Naughty Souls. This may be a deliberate rollout policy, but it is not yet a tenant-generic feature.
-- Halloween shared/faction views and several event aggregation paths use the original faction constant. Member-owned event logs remain keyed by player ID, but aggregate visibility still requires route-level consent and faction scoping.
-- The legacy TornStats Worker secret and the shared service-key fallback are deliberately limited to the original faction. Other factions must use their own organization credential or an explicitly configured same-alliance TornStats Donor Key; the fallback must not be broadened globally.
-- The service-key permission audit workflow also checks that the service-key owner is in faction 8317. Keep this as a clearly labelled legacy production-owner check, not as a universal onboarding test.
+- `/api/faction/activity`
+- `/api/faction/weekly-history`
+- `/api/faction/weekly-rankings`
+- `/api/faction/weekly-battle-stats`
+- `/api/faction/rw-rankings`
+- `/api/faction/performance`
+- `/api/faction/stats`
+- `/api/faction/directors`
+- `/api/faction/compare`
 
-The following schema exceptions need semantic confirmation before a migration is designed:
+The performance, personal-stat, gym-energy, faction-wide-stat, TornStats, weekly-boundary, battle-stat, and weekly-report scheduler paths now enumerate active registered factions. Credential loading is faction-specific; TornStats inheritance is limited to an Alliance sister faction whose active primary faction has a valid donor credential. The legacy Worker service-key fallbacks remain restricted to faction 8317.
 
-- `faction_director_snapshots` has `player_id + company_id + snapshot_day` identity and no faction ID. Reads currently need to prove ownership through the authenticated/current roster and historical lineage; moving a player between factions must not relabel old snapshots.
-- `faction_star_weekly_counts` has only `week_key + star_rating` and no faction ID. Determine whether it represents a global reference distribution or a single-faction aggregate. Do not assign it to an organization until its source semantics are confirmed.
-- `faction_member_private_live_snapshots` has both player and faction IDs, but the record remains member-private and must be authorized by the owner’s visibility preferences, not exposed as ordinary faction data.
+The queue consumers for these faction performance and TornStats runs load the credential using the run's persisted faction ID. For non-legacy factions, the credential lookup itself requires the faction and organization to remain active, so a removed/suspended faction cannot continue using a stale encrypted organization credential.
+
+The tenant feature gate still blocks any shared faction endpoint not explicitly listed as migrated. This is intentional; do not expand the allowlist merely because an organization exists.
+
+## Remaining confirmed legacy-only execution paths
+
+The remaining single-faction assumptions are concentrated in member event-history eligibility/aggregation and older scheduled directory automation:
+
+- **Halloween historical collection and live event snapshots:** collection workers and membership checks still require faction 8317. The scheduled Halloween snapshot producer also selects faction 8317 directly. All-time archive access remains limited to that faction. Do not expose Halloween faction aggregates to another tenant until the member-owned collection job, current-faction validation, retention behavior, and consent-filtered aggregate queries are migrated together.
+- **Christmas Town historical collection:** connecting the historical key and queue continuation still require Naughty Souls membership. Christmas Town records remain member-owned; expanding eligibility must not turn them into organization-shared records.
+- **Gym-training historical collection:** historical-key connection and queue continuation still require Naughty Souls membership. The underlying gym history is member-owned and must remain private unless a separate consent rule authorizes sharing.
+- **Scheduled company-directory refresh:** the older cron path still uses the legacy service-key directory refresh. The authenticated `/api/faction/directors` refresh is faction-scoped and uses the registered faction credential, but automated refresh coverage for all registered factions is not yet complete.
+- **Legacy dashboard member list and admin recovery diagnostics:** `/api/dashboard-members` and selected admin-only weekly-boundary recovery/diagnostic operations retain Naughty Souls-specific predicates. Keep these behind their existing global-admin/tenant gates until they are deliberately redesigned for organization administrators.
+- **Private Live:** member-owned connection and snapshot APIs now require an active organization faction and scope reads/writes by the signed-in member and current faction. The data remains owner-controlled; broader visibility is governed by the member's central sharing preference. Do not make Private Live records ordinary organization data.
+- **Service-key permission audit:** the Worker service-key owner check remains a legacy production-owner check for faction 8317. It is not a generic onboarding test and must not be broadened to accept arbitrary tenant credentials.
+
+The following schema/semantic exceptions still require explicit treatment:
+
+- `faction_director_snapshots` legacy identity is `player_id + company_id + snapshot_day`. Migration 0046 adds faction lineage and only attributes old rows where the previous cache proves the relationship; ambiguous history remains unassigned. A director changing factions must not relabel old observations.
+- `faction_star_weekly_counts` legacy identity had only `week_key + star_rating`. Migration 0046 creates faction-scoped replacement history and attributes legacy rows only to faction 8317, the sole source of the old collector.
+- `faction_member_private_live_snapshots` has player and faction IDs, but the record remains member-private and must be authorized by the owner's visibility preferences, not exposed as ordinary faction data.
 
 ## Remaining migration and route audit
 
