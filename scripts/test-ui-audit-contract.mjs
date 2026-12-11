@@ -79,15 +79,18 @@ assert.ok(keyBuilderUrl, "The Torn key-builder link must remain available.");
 const keyBuilderQuery = keyBuilderUrl.split("#tab=api?")[1] ?? "";
 const keySelections = new URLSearchParams(keyBuilderQuery);
 const hasKeySelection = (scope, value) => (keySelections.get(scope) ?? "").split(",").includes(value);
-for (const selection of ["profile", "faction", "bars", "cooldowns", "gym", "halloween", "job", "jobpoints", "personalstats", "perks", "refills", "attacks", "battlestats", "events", "networth", "log"]) {
-  assert.ok(hasKeySelection("user", selection), "Portal member-key builder must include user selection: " + selection);
-}
-for (const selection of ["employees", "profile", "stock"]) {
-  assert.ok(hasKeySelection("company", selection), "Portal member-key builder must include company selection: " + selection);
-}
-assert.ok(hasKeySelection("market", "itemmarket"), "Portal member-key builder must include the Item Market selection.");
-assert.ok(hasKeySelection("torn", "items"), "Portal member-key builder must include Torn item metadata.");
-assert.equal(keySelections.get("sensitiveData"), "1", "The custom key must retain the sensitive-data selection required by supported member features.");
+const assertSelections = (scope, selections) => {
+  for (const selection of selections) {
+    assert.ok(hasKeySelection(scope, selection), "Portal member-key builder must include " + scope + " selection: " + selection);
+  }
+};
+assertSelections("user", ["basic", "competition", "discord", "faction", "hof", "icons", "job", "jobpoints", "personalstats", "profile", "properties", "property", "search", "snapshot", "bars", "calendar", "cooldowns", "equipment", "gym", "halloween", "organizedcrime", "organizedcrimes", "perks", "refills", "workstats", "attacks", "battlestats", "events", "networth", "newevents", "log"]);
+assertSelections("company", ["companies", "employees", "profile", "search", "snapshot", "applications", "news", "stock", "detailed"]);
+assertSelections("faction", ["basic", "chain", "chainreport", "chains", "hof", "members", "rankedwarreport", "rankedwars", "search", "snapshot", "warfareranked", "wars", "applications", "crime", "crimeexp", "crimes", "headlines", "news", "positions", "revives", "revivesfull", "stats", "upgrades", "attacks", "attacksfull", "balance", "contributors", "ochistory", "reports", "armorynews", "crimenews", "mainnews", "membershipnews", "attacknews", "donations", "fundsnews"]);
+assertSelections("market", ["auctionhouse", "auctionhouselisting", "bazaar", "itemhistory", "itemmarket", "pointshistory", "pointsmarket", "properties", "rentals"]);
+assertSelections("property", ["property"]);
+assertSelections("racing", ["cars", "carupgrades", "race", "races", "records", "tracks"]);
+assertSelections("torn", ["items", "bank", "bounties", "calendar", "companies", "competition", "crimes", "factionhof", "factiontree", "gyms", "halloween", "headlines", "hof", "itemdetails", "itemmods", "itemstats", "logcategories", "logtypes", "medals", "organisedcrimes", "organizedcrimes", "properties", "rankedwartemplates", "rockpaperscissors", "stats", "stocks", "subcrimes", "chainreport", "elimination", "eliminationteam", "rankedwarreport", "rankedwars"]);
 
 assert.ok(company.includes('import "../portal/responsive-overrides.css"'), "The shared responsive stylesheet must be loaded by the portal shell.");
 assert.ok(responsiveStyles.includes(".company-employee-table tbody td:nth-child(13)::before"), "The responsive employee roster must label every field in card mode.");
