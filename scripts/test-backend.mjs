@@ -673,18 +673,22 @@ try {
       [28,12,350,500,450,4,[350,400,450]],
     ])
     assert.deepEqual(resolveStarIncomeProgress(merged,28,"Oil Rig",10,150),{
+      currentStarRating:10,currentStarIncome:100,currentStarGap:0,currentStarCompanyCount:5,
       nextStarRating:12,nextStarIncome:350,nextStarGap:200,nextStarCompanyCount:4,
       previousStarRating:8,previousStarIncome:120,previousStarGap:30,previousStarCompanyCount:3,
     })
     assert.deepEqual(resolveStarIncomeProgress(merged,28,"Oil Rig",12,500),{
+      currentStarRating:12,currentStarIncome:350,currentStarGap:0,currentStarCompanyCount:4,
       nextStarRating:null,nextStarIncome:null,nextStarGap:null,nextStarCompanyCount:null,
       previousStarRating:10,previousStarIncome:250,previousStarGap:250,previousStarCompanyCount:5,
     })
     assert.deepEqual(resolveStarIncomeProgress(merged,5,"Television Network",8,100),{
+      currentStarRating:null,currentStarIncome:null,currentStarGap:null,currentStarCompanyCount:null,
       nextStarRating:9,nextStarIncome:75,nextStarGap:0,nextStarCompanyCount:1,
       previousStarRating:null,previousStarIncome:null,previousStarGap:null,previousStarCompanyCount:null,
     })
     assert.deepEqual(resolveStarIncomeProgress(merged,999,"Unknown",10,150),{
+      currentStarRating:null,currentStarIncome:null,currentStarGap:null,currentStarCompanyCount:null,
       nextStarRating:null,nextStarIncome:null,nextStarGap:null,nextStarCompanyCount:null,
       previousStarRating:null,previousStarIncome:null,previousStarGap:null,previousStarCompanyCount:null,
     })
