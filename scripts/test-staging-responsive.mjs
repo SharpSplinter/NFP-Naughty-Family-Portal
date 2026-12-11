@@ -256,6 +256,9 @@ try {
     { width: 768, height: 1024, label: "tablet-768" },
     { width: 1024, height: 768, label: "tablet-1024" },
     { width: 1440, height: 900, label: "desktop-1440" },
+    { width: 2560, height: 1440, label: "ultrawide-2560" },
+    { width: 3840, height: 2160, label: "uhd-4k-3840" },
+    { width: 7680, height: 4320, label: "uhd-8k-7680" },
   ];
 
   for (const viewport of viewports) {

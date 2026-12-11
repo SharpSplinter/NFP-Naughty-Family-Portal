@@ -8,6 +8,9 @@ const adminPanel = read("src/components/floor/admin-panel.tsx");
 const adminStyles = read("src/styles.css");
 const portal = read("src/components/portal/workspaces.tsx");
 const portalStyles = read("src/components/portal/workspaces.css");
+const discordDm = read("src/components/portal/discord-dm-settings.tsx");
+const responsiveStyles = read("src/components/portal/responsive-overrides.css");
+const stagingResponsive = read("scripts/test-staging-responsive.mjs");
 const organizationPanel = read("src/components/floor/organization-admin-panel.tsx");
 const trainingCalculator = read("src/components/portal/training-calculator.tsx");
 const christmas = read("src/components/portal/christmas-town.tsx");
@@ -66,6 +69,35 @@ assert.ok(adminStyles.includes(".admin-subpanel .admin-table th"), "Admin table 
 assert.ok(adminStyles.includes(".portal-feature-status.planned"), "Planned feature status must remain visually distinct.");
 
 assert.ok(seasonalAudit.includes("halloween-historical-year.png"), "Seasonal visual audit must capture the selected Halloween historical year.");
+
+
+assert.ok(portal.includes('href="#settings-discord-dm">Discord DMs</a>'), "Settings Jump to navigation must include a direct Discord DMs link.");
+assert.ok(discordDm.includes('id="settings-discord-dm"'), "The Discord DM settings card must expose the matching jump target.");
+
+const keyBuilderUrl = company.match(/href="(https:\/\/www\.torn\.com\/preferences\.php#[^"]+)"/)?.[1] ?? "";
+assert.ok(keyBuilderUrl, "The Torn key-builder link must remain available.");
+const keyBuilderQuery = keyBuilderUrl.split("#tab=api?")[1] ?? "";
+const keySelections = new URLSearchParams(keyBuilderQuery);
+const hasKeySelection = (scope, value) => (keySelections.get(scope) ?? "").split(",").includes(value);
+for (const selection of ["profile", "faction", "bars", "cooldowns", "gym", "halloween", "job", "jobpoints", "personalstats", "perks", "refills", "attacks", "battlestats", "events", "networth", "log"]) {
+  assert.ok(hasKeySelection("user", selection), "Portal member-key builder must include user selection: " + selection);
+}
+for (const selection of ["employees", "profile", "stock"]) {
+  assert.ok(hasKeySelection("company", selection), "Portal member-key builder must include company selection: " + selection);
+}
+assert.ok(hasKeySelection("market", "itemmarket"), "Portal member-key builder must include the Item Market selection.");
+assert.ok(hasKeySelection("torn", "items"), "Portal member-key builder must include Torn item metadata.");
+assert.equal(keySelections.get("sensitiveData"), "1", "The custom key must retain the sensitive-data selection required by supported member features.");
+
+assert.ok(company.includes('import "../portal/responsive-overrides.css"'), "The shared responsive stylesheet must be loaded by the portal shell.");
+assert.ok(responsiveStyles.includes(".company-employee-table tbody td:nth-child(13)::before"), "The responsive employee roster must label every field in card mode.");
+assert.ok(responsiveStyles.includes("clamp(1500px, 88vw, 4200px)"), "The company dashboard content width must scale on ultra-wide screens.");
+assert.ok(responsiveStyles.includes("max-width: min(88vw, 4200px)"), "Portal modules must use fluid ultra-wide content widths.");
+assert.ok(responsiveStyles.includes(".christmas-town-module .christmas-town-collection") && responsiveStyles.includes(".halloween-panel"), "Holiday pages must have event-specific visual accents.");
+assert.ok(responsiveStyles.includes(".tc-layout"), "Training Calculator must use the shared ultra-wide content width.");
+assert.ok(responsiveStyles.includes(".faction-weekly-summary"), "Faction / Weekly Rankings must use the shared ultra-wide content width.");
+assert.ok(seasonalAudit.includes("width: 7680"), "Seasonal Playwright audit must include an 8K viewport.");
+assert.ok(stagingResponsive.includes("width: 7680"), "Authenticated workspace responsive audit must include an 8K viewport.");
 
 console.log("UI audit implementation contracts passed.");
 

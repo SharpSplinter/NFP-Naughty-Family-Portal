@@ -1,0 +1,230 @@
+/* Shared layout refinements for the full portal. Keep the Faction / Weekly
+   Rankings visual language, but let content use modern ultrawide workspaces. */
+.page-content {
+  width: 100%;
+  max-width: min(100%, clamp(1500px, 88vw, 4200px));
+}
+.app-shell.dashboard-width-standard .page-content {
+  width: 100%;
+  max-width: min(100%, clamp(1360px, 88vw, 4200px));
+}
+@media (min-width: 1600px) {
+  .app-shell.dashboard-width-standard .page-content {
+    max-width: min(88vw, 4200px);
+  }
+  .portal-page > .portal-topbar,
+  .portal-page > .portal-hero,
+  .portal-page > .portal-workspaces,
+  .portal-page > .portal-footer,
+  .module-page > .module-topbar,
+  .module-page > .module-heading,
+  .module-page > .settings-member-card,
+  .module-page > .settings-section-nav,
+  .module-page > .settings-grid,
+  .module-page > .module-footer,
+  .module-page > .halloween-tabs,
+  .module-page > .halloween-panel,
+  .module-page > .christmas-town-year-filter,
+  .module-page > .christmas-town-collection,
+  .module-page > .christmas-town-coverage-note,
+  .module-page > .faction-star-panel,
+  .module-page > .faction-inactivity-workspace,
+  .module-page .settings-member-card,
+  .module-page .settings-section-nav,
+  .module-page .settings-grid,
+  .module-page .faction-star-panel,
+  .module-page .faction-inactivity-workspace,
+  .module-page .faction-reference-toolbar,
+  .module-page .faction-reference-status,
+  .module-page .faction-reference-actions,
+  .module-page .halloween-tabs,
+  .module-page .halloween-panel,
+  .module-page .christmas-town-year-filter,
+  .module-page .christmas-town-collection,
+  .module-page .christmas-town-coverage-note,
+  .module-page .module-footer,
+  .module-page .portal-footer,
+  .faction-workspace-switcher .module-topbar,
+  .faction-workspace-switcher .module-heading,
+  .faction-workspace-switcher .faction-reference-toolbar,
+  .faction-workspace-switcher .faction-reference-status,
+  .faction-workspace-switcher .faction-reference-actions,
+  .faction-workspace-switcher .faction-star-panel,
+  .faction-workspace-switcher .faction-inactivity-workspace {
+    width: 100%;
+    max-width: min(88vw, 4200px);
+  }
+  .portal-page > .portal-workspaces {
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  }
+  .module-page .settings-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .tc-hero,
+  .tc-tabs,
+  .tc-layout,
+  .tc-footer,
+  .tc-profile-strip,
+  .tc-history-panel,
+  .tc-data-warnings {
+    max-width: min(88vw, 4200px);
+  }
+  .tc-layout {
+    grid-template-columns: minmax(0, 1.15fr) minmax(360px, .85fr);
+  }
+  .module-page :is(
+    .faction-toolbar, .faction-metric-grid, .faction-workspace-tabs,
+    .faction-stats-toolbar, .faction-stats-schema-note,
+    .faction-weekly-toolbar, .faction-weekly-boundary-status,
+    .faction-weekly-summary, .faction-weekly-ranking-panel,
+    .faction-live-freshness, .faction-live-warning, .faction-live-summary,
+    .faction-activity-freshness, .faction-activity-summary,
+    .faction-history-panel, .faction-reference-table,
+    .christmas-town-summary, .halloween-year-filter, .settings-feedback
+  ),
+  .faction-workspace-switcher :is(
+    .faction-toolbar, .faction-metric-grid, .faction-workspace-tabs,
+    .faction-stats-toolbar, .faction-stats-schema-note,
+    .faction-weekly-toolbar, .faction-weekly-boundary-status,
+    .faction-weekly-summary, .faction-weekly-ranking-panel,
+    .faction-live-freshness, .faction-live-warning, .faction-live-summary,
+    .faction-activity-freshness, .faction-activity-summary,
+    .faction-history-panel, .faction-reference-table
+  ) {
+    width: 100%;
+    max-width: min(88vw, 4200px);
+  }
+}
+
+/* Company Employees: preserve all 13 metrics without horizontal scrolling. */
+.company-employee-table {
+  width: 100%;
+  table-layout: fixed;
+  white-space: normal;
+}
+.company-employee-table th,
+.company-employee-table td {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.company-employee-table th {
+  font-size: 8px;
+  line-height: 1.35;
+  letter-spacing: .055em;
+}
+.company-employee-table td {
+  font-size: 9px;
+  line-height: 1.45;
+}
+.company-employee-table th:nth-child(1), .company-employee-table td:nth-child(1) { width: 12%; }
+.company-employee-table th:nth-child(2), .company-employee-table td:nth-child(2) { width: 8%; }
+.company-employee-table th:nth-child(3), .company-employee-table td:nth-child(3) { width: 12%; }
+.company-employee-table th:nth-child(4), .company-employee-table td:nth-child(4) { width: 7%; }
+.company-employee-table th:nth-child(5), .company-employee-table td:nth-child(5) { width: 7%; }
+.company-employee-table th:nth-child(6), .company-employee-table td:nth-child(6) { width: 6%; }
+.company-employee-table th:nth-child(7), .company-employee-table td:nth-child(7) { width: 6%; }
+.company-employee-table th:nth-child(8), .company-employee-table td:nth-child(8) { width: 8%; }
+.company-employee-table th:nth-child(9), .company-employee-table td:nth-child(9) { width: 8%; }
+.company-employee-table th:nth-child(10), .company-employee-table td:nth-child(10) { width: 8%; }
+.company-employee-table th:nth-child(11), .company-employee-table td:nth-child(11) { width: 8%; }
+.company-employee-table th:nth-child(12), .company-employee-table td:nth-child(12) { width: 5%; }
+.company-employee-table th:nth-child(13), .company-employee-table td:nth-child(13) { width: 5%; }
+
+@media (max-width: 1100px) {
+  .company-employee-table { display: block; border-collapse: separate; border-spacing: 0; }
+  .company-employee-table thead { display: none; }
+  .company-employee-table tbody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    width: 100%;
+  }
+  .company-employee-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 0 10px;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid #2a3650;
+    border-radius: 10px;
+    background: linear-gradient(145deg, #121c30, #0f1728);
+  }
+  .company-employee-table tbody td {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 8px 4px;
+    border: 0;
+    border-bottom: 1px solid #202a41;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 10px;
+  }
+  .company-employee-table tbody td::before {
+    display: block;
+    margin-bottom: 4px;
+    color: #7f8ba8;
+    font-size: 7px;
+    font-weight: 700;
+    letter-spacing: .08em;
+    line-height: 1.3;
+  }
+  .company-employee-table tbody td:nth-child(1)::before { content: "EMPLOYEE"; }
+  .company-employee-table tbody td:nth-child(2)::before { content: "POSITION"; }
+  .company-employee-table tbody td:nth-child(3)::before { content: "WORK STATS"; }
+  .company-employee-table tbody td:nth-child(4)::before { content: "ROLE FIT"; }
+  .company-employee-table tbody td:nth-child(5)::before { content: "SPECIALTY"; }
+  .company-employee-table tbody td:nth-child(6)::before { content: "PRIMARY GAP"; }
+  .company-employee-table tbody td:nth-child(7)::before { content: "SECONDARY GAP"; }
+  .company-employee-table tbody td:nth-child(8)::before { content: "WORK STATS EFFECTIVENESS"; }
+  .company-employee-table tbody td:nth-child(9)::before { content: "INACTIVITY EFFECTIVENESS"; }
+  .company-employee-table tbody td:nth-child(10)::before { content: "ADDICTION EFFECTIVENESS"; }
+  .company-employee-table tbody td:nth-child(11)::before { content: "TOTAL POSITION EFFECTIVENESS"; }
+  .company-employee-table tbody td:nth-child(12)::before { content: "WAGE"; }
+  .company-employee-table tbody td:nth-child(13)::before { content: "DAYS IN COMPANY"; }
+  .company-employee-table tbody td:first-child {
+    grid-column: 1 / -1;
+    padding-top: 3px;
+  }
+}
+@media (max-width: 600px) {
+  .company-employee-table tbody { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Seasonal palettes: red / evergreen / gold for Christmas Town, amber / ember
+   / plum for Halloween. These accents never bleed into ordinary dashboards. */
+.christmas-town-module {
+  background:
+    radial-gradient(circle at 88% 0%, rgba(53, 132, 88, .18), transparent 34%),
+    radial-gradient(circle at 5% 10%, rgba(167, 61, 70, .12), transparent 28%),
+    var(--portal-bg);
+}
+.christmas-town-module .module-heading h1 {
+  color: #f3e6d0;
+  text-shadow: 0 0 28px rgba(189, 76, 82, .16);
+}
+.christmas-town-module .christmas-town-year-filter,
+.christmas-town-module .christmas-town-collection,
+.christmas-town-module .christmas-town-coverage-note {
+  border-color: #4f765e;
+  background: linear-gradient(145deg, #172b23, #201c24);
+}
+.christmas-town-module .christmas-town-collection-actions button.secondary {
+  border-color: #a35e65;
+  background: #3a252a;
+  color: #f2d8d4;
+}
+.halloween-panel {
+  border-color: #76513b;
+  background:
+    radial-gradient(circle at 95% 0%, rgba(190, 104, 48, .16), transparent 38%),
+    linear-gradient(145deg, #211b28, #111a23);
+}
+.halloween-tabs button.active {
+  border-bottom-color: #f29a4c;
+  color: #ffd29a;
+}
+#settings-discord-dm { scroll-margin-top: 22px; }

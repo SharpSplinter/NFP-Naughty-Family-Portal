@@ -553,9 +553,11 @@ async function auditLayout(page, pageName, viewportName, pagePath, selectorId, h
   recordAssertion(pageName + " " + viewportName + ": no critical/serious WCAG violations",
     serious.length === 0, serious.map(v => v.id + " (" + v.nodes + ")").join(", "));
 
-  const screenshot = path.join(artifactDir, pageName.toLowerCase().replaceAll(" ", "-") + "-" + viewportName + ".png");
-  await page.screenshot({ path: screenshot, fullPage: true, animations: "disabled" });
-  pageReport.screenshot = screenshot;
+  if (layout.viewportWidth <= 3840) {
+    const screenshot = path.join(artifactDir, pageName.toLowerCase().replaceAll(" ", "-") + "-" + viewportName + ".png");
+    await page.screenshot({ path: screenshot, fullPage: true, animations: "disabled" });
+    pageReport.screenshot = screenshot;
+  }
   pageReport.accessibility = { passes: axe.passes.length, violations };
   return pageReport;
 }
@@ -870,6 +872,9 @@ async function main() {
     await auditTrainingCalculatorEntry(browser);
     for (const viewportCase of [
       { name: "desktop", viewport: { width: 1440, height: 1000 } },
+      { name: "ultrawide-2560", viewport: { width: 2560, height: 1440 } },
+      { name: "uhd-4k-3840", viewport: { width: 3840, height: 2160 } },
+      { name: "uhd-8k-7680", viewport: { width: 7680, height: 4320 } },
       { name: "tablet", viewport: { width: 768, height: 1024 } },
       { name: "mobile", viewport: { width: 390, height: 844 } },
       { name: "small-mobile", viewport: { width: 320, height: 720 } },
