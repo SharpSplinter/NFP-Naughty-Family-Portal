@@ -3,6 +3,7 @@ import { ActionButton, DataTableFrame, EmptyState, WorkspaceHeader, WorkspaceTab
 import { calculateHalloweenBoosterCooldown, calculateHalloweenDashboardBoostersReceived, calculateHalloweenDashboardBoostersUsed, calculateHalloweenEffectiveProcRate, calculateHalloweenRevitalizeProcRate, calculateHalloweenTreatMultiplierEligibleAwards, type HalloweenEventMetrics } from "../../lib/halloween/metrics"
 import type { HalloweenExchangeMarketValue } from "../../lib/halloween/market-value"
 import { filterAndSortWeeklyMembers, type WeeklyLeaderboardDirection, type WeeklyLeaderboardParticipationFilter, type WeeklyLeaderboardSortKey, type WeeklyLeaderboardStatusFilter } from "../../lib/faction-performance/leaderboard"
+import { isFallenFactionStatus } from "../../lib/faction-performance/activity"
 
 type SavedCompanySummary = {
   company_id: string
@@ -1714,6 +1715,7 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
   const [search, setSearch] = useState("")
   const [rangeDays, setRangeDays] = useState<7 | 30 | 90>(30)
   const [selectedMemberId, setSelectedMemberId] = useState("")
+  const [visibleEventCount, setVisibleEventCount] = useState(50)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState("")
 
@@ -1738,6 +1740,25 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
   }
 
   useEffect(() => { void load() }, [apiBase, sessionToken, rangeDays, selectedMemberId])
+  useEffect(() => { setVisibleEventCount(50) }, [filter, search, rangeDays])
+
+  const currentFallenIds = new Set((payload?.inactivityMembers ?? [])
+    .filter(member => isFallenFactionStatus(member.statusDescription))
+    .map(member => member.userId))
+  const visibleInactivityMembers = (payload?.inactivityMembers ?? []).filter(member => !currentFallenIds.has(member.userId))
+  const visibleMemberProfile = payload?.memberProfile &&
+    !currentFallenIds.has(visibleMemberProfile.userId) &&
+    !isFallenFactionStatus(visibleMemberProfile.statusDescription)
+    ? visibleMemberProfile
+    : null
+  const visibleEvents = (payload?.events ?? []).filter(event => !currentFallenIds.has(event.userId))
+  const visibleMemberEvents = (payload?.memberEvents ?? []).filter(event => !currentFallenIds.has(event.userId))
+  const visibleTrendAvailable = Boolean(payload?.memberTrend.memberId && !currentFallenIds.has(payload.memberTrend.memberId))
+  useEffect(() => {
+    if (payload && selectedMemberId && !visibleInactivityMembers.some(member => member.userId === selectedMemberId)) {
+      setSelectedMemberId("")
+    }
+  }, [payload, selectedMemberId])
 
   const formatAt = (value: string) => {
     const date = new Date(value)
@@ -1746,7 +1767,7 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
       timeZone: "UTC", weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
     }).format(date) + " UTC"
   }
-  const events = (payload?.events || []).filter(event => {
+  const events = visibleEvents.filter(event => {
     const term = search.trim().toLowerCase()
     const matchesSearch = !term || [event.memberName, event.userId, event.detail, event.previousValue, event.currentValue]
       .some(value => String(value ?? "").toLowerCase().includes(term))
@@ -1757,15 +1778,20 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
     : payload?.comparisonStatus === "waiting_for_previous_roster"
       ? "Waiting for a second completed roster"
       : "Waiting for the first completed roster"
-  const typeCount = (type: FactionActivityEvent["eventType"]) => payload?.eventCounts[type] || 0
-  const activeMemberId = selectedMemberId || payload?.memberTrend.memberId || ""
-  const selectedMember = payload?.inactivityMembers.find(member => member.userId === activeMemberId) ?? null
-  const trendPoints = payload?.memberTrend.points.slice(-24) ?? []
+  const typeCount = (type: FactionActivityEvent["eventType"]) => visibleEvents.filter(event => event.eventType === type).length
+  const activeMemberId = selectedMemberId || (visibleTrendAvailable ? payload?.memberTrend.memberId : "") || ""
+  const selectedMember = visibleInactivityMembers.find(member => member.userId === activeMemberId) ?? null
+  const trendPoints = visibleTrendAvailable ? payload?.memberTrend.points.slice(-24) ?? [] : []
+  const visibleInactivityCounts = {
+    normal: visibleInactivityMembers.filter(member => member.classification === "normal").length,
+    inactive_24h: visibleInactivityMembers.filter(member => member.classification === "inactive_24h").length,
+    inactive_72h: visibleInactivityMembers.filter(member => member.classification === "inactive_72h").length,
+    unknown: visibleInactivityMembers.filter(member => member.classification === "unknown").length,
+  }
   const trendMaximum = Math.max(1, ...trendPoints.map(point => point.elapsedSeconds ?? 0))
 
   return (
     <main className="module-page faction-module faction-activity-module">
-      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
       <section className="module-heading"><h1>Activity</h1><p>Roster changes and inactivity over time.</p></section>
       {error && <p className="settings-feedback error" role="alert">{error}</p>}
       <section className="faction-activity-freshness">
@@ -1787,17 +1813,17 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
           <div><div className="halloween-status"><i /> PUBLIC LAST-ACTION HISTORY</div><h2>Member inactivity trends</h2><p>Current roster counts and the selected member's recorded last-action age at each sampled snapshot.</p></div>
           <div className="faction-inactivity-controls">
             <label>History range<select aria-label="Activity history range" value={rangeDays} onChange={event => setRangeDays(Number(event.target.value) as 7 | 30 | 90)}><option value={7}>7 days · hourly</option><option value={30}>30 days · every 4h</option><option value={90}>90 days · daily</option></select></label>
-            <label>Member trend<select aria-label="Select member inactivity trend" value={selectedMemberId || payload?.memberTrend.memberId || ""} onChange={event => setSelectedMemberId(event.target.value)}><option value="" disabled>Select member</option>{(payload?.inactivityMembers || []).map(member => <option key={member.userId} value={member.userId}>{member.name} · #{member.userId}</option>)}</select></label>
+            <label>Member trend<select aria-label="Select member inactivity trend" value={selectedMemberId || (visibleTrendAvailable ? payload?.memberTrend.memberId : "") || ""} onChange={event => setSelectedMemberId(event.target.value)}><option value="" disabled>{visibleInactivityMembers.length ? "Select member" : "No eligible members"}</option>{visibleInactivityMembers.map(member => <option key={member.userId} value={member.userId}>{member.name} · #{member.userId}</option>)}</select></label>
           </div>
         </div>
         <div className="faction-inactivity-summary">
-          <article className="normal"><small>NORMAL</small><strong>{payload?.inactivityCounts.normal ?? "—"}</strong></article>
-          <article className="inactive_24h"><small>24H+ INACTIVE</small><strong>{payload?.inactivityCounts.inactive_24h ?? "—"}</strong></article>
-          <article className="inactive_72h"><small>72H+ INACTIVE</small><strong>{payload?.inactivityCounts.inactive_72h ?? "—"}</strong></article>
-          <article className="unknown"><small>UNKNOWN</small><strong>{payload?.inactivityCounts.unknown ?? "—"}</strong></article>
+          <article className="normal"><small>NORMAL</small><strong>{payload ? visibleInactivityCounts.normal : "—"}</strong></article>
+          <article className="inactive_24h"><small>24H+ INACTIVE</small><strong>{payload ? visibleInactivityCounts.inactive_24h : "—"}</strong></article>
+          <article className="inactive_72h"><small>72H+ INACTIVE</small><strong>{payload ? visibleInactivityCounts.inactive_72h : "—"}</strong></article>
+          <article className="unknown"><small>UNKNOWN</small><strong>{payload ? visibleInactivityCounts.unknown : "—"}</strong></article>
         </div>
         <div className="faction-inactivity-trend">
-          <div className="faction-inactivity-trend-heading"><div><small>SELECTED MEMBER</small><strong>{selectedMember?.name || payload?.memberTrend.memberName || "No member available"}</strong><span>{selectedMember ? "#" + selectedMember.userId + " · " + factionInactivityLabel(selectedMember.classification) + " · " + factionElapsedDuration(selectedMember.elapsedSeconds) + " since last action" : "Waiting for public last-action samples"}</span></div><div><small>KNOWN SAMPLES</small><strong>{payload ? payload.memberTrend.knownSampleCount + " / " + payload.memberTrend.sampleCount : "—"}</strong></div></div>
+          <div className="faction-inactivity-trend-heading"><div><small>SELECTED MEMBER</small><strong>{selectedMember?.name || (visibleTrendAvailable ? payload?.memberTrend.memberName : null) || "No member available"}</strong><span>{selectedMember ? "#" + selectedMember.userId + " · " + factionInactivityLabel(selectedMember.classification) + " · " + factionElapsedDuration(selectedMember.elapsedSeconds) + " since last action" : "Waiting for public last-action samples"}</span></div><div><small>KNOWN SAMPLES</small><strong>{payload && visibleTrendAvailable ? payload.memberTrend.knownSampleCount + " / " + payload.memberTrend.sampleCount : "—"}</strong></div></div>
           {trendPoints.length ? <ol className="faction-inactivity-points">{trendPoints.map(point => <li key={point.capturedAt} className={point.classification}>
             <div className="faction-inactivity-point-time">{formatAt(point.capturedAt)}</div>
             <div className="faction-inactivity-point-track" aria-hidden="true"><i style={{ width: (point.elapsedSeconds === null ? 0 : Math.max(3, point.elapsedSeconds / trendMaximum * 100)) + "%" }} /></div>
@@ -1811,28 +1837,28 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
         <div className="faction-directory-heading">
           <div><div className="halloween-status"><i /> PUBLIC MEMBER PROFILE</div><h2>Member drilldown</h2><p>Latest public roster context, recorded membership observations and this member's sampled changes.</p></div>
         </div>
-        {payload?.memberProfile ? <>
+        {visibleMemberProfile ? <>
           <div className="faction-weekly-member-meta">
-            <article><small>MEMBER</small><strong>{payload.memberProfile.name}</strong><span>#{payload.memberProfile.userId} · Level {payload.memberProfile.level ?? "—"}</span></article>
-            <article><small>POSITION</small><strong>{payload.memberProfile.position || "Unavailable"}</strong><span>Observed in roster {formatAt(payload.memberProfile.rosterCapturedAt)}</span></article>
-            <article><small>LAST ACTION</small><strong>{payload.memberProfile.elapsedSeconds === null ? "Unknown" : factionElapsedDuration(payload.memberProfile.elapsedSeconds) + " ago"}</strong><span>{payload.memberProfile.lastActionAt ? formatAt(payload.memberProfile.lastActionAt) : "Timestamp unavailable"} · {factionInactivityLabel(payload.memberProfile.classification)}</span></article>
-            <article><small>PUBLIC ACTIVITY STATE</small><strong>{payload.memberProfile.lastActionStatus || "Unknown"}</strong><span>Status: {payload.memberProfile.statusDescription || payload.memberProfile.statusState || "Unknown"}</span></article>
-            <article><small>MEMBERSHIP OBSERVED</small><strong>{payload.memberProfile.firstSeenAt ? formatAt(payload.memberProfile.firstSeenAt) : "Unavailable"}</strong><span>{payload.memberProfile.estimatedJoinedAt ? "Estimated join: " + formatAt(payload.memberProfile.estimatedJoinedAt) : "No estimated join date recorded"}</span></article>
-            <article><small>STATUS DETAILS</small><strong>{payload.memberProfile.statusDetails || payload.memberProfile.statusDescription || "Unknown"}</strong><span>{payload.memberProfile.statusUntil ? "Status timer: " + payload.memberProfile.statusUntil : "No status timer recorded"}</span></article>
-            <article><small>FACTION FLAGS</small><strong>{payload.memberProfile.isOnWall === null && payload.memberProfile.isInOc === null && payload.memberProfile.hasEarlyDischarge === null ? "Unknown" : [payload.memberProfile.isOnWall === true ? "Wall" : null, payload.memberProfile.isInOc === true ? "Organized crime" : null, payload.memberProfile.hasEarlyDischarge === true ? "Early discharge" : null].filter(Boolean).join(" · ") || "None reported"}</strong><span>Missing flags remain unknown in the source snapshot.</span></article>
-            <article><small>REVIVE SETTING</small><strong>{payload.memberProfile.reviveSetting || "Unknown"}</strong><span>{payload.memberProfile.observedChangeCount} changes observed in this range{payload.memberProfile.lastObservedChangeAt ? " · latest " + formatAt(payload.memberProfile.lastObservedChangeAt) : ""}</span></article>
+            <article><small>MEMBER</small><strong>{visibleMemberProfile.name}</strong><span>#{visibleMemberProfile.userId} · Level {visibleMemberProfile.level ?? "—"}</span></article>
+            <article><small>POSITION</small><strong>{visibleMemberProfile.position || "Unavailable"}</strong><span>Observed in roster {formatAt(visibleMemberProfile.rosterCapturedAt)}</span></article>
+            <article><small>LAST ACTION</small><strong>{visibleMemberProfile.elapsedSeconds === null ? "Unknown" : factionElapsedDuration(visibleMemberProfile.elapsedSeconds) + " ago"}</strong><span>{visibleMemberProfile.lastActionAt ? formatAt(visibleMemberProfile.lastActionAt) : "Timestamp unavailable"} · {factionInactivityLabel(visibleMemberProfile.classification)}</span></article>
+            <article><small>PUBLIC ACTIVITY STATE</small><strong>{visibleMemberProfile.lastActionStatus || "Unknown"}</strong><span>Status: {visibleMemberProfile.statusDescription || visibleMemberProfile.statusState || "Unknown"}</span></article>
+            <article><small>MEMBERSHIP OBSERVED</small><strong>{visibleMemberProfile.firstSeenAt ? formatAt(visibleMemberProfile.firstSeenAt) : "Unavailable"}</strong><span>{visibleMemberProfile.estimatedJoinedAt ? "Estimated join: " + formatAt(visibleMemberProfile.estimatedJoinedAt) : "No estimated join date recorded"}</span></article>
+            <article><small>STATUS DETAILS</small><strong>{visibleMemberProfile.statusDetails || visibleMemberProfile.statusDescription || "Unknown"}</strong><span>{visibleMemberProfile.statusUntil ? "Status timer: " + visibleMemberProfile.statusUntil : "No status timer recorded"}</span></article>
+            <article><small>FACTION FLAGS</small><strong>{visibleMemberProfile.isOnWall === null && visibleMemberProfile.isInOc === null && visibleMemberProfile.hasEarlyDischarge === null ? "Unknown" : [visibleMemberProfile.isOnWall === true ? "Wall" : null, visibleMemberProfile.isInOc === true ? "Organized crime" : null, visibleMemberProfile.hasEarlyDischarge === true ? "Early discharge" : null].filter(Boolean).join(" · ") || "None reported"}</strong><span>Missing flags remain unknown in the source snapshot.</span></article>
+            <article><small>REVIVE SETTING</small><strong>{visibleMemberProfile.reviveSetting || "Unknown"}</strong><span>{visibleMemberProfile.observedChangeCount} changes observed in this range{visibleMemberProfile.lastObservedChangeAt ? " · latest " + formatAt(visibleMemberProfile.lastObservedChangeAt) : ""}</span></article>
           </div>
           <div className="faction-weekly-member-capture">
             <span>Last-action trend: <strong>{payload.memberTrend.knownSampleCount} known / {payload.memberTrend.sampleCount} samples</strong></span>
-            <span>Latest roster: <strong>{formatAt(payload.memberProfile.rosterCapturedAt)}</strong></span>
-            {payload.memberProfile.leftObservedAt && <span>Departure observed: <strong>{formatAt(payload.memberProfile.leftObservedAt)}</strong></span>}
+            <span>Latest roster: <strong>{formatAt(visibleMemberProfile.rosterCapturedAt)}</strong></span>
+            {visibleMemberProfile.leftObservedAt && <span>Departure observed: <strong>{formatAt(visibleMemberProfile.leftObservedAt)}</strong></span>}
           </div>
           <h3>Recent sampled changes</h3>
-          {payload.memberEvents.length ? <ol className="faction-activity-list">{payload.memberEvents.map(event => <li key={event.id} className={"faction-activity-event " + event.eventType}>
+          {payload.memberEvents.length ? <ol className="faction-activity-list">{visibleMemberEvents.map(event => <li key={event.id} className={"faction-activity-event " + event.eventType}>
             <div className="faction-activity-event-marker" aria-hidden="true" />
             <div className="faction-activity-event-main"><div className="faction-activity-event-top"><span>{factionActivityLabels[event.eventType]}</span><time dateTime={event.occurredAt}>{formatAt(event.occurredAt)}</time></div><p>{event.detail}</p>{(event.previousValue !== null || event.currentValue !== null) && <div className="faction-activity-transition"><span>{event.previousValue ?? "Unknown"}</span><b>→</b><span>{event.currentValue ?? "Unknown"}</span></div>}</div>
           </li>)}</ol> : <p className="field-hint">No sampled changes for this member in the selected range.</p>}
-          {payload.memberProfile.memberEventsTruncated && <p className="faction-inactivity-footnote">The member change list is capped at the 10 most recent observations or the upstream history scan limit.</p>}
+          {visibleMemberProfile.memberEventsTruncated && <p className="faction-inactivity-footnote">The member change list is capped at the 10 most recent observations or the upstream history scan limit.</p>}
         </> : <div className="historical-empty"><strong>No member profile is available.</strong><span>Select a member in the inactivity trend control after a completed roster has been captured.</span></div>}
       </section>
       <section className="halloween-panel faction-activity-panel">
@@ -1846,8 +1872,10 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
           </div>
         </div>
         {busy && !payload ? <p className="historical-key-muted">Loading sampled faction history…</p> : events.length ? (
+          <>
+          <p className="faction-inactivity-footnote">Showing {Math.min(visibleEventCount, events.length)} of {events.length} matching events.</p>
           <ol className="faction-activity-list">
-            {events.map(event => <li key={event.id} className={"faction-activity-event " + event.eventType}>
+            {events.slice(0, visibleEventCount).map(event => <li key={event.id} className={"faction-activity-event " + event.eventType}>
               <div className="faction-activity-event-marker" aria-hidden="true" />
               <div className="faction-activity-event-main">
                 <div className="faction-activity-event-top"><span>{factionActivityLabels[event.eventType]}</span><time dateTime={event.occurredAt}>{formatAt(event.occurredAt)}</time></div>
@@ -1857,6 +1885,8 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
               </div>
             </li>)}
           </ol>
+          {visibleEventCount < events.length && <button type="button" className="secondary-button" onClick={() => setVisibleEventCount(count => Math.min(events.length, count + 50))}>Show 50 more events</button>}
+          </>
         ) : <div className="historical-empty"><strong>{payload?.comparisonStatus === "compared" ? (payload.events.length ? "No changes match this filter." : "No changes observed in this sampled range.") : "Activity comparison is preparing."}</strong><span>{payload?.comparisonStatus === "compared" ? "The feed includes changes visible between sampled completed roster snapshots." : "A second completed roster is required before snapshot-to-snapshot changes can be reported."}</span></div>}
         {payload?.eventsTruncated && <p className="faction-inactivity-footnote">The timeline reached a response or change-scan cap. Narrow the range or filter by member to focus the view.</p>}
       </section>
@@ -1988,7 +2018,7 @@ function FactionCompanyDirectory({ playerName, onNavigate, apiBase, sessionToken
         </div>
       </section>}
       <section className="halloween-panel faction-roster-panel">
-        <div className="faction-directory-heading"><div><div className="halloween-status"><i /> ACTIVE FACTION ROSTER</div><h2>Naughty Souls members</h2><p>Verified Naughty Souls accounts with enabled portal access. Membership is periodically rechecked; the last successful verification time is shown for transparency.</p></div></div>
+        <div className="faction-directory-heading"><div><div className="halloween-status"><i /> ACTIVE FACTION ROSTER</div><h2>Naughty Souls members</h2><p>Portal accounts currently associated with Naughty Souls. The timestamp shows the last successful Torn faction-membership verification recorded for each account.</p></div></div>
         <div className="historical-leaderboard">
           {busy && !members.length ? <p className="historical-key-muted">Loading the active member roster…</p> : filteredMembers.length ? <table><thead><tr><th>MEMBER</th><th>TORN ID</th><th>COMPANY</th><th>COMPANY TYPE</th><th>MEMBERSHIP VERIFIED</th></tr></thead><tbody>
             {filteredMembers.map(member => <tr key={member.playerId}>
@@ -3017,8 +3047,12 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
       <section className="settings-member-card"><span className="portal-user-avatar">{props.playerName.slice(0, 2).toUpperCase() || "NS"}</span><div><strong>{props.playerName}</strong><small>Torn ID {props.playerId} · Naughty Souls member</small></div><span className="settings-badge">AUTHENTICATED</span></section>
       {accountError && <p className="settings-feedback error" role="alert">{accountError}</p>}
       {accountNotice && <p className="settings-feedback success" role="status">{accountNotice}</p>}
+      <nav className="settings-section-nav" aria-label="Settings sections">
+        <span>Jump to</span>
+        <a href="#settings-api-key">Portal key</a><a href="#settings-company-keys">Company connections</a><a href="#settings-data-preferences">Data preferences</a><a href="#settings-private-live">Private live data</a><a href="#settings-halloween">Halloween</a><a href="#settings-christmas">Christmas Town</a><a href="#settings-gym">Gym history</a><a href="#settings-sessions">Sessions & access</a>
+      </nav>
       <section className="settings-grid">
-        <article className="settings-card settings-card-wide">
+        <article id="settings-api-key" className="settings-card settings-card-wide">
           <h2>Portal API key</h2>
           <p>Your single Torn key verifies your identity and is used for member-specific data only where your own Torn permissions are required. Shared faction and market requests use the Worker service key. Replacements must belong to this same Torn player.</p>
           <span className={props.loginKeySaved ? "settings-connection good" : "settings-connection"}><i /> {props.loginKeySaved ? "Saved securely" : "Not saved"}</span>
@@ -3029,7 +3063,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
             <span className="settings-form-hint">The key is validated against your Torn player ID and current faction membership before being saved.</span>
           </form>
         </article>
-        <article className="settings-card settings-card-wide">
+        <article id="settings-company-keys" className="settings-card settings-card-wide">
           <h2>Company API connections</h2>
           <p>Your primary portal key is tried first for your company. When you own multiple companies or need different access, add a secondary key for each additional company. Secondary keys are encrypted, checked against your Torn account owner ID, and used only for the matching company.</p>
           <div className="settings-connection good"><i /> {connectedCompanies.length} company connection{connectedCompanies.length === 1 ? "" : "s"} saved</div>
@@ -3052,7 +3086,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
           </div>
           <button type="button" className="settings-link-button" onClick={() => props.onNavigate("/company")}>Open Company Dashboard →</button>
         </article>
-        <article className="settings-card settings-card-wide">
+        <article id="settings-data-preferences" className="settings-card settings-card-wide">
           <h2>Central data preferences</h2>
           <p>This is the consent record that controls portal access, primary-key use, historical collection, and optional sharing. Your primary key must belong to your Torn account. Replacing that key requires fresh authorization.</p>
           <span className={portalConsentStatus && !portalConsentStatus.required ? "settings-connection good" : "settings-connection"}><i /> {!portalConsentStatus ? "Loading privacy consents…" : portalConsentStatus.required ? "Consent or primary-key authorization required" : "Current policy and primary API key authorized"}</span>
@@ -3068,7 +3102,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
           <p className="settings-form-hint">The recommended Custom Key Builder requests User profile/faction, personal stats, battlestats, job points, bars, cooldowns, gym, Halloween, perks, refills, attacks, networth and logs; Company profile/companies/employees/stock; Faction members/stats/contributors; Torn companies/gyms/items/log categories/types/stats; and Market Item Market listings. It also selects sensitive-data access. Only enable a scope you are comfortable granting. Shared faction and market requests use the Worker service key, not your member key.</p>
           <button type="button" onClick={() => props.onNavigate("/setup")}>Review privacy policy, API-key consent & data selections →</button>
         </article>
-        <article className="settings-card settings-card-wide settings-private-live-card">
+        <article id="settings-private-live" className="settings-card settings-card-wide settings-private-live-card">
           <h2>Private live Torn connection</h2>
           <p>Use your saved portal API key to read your own bars and cooldowns. Its owner is verified against your signed-in Torn ID. The key itself is never shared; only your latest live snapshot is shared with authenticated Naughty Souls members.</p>
           <span className={privateLiveStatus?.connected ? "settings-connection good" : "settings-connection"}><i /> {privateLiveStatus?.connected ? "Connected securely · •••• " + (privateLiveStatus.key?.lastFour || "••••") : privateLiveStatus ? "Not connected" : "Checking connection…"}</span>
@@ -3095,7 +3129,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
             <button type="button" disabled={privateLiveBusy} onClick={() => void disconnectPrivateLive()}>Disconnect & delete snapshot</button>
           </div>}
         </article>
-        <article className="settings-card settings-card-wide">
+        <article id="settings-halloween" className="settings-card settings-card-wide">
           <h2>Halloween historical collection</h2>
           <p>Manage the member-key connection used for personal event logs and detailed attack outcomes. Collection starts automatically after policy and key authorization. Halloween history visibility follows your central Self / Faction Leaders-Staff-Council / All Members setting; your key is encrypted and used only for your own Torn account.</p>
           <span className={halloweenHistoryStatus?.connected && halloweenHistoryStatus.key ? "settings-connection good" : "settings-connection"}><i /> {!halloweenHistoryStatus ? "Checking key connection…" : halloweenHistoryStatus.connected && halloweenHistoryStatus.key ? "Enabled securely · •••• " + (halloweenHistoryStatus.key.lastFour || "••••") : halloweenHistoryStatus.previouslyConsented ? "Previously authorized · currently disabled or updated consent required" : "Initial consent not yet given"}</span>
@@ -3105,7 +3139,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
             <div className="settings-inline-form"><p className="settings-form-hint">Historical collection permission is managed centrally. After opting in, the portal validates your key and automatically queues eligible Halloween years. Some years may still need your personal Trick-or-Treat start time.</p><button type="button" onClick={() => props.onNavigate("/setup")}>Review central data preferences →</button></div>
           )}
         </article>
-        <article className="settings-card settings-card-wide">
+        <article id="settings-christmas" className="settings-card settings-card-wide">
           <h2>Christmas Town personal history</h2>
           <p>Manage the member-key connection used for your own Christmas Town User → Log history. Collection permission is controlled in central data preferences. Records remain private to your account and are not shared in faction reports.</p>
           <span className={christmasTownHistoryStatus?.connected && christmasTownHistoryStatus.key ? "settings-connection good" : "settings-connection"}><i /> {!christmasTownHistoryStatus ? "Checking key connection…" : christmasTownHistoryStatus.connected && christmasTownHistoryStatus.key ? "Enabled securely · •••• " + (christmasTownHistoryStatus.key.lastFour || "••••") : christmasTownHistoryStatus.previouslyConsented ? "Previously authorized · currently disabled" : "Initial consent not yet given"}</span>
@@ -3115,7 +3149,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
             <div className="settings-inline-form"><p className="settings-form-hint">Historical collection permission is managed centrally. When enabled, the portal automatically queues eligible Christmas Town event-year archives using your own member key.</p><button type="button" onClick={() => props.onNavigate("/setup")}>Review central data preferences →</button></div>
           )}
         </article>
-        <article className="settings-card settings-card-wide gym-training-history">
+        <article id="settings-gym" className="settings-card settings-card-wide gym-training-history">
           <h2>Gym training history</h2>
           <p>Your own gym-training activity is imported from your Torn User → Log records. It remains private to your account and is never included in faction reports.</p>
           <span className={gymTrainingHistory?.connected && gymTrainingHistory.collectionEnabled ? "settings-connection good" : "settings-connection"}><i /> {!gymTrainingHistory ? "Checking history connection…" : !gymTrainingHistory.collectionEnabled ? "Historical collection is disabled" : gymTrainingHistory.connected ? "Connected securely · •••• " + (gymTrainingHistory.key?.lastFour || "••••") : "User → Log connection required"}</span>
@@ -3139,7 +3173,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
             <button type="button" disabled={eventHistoryBusy} onClick={() => void startGymTrainingCollection()}>{eventHistoryBusy ? "Queueing…" : "Retry gym training history"}</button>
           ) : null}
         </article>
-        <article className="settings-card">
+        <article id="settings-sessions" className="settings-card settings-card-wide">
           <h2>Sessions & access</h2>
           <p>Revoke all active sessions when you suspect another device may still have access. You will be signed out here as well.</p>
           <span className="settings-connection good"><i /> Member session active</span>
