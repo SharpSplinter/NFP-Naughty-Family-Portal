@@ -1747,9 +1747,9 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
     .map(member => member.userId))
   const visibleInactivityMembers = (payload?.inactivityMembers ?? []).filter(member => !currentFallenIds.has(member.userId))
   const visibleMemberProfile = payload?.memberProfile &&
-    !currentFallenIds.has(visibleMemberProfile.userId) &&
-    !isFallenFactionStatus(visibleMemberProfile.statusDescription)
-    ? visibleMemberProfile
+    !currentFallenIds.has(payload.memberProfile.userId) &&
+    !isFallenFactionStatus(payload.memberProfile.statusDescription)
+    ? payload.memberProfile
     : null
   const visibleEvents = (payload?.events ?? []).filter(event => !currentFallenIds.has(event.userId))
   const visibleMemberEvents = (payload?.memberEvents ?? []).filter(event => !currentFallenIds.has(event.userId))
@@ -1854,7 +1854,7 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
             {visibleMemberProfile.leftObservedAt && <span>Departure observed: <strong>{formatAt(visibleMemberProfile.leftObservedAt)}</strong></span>}
           </div>
           <h3>Recent sampled changes</h3>
-          {payload.memberEvents.length ? <ol className="faction-activity-list">{visibleMemberEvents.map(event => <li key={event.id} className={"faction-activity-event " + event.eventType}>
+          {visibleMemberEvents.length ? <ol className="faction-activity-list">{visibleMemberEvents.map(event => <li key={event.id} className={"faction-activity-event " + event.eventType}>
             <div className="faction-activity-event-marker" aria-hidden="true" />
             <div className="faction-activity-event-main"><div className="faction-activity-event-top"><span>{factionActivityLabels[event.eventType]}</span><time dateTime={event.occurredAt}>{formatAt(event.occurredAt)}</time></div><p>{event.detail}</p>{(event.previousValue !== null || event.currentValue !== null) && <div className="faction-activity-transition"><span>{event.previousValue ?? "Unknown"}</span><b>→</b><span>{event.currentValue ?? "Unknown"}</span></div>}</div>
           </li>)}</ol> : <p className="field-hint">No sampled changes for this member in the selected range.</p>}
