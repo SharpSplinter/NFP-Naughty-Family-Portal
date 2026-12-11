@@ -1734,28 +1734,45 @@ function FactionActivityFeed({ playerName, apiBase, sessionToken }: FactionWorks
   const [visibleEventCount, setVisibleEventCount] = useState(50)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState("")
+  const activityRequestSequence = useRef(0)
 
-  const load = async () => {
+  const load = async (signal?: AbortSignal) => {
+    const requestId = ++activityRequestSequence.current
+    const requestedRangeDays = rangeDays
     setBusy(true)
     setError("")
     try {
-      const query = "?days=" + rangeDays + (selectedMemberId ? "&memberId=" + encodeURIComponent(selectedMemberId) : "")
+      const query = "?days=" + requestedRangeDays + (selectedMemberId ? "&memberId=" + encodeURIComponent(selectedMemberId) : "")
       const response = await fetch(apiBase + "/api/faction/activity" + query, {
+        cache: "no-store",
         headers: { Authorization: "Bearer " + sessionToken },
+        signal,
       })
       const result = await response.json() as { error?: string } & Partial<FactionActivityPayload>
+      if (signal?.aborted || requestId !== activityRequestSequence.current) return
       if (!response.ok) throw new Error(result.error || "Could not load faction activity.")
       if (!Array.isArray(result.events) || !result.comparisonStatus || !result.memberTrend || !Array.isArray(result.inactivityMembers)) {
         throw new Error("The faction activity response is incomplete.")
       }
+      const expectedSamplingIntervalHours = requestedRangeDays === 7 ? 1 : requestedRangeDays === 30 ? 4 : 24
+      if (result.historyRangeDays !== requestedRangeDays || result.samplingIntervalHours !== expectedSamplingIntervalHours) {
+        throw new Error("Faction Activity returned history with a different range or sample spacing than selected. Refresh to try again.")
+      }
       setPayload(result as FactionActivityPayload)
     } catch (caught) {
+      if (signal?.aborted || requestId !== activityRequestSequence.current) return
       setError(caught instanceof Error ? caught.message : "Could not load faction activity.")
       setPayload(null)
-    } finally { setBusy(false) }
+    } finally {
+      if (!signal?.aborted && requestId === activityRequestSequence.current) setBusy(false)
+    }
   }
 
-  useEffect(() => { void load() }, [apiBase, sessionToken, rangeDays, selectedMemberId])
+  useEffect(() => {
+    const controller = new AbortController()
+    void load(controller.signal)
+    return () => controller.abort()
+  }, [apiBase, sessionToken, rangeDays, selectedMemberId])
   useEffect(() => { setVisibleEventCount(50) }, [filter, search, rangeDays])
 
   const currentFallenIds = new Set([
@@ -1802,7 +1819,7 @@ function FactionActivityFeed({ playerName, apiBase, sessionToken }: FactionWorks
   const typeCount = (type: FactionActivityEvent["eventType"]) => visibleEvents.filter(event => event.eventType === type).length
   const activeMemberId = selectedMemberId || (visibleTrendAvailable ? payload?.memberTrend.memberId : "") || ""
   const selectedMember = visibleInactivityMembers.find(member => member.userId === activeMemberId) ?? null
-  const trendPoints = visibleTrendAvailable ? payload?.memberTrend.points.slice(-24) ?? [] : []
+  const trendPoints = visibleTrendAvailable ? payload?.memberTrend.points ?? [] : []
   const visibleInactivityCounts = {
     normal: visibleInactivityMembers.filter(member => member.classification === "normal").length,
     inactive_24h: visibleInactivityMembers.filter(member => member.classification === "inactive_24h").length,
@@ -1833,8 +1850,8 @@ function FactionActivityFeed({ playerName, apiBase, sessionToken }: FactionWorks
         <div className="faction-inactivity-heading">
           <div><div className="halloween-status"><i /> PUBLIC LAST-ACTION HISTORY</div><h2>Member inactivity trends</h2><p>Current roster counts and the selected member's recorded last-action age at each sampled snapshot.</p></div>
           <div className="faction-inactivity-controls">
-            <label>History range<select aria-label="Activity history range" value={rangeDays} onChange={event => setRangeDays(Number(event.target.value) as 7 | 30 | 90)}><option value={7}>7 days · hourly</option><option value={30}>30 days · every 4h</option><option value={90}>90 days · daily</option></select></label>
-            <label>Member trend<select aria-label="Select member inactivity trend" value={selectedMemberId || (visibleTrendAvailable ? payload?.memberTrend.memberId : "") || ""} onChange={event => setSelectedMemberId(event.target.value)}><option value="" disabled>{visibleInactivityMembers.length ? "Select member" : "No eligible members"}</option>{visibleInactivityMembers.map(member => <option key={member.userId} value={member.userId}>{member.name} · #{member.userId}</option>)}</select></label>
+            <label>History range<select aria-label="Activity history range" value={rangeDays} onChange={event => { const nextRangeDays = Number(event.target.value) as 7 | 30 | 90; if (nextRangeDays !== rangeDays) { activityRequestSequence.current += 1; setPayload(null); setRangeDays(nextRangeDays) } }}><option value={7}>7 days · hourly</option><option value={30}>30 days · every 4h</option><option value={90}>90 days · daily</option></select></label>
+            <label>Member trend<select aria-label="Select member inactivity trend" value={selectedMemberId || (visibleTrendAvailable ? payload?.memberTrend.memberId : "") || ""} onChange={event => { const nextMemberId = event.target.value; if (nextMemberId !== selectedMemberId) { activityRequestSequence.current += 1; setPayload(null); setSelectedMemberId(nextMemberId) } }}><option value="" disabled>{visibleInactivityMembers.length ? "Select member" : "No eligible members"}</option>{visibleInactivityMembers.map(member => <option key={member.userId} value={member.userId}>{member.name} · #{member.userId}</option>)}</select></label>
           </div>
         </div>
         <div className="faction-inactivity-summary">
@@ -1845,12 +1862,14 @@ function FactionActivityFeed({ playerName, apiBase, sessionToken }: FactionWorks
         </div>
         <div className="faction-inactivity-trend">
           <div className="faction-inactivity-trend-heading"><div><small>SELECTED MEMBER</small><strong>{selectedMember?.name || (visibleTrendAvailable ? payload?.memberTrend.memberName : null) || "No member available"}</strong><span>{selectedMember ? "#" + selectedMember.userId + " · " + factionInactivityLabel(selectedMember.classification) + " · " + factionElapsedDuration(selectedMember.elapsedSeconds) + " since last action" : "Waiting for public last-action samples"}</span></div><div><small>KNOWN SAMPLES</small><strong>{payload && visibleTrendAvailable ? payload.memberTrend.knownSampleCount + " / " + payload.memberTrend.sampleCount : "—"}</strong></div></div>
-          {trendPoints.length ? <ol className="faction-inactivity-points">{trendPoints.map(point => <li key={point.capturedAt} className={point.classification}>
-            <div className="faction-inactivity-point-time">{formatAt(point.capturedAt)}</div>
-            <div className="faction-inactivity-point-track" aria-hidden="true"><i style={{ width: (point.elapsedSeconds === null ? 0 : Math.max(3, point.elapsedSeconds / trendMaximum * 100)) + "%" }} /></div>
-            <div className="faction-inactivity-point-value"><strong>{factionElapsedDuration(point.elapsedSeconds)}</strong><span>{factionInactivityLabel(point.classification)}</span></div>
-          </li>)}</ol> : <div className="historical-empty"><strong>No sampled last-action history for this member.</strong><span>Unknown timestamps remain unknown. The next completed public roster will add another observation.</span></div>}
-          <p className="faction-inactivity-footnote">Showing the latest {trendPoints.length} of {payload?.memberTrend.sampleCount ?? 0} sampled observations. Last-action age is recalculated at each snapshot; a missing timestamp is never counted as inactivity.</p>
+          {trendPoints.length ? <div className="faction-inactivity-history-scroll" role="region" aria-label="All sampled member inactivity observations" tabIndex={0}>
+            <ol className="faction-inactivity-points">{trendPoints.map(point => <li key={point.capturedAt} className={point.classification}>
+              <div className="faction-inactivity-point-time">{formatAt(point.capturedAt)}</div>
+              <div className="faction-inactivity-point-track" aria-hidden="true"><i style={{ width: (point.elapsedSeconds === null ? 0 : Math.max(3, point.elapsedSeconds / trendMaximum * 100)) + "%" }} /></div>
+              <div className="faction-inactivity-point-value"><strong>{factionElapsedDuration(point.elapsedSeconds)}</strong><span>{factionInactivityLabel(point.classification)}</span></div>
+            </li>)}</ol>
+          </div> : <div className="historical-empty"><strong>No sampled last-action history for this member.</strong><span>Unknown timestamps remain unknown. The next completed public roster will add another observation.</span></div>}
+          <p className="faction-inactivity-footnote">Showing all {trendPoints.length} returned observations for this range{payload?.historyTruncated ? "; older samples were omitted at the 180-snapshot history cap" : ""}. Last-action age is recalculated at each snapshot; a missing timestamp is never counted as inactivity.</p>
         </div>
         <p className="faction-inactivity-provenance">Range: {payload?.historyRangeDays ?? rangeDays} days · sample spacing: {payload?.samplingIntervalHours ?? (rangeDays === 7 ? 1 : rangeDays === 30 ? 4 : 24)} hour(s) · {payload?.sampledSnapshotCount ?? 0} completed roster samples{payload?.historyTruncated ? " · oldest samples omitted at the history cap" : ""}.</p>
       </section>

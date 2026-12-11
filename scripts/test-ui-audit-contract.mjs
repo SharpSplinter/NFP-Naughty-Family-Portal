@@ -28,6 +28,17 @@ assert.ok(activity.includes("isFallenFactionStatus"), "Faction Activity UI must 
 assert.ok(activity.includes("visibleInactivityMembers"), "Fallen members must be excluded from the member selector and inactivity data.");
 assert.ok(activity.includes("visibleMemberProfile"), "Fallen member profiles must not be rendered.");
 assert.ok(activity.includes("visibleEvents"), "Fallen members' activity events must not be rendered.");
+assert.ok(activity.includes('const query = "?days=" + requestedRangeDays'), "The history selector must request the chosen range from the activity API.");
+assert.ok(activity.includes('const activityRequestSequence = useRef(0)'), "Activity range requests must have an ordering guard.");
+assert.ok(activity.includes('cache: "no-store"'), "Activity range changes must not reuse a cached response.");
+assert.ok(activity.includes('signal,') && activity.includes('return () => controller.abort()'), "Obsolete activity range requests must be cancelled.");
+assert.ok(activity.includes('requestId !== activityRequestSequence.current'), "A late activity response must not overwrite the newest selected range.");
+assert.ok(activity.includes('result.historyRangeDays !== requestedRangeDays || result.samplingIntervalHours !== expectedSamplingIntervalHours'), "The UI must reject responses whose range or sample spacing does not match the selection.");
+assert.ok(activity.includes('activityRequestSequence.current += 1; setPayload(null); setRangeDays(nextRangeDays)'), "Changing the history range must immediately discard the prior range's displayed data.");
+assert.ok(activity.includes("payload?.memberTrend.points ?? []"), "The inactivity trend must render every point returned for the selected range and sampling interval.");
+assert.ok(!activity.includes("memberTrend.points.slice(-24)"), "The inactivity trend must not silently discard history beyond the latest 24 samples.");
+assert.ok(activity.includes("Showing all {trendPoints.length} returned observations for this range"), "The trend footnote must confirm the complete selected range is displayed.");
+assert.match(portalStyles, /\.faction-inactivity-history-scroll\s*\{[^}]*max-height:\s*min\(34rem,\s*60vh\)[^}]*overflow-y:\s*auto/i, "The full inactivity history must remain accessible in a bounded, scrollable region.");
 assert.ok(activity.includes("events.slice(0, visibleEventCount)"), "Activity timeline must progressively render a bounded number of rows.");
 assert.ok(activity.includes("Show 50 more events"), "Activity timeline must provide access to the remaining filtered events.");
 assert.ok(!activity.includes('<header className="module-topbar">'), "Faction Activity must not render a duplicate portal header.");
