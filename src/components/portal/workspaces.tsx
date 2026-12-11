@@ -1757,9 +1757,14 @@ function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: 
   useEffect(() => { void load() }, [apiBase, sessionToken, rangeDays, selectedMemberId])
   useEffect(() => { setVisibleEventCount(50) }, [filter, search, rangeDays])
 
-  const currentFallenIds = new Set((payload?.inactivityMembers ?? [])
-    .filter(member => isFallenFactionStatus(member.statusDescription))
-    .map(member => member.userId))
+  const currentFallenIds = new Set([
+    ...(payload?.inactivityMembers ?? [])
+      .filter(member => isFallenFactionStatus(member.statusDescription))
+      .map(member => member.userId),
+    ...(payload?.memberProfile && isFallenFactionStatus(payload.memberProfile.statusDescription)
+      ? [payload.memberProfile.userId]
+      : []),
+  ])
   const visibleInactivityMembers = (payload?.inactivityMembers ?? []).filter(member => !currentFallenIds.has(member.userId))
   const visibleMemberProfile = payload?.memberProfile &&
     !currentFallenIds.has(payload.memberProfile.userId) &&
