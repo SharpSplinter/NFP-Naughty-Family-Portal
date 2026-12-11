@@ -96,7 +96,7 @@ const itemGroups: Array<{ key: ChristmasTownItemMetric["group"]; label: string }
   { key: "other", label: "Other finds" },
 ]
 
-function christmasTownSeasonRows(fromDate: string, toDate: string, jobs: ChristmasTownCollectionJob[]) {
+function christmasTownSeasonRows(fromDate: string, toDate: string, jobs: ChristmasTownCollectionJob[], currentEvent: ChristmasTownCalendarEvent | null = null) {
   const startMs = Date.parse(fromDate + "T00:00:00Z")
   const endMs = Date.parse(toDate + "T00:00:00Z") + 86400000
   const byYear = new Map(jobs.map(job => [job.eventYear, job]))
@@ -108,7 +108,9 @@ function christmasTownSeasonRows(fromDate: string, toDate: string, jobs: Christm
     const seasonEnd = Date.UTC(year + 1, 0, 1)
     if (seasonEnd <= startMs || seasonStart >= endMs) continue
     const job = byYear.get(year)
-    seasons.push({ year, status: job?.status ?? "not_collected", job })
+    const eventEndMs = currentEvent?.eventYear === year ? Date.parse(currentEvent.endAt) : Number.NaN
+    const awaitingCompletion = !job && currentEvent?.eventYear === year && Number.isFinite(eventEndMs) && Date.now() < eventEndMs
+    seasons.push({ year, status: job?.status ?? (awaitingCompletion ? "awaiting_season_completion" : "not_collected"), job })
   }
   return seasons
 }
@@ -117,12 +119,14 @@ function SeasonCollectionStatus({
   fromDate,
   toDate,
   jobs,
+  currentEvent,
 }: {
   fromDate: string
   toDate: string
   jobs: ChristmasTownCollectionJob[]
+  currentEvent: ChristmasTownCalendarEvent | null
 }) {
-  const seasons = christmasTownSeasonRows(fromDate, toDate, jobs)
+  const seasons = christmasTownSeasonRows(fromDate, toDate, jobs, currentEvent)
   if (!seasons.length) return <p className="christmas-town-muted">No Christmas Town season falls inside this date range.</p>
   return (
     <div className="christmas-town-season-list">
@@ -130,7 +134,7 @@ function SeasonCollectionStatus({
         <div className="christmas-town-season-row" key={season.year}>
           <strong>{season.year} season</strong>
           <StatusBadge className={"christmas-town-state " + season.status.replace(/[^a-z_]/g, "")}>{season.status.replace(/_/g, " ")}</StatusBadge>
-          <small>{season.job ? season.job.logsCollected.toLocaleString() + " logs · " + season.job.pagesCollected.toLocaleString() + " pages" : "Not collected"}</small>
+          <small>{season.job ? season.job.logsCollected.toLocaleString() + " logs · " + season.job.pagesCollected.toLocaleString() + " pages" : season.status === "awaiting_season_completion" ? "Collection opens after the event ends" : "Not collected"}</small>
         </div>
       ))}
     </div>
@@ -312,15 +316,16 @@ export function ChristmasTownWorkspace({
     ...group,
     items: (metrics?.items ?? []).filter(item => item.group === group.key),
   })).filter(group => group.items.length > 0), [metrics?.items])
+  const estimateMetricLabel = metrics?.unpricedItems ? "ESTIMATED MINIMUM VALUE" : "ESTIMATED ITEM VALUE"
   const estimateLabel = metrics?.estimatedValue === null || !metrics
     ? "—"
-    : (metrics.unpricedItems > 0 ? "At least ≈ " : "≈ ") + formatMoney(metrics.estimatedValue)
+    : (metrics.unpricedItems > 0 ? "≥ " : "") + formatMoney(metrics.estimatedValue)
   const marketFreshness = archive?.market.snapshotAt
     ? (archive.market.status === "stale" ? "Market data may be stale · " : "Oldest market snapshot ") + formatStamp(archive.market.snapshotAt)
     : "Market snapshot unavailable"
   const selectedSeasonRows = useMemo(
-    () => christmasTownSeasonRows(appliedFromDate, appliedToDate, archive?.collection ?? []),
-    [appliedFromDate, appliedToDate, archive?.collection],
+    () => christmasTownSeasonRows(appliedFromDate, appliedToDate, archive?.collection ?? [], calendarEvent),
+    [appliedFromDate, appliedToDate, archive?.collection, calendarEvent],
   )
   const allSelectedSeasonsComplete = selectedSeasonRows.length > 0 && selectedSeasonRows.every(season => season.status === "complete")
   const noConfirmedActivity = Boolean(metrics && metrics.logCount === 0 && !allSelectedSeasonsComplete)
@@ -367,7 +372,7 @@ export function ChristmasTownWorkspace({
           
           <h2>Historical collection</h2>
           <p>Past seasons use the full December window when their exact historical calendar times are unavailable. The current season becomes collectible after it closes; its exact window is detected from Torn's event calendar and your personal TCT start time.</p>
-          {archive && <SeasonCollectionStatus fromDate={appliedFromDate} toDate={appliedToDate} jobs={archive.collection} />}
+          {archive && <SeasonCollectionStatus fromDate={appliedFromDate} toDate={appliedToDate} jobs={archive.collection} currentEvent={calendarEvent} />}
         </div>
         <div className="christmas-town-collection-actions">
           <button type="button" className="secondary" onClick={() => void loadArchive()} disabled={busy}>Refresh stats ↻</button>
@@ -392,14 +397,14 @@ export function ChristmasTownWorkspace({
         </section>
       ) : metrics ? (
         <>
+          {!allSelectedSeasonsComplete && <p className="christmas-town-coverage-note">PARTIAL HISTORY · The figures below include only currently collected records. Any zeroes in this range remain provisional until all listed Christmas Town seasons show Complete.</p>}
           <section className="christmas-town-summary" aria-label="Christmas Town summary metrics">
             <MetricCard label="DAYS" value={formatCount(metrics.days)} detail="Across recorded activity" />
             <MetricCard label="ITEMS" value={formatCount(metrics.totalItems)} detail={formatCount(metrics.totalPricedItems) + " priced · " + formatCount(metrics.unpricedItems) + " without a quote"} />
-            <MetricCard className="christmas-town-summary-value" label="ESTIMATED ITEM VALUE" value={estimateLabel} detail="Priced reward items only" />
+            <MetricCard className="christmas-town-summary-value" label={estimateMetricLabel} value={estimateLabel} detail="Priced reward items only" />
             <MetricCard label="VALUE / DAY" value={formatMoney(metrics.estimatedValuePerDay)} detail="Average across recorded days" />
             <MetricCard label="VALUE / ITEM" value={formatMoney(metrics.estimatedValuePerItem)} detail="Priceless / unpriced items excluded" />
           </section>
-          {!allSelectedSeasonsComplete && <p className="christmas-town-coverage-note">PARTIAL HISTORY · The figures below include only currently collected records. Any zeroes in this range remain provisional until all listed Christmas Town seasons show Complete.</p>}
           <p className="christmas-town-provenance">{marketFreshness}. This estimate uses Torn's globally cached item-market average prices, not live player listings. Missing prices are excluded rather than treated as zero.</p>
 
           <section className="christmas-town-panel">
@@ -511,8 +516,8 @@ export function ChristmasTownWorkspace({
               <div><small>ITEMS WON</small><strong>{formatCount(metrics.pot.itemsWon)}</strong><span>{formatMoney(metrics.pot.wonValue)} estimated won value</span></div>
             </div>
             <div className="christmas-town-pot-lists">
-              <div><strong>Deposited items</strong>{rewardLines(metrics.potDepositedById,itemNames).map(item=><span key={item.id}>{item.name} ×{item.quantity}</span>)}</div>
-              <div><strong>Won items</strong>{rewardLines(metrics.potWonById,itemNames).map(item=><span key={item.id}>{item.name} ×{item.quantity}</span>)}</div>
+              <div><strong>Deposited items</strong>{rewardLines(metrics.potDepositedById,itemNames).map(item=><span className="christmas-town-pot-item-card" key={item.id}>{item.name}<b>×{item.quantity}</b></span>)}</div>
+              <div><strong>Won items</strong>{rewardLines(metrics.potWonById,itemNames).map(item=><span className="christmas-town-pot-item-card" key={item.id}>{item.name}<b>×{item.quantity}</b></span>)}</div>
             </div>
           </section>
 
@@ -523,7 +528,7 @@ export function ChristmasTownWorkspace({
                 <div className="christmas-town-item-group" key={group.key}>
                   <h3>{group.label}</h3>
                   {group.items.sort((a,b)=>(b.estimatedValue ?? -1)-(a.estimatedValue ?? -1)).map(item => (
-                    <div className="christmas-town-item-row" key={item.itemId}>
+                    <div className="christmas-town-item-row christmas-town-item-card" key={item.itemId}>
                       <div><strong>{item.itemName}</strong><small>{item.quantity.toLocaleString()} × {item.unitPrice === null ? "No usable market average" : formatMoney(item.unitPrice)}</small></div>
                       <strong>{formatMoney(item.estimatedValue)}</strong>
                     </div>
