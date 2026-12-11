@@ -99,6 +99,10 @@ assert.ok(responsiveStyles.includes(".faction-weekly-summary"), "Faction / Weekl
 assert.ok(seasonalAudit.includes("width: 7680"), "Seasonal Playwright audit must include an 8K viewport.");
 assert.ok(stagingResponsive.includes("width: 7680"), "Authenticated workspace responsive audit must include an 8K viewport.");
 
+
+assert.ok(responsiveStyles.includes(".faction-all-rankings .ranking-table"), "Company cross-type rankings must use a wrapped, responsive table.");
+assert.ok(responsiveStyles.includes(".insights-workspace .executive-grid"), "Executive Overview widgets must stay within the page width.");
+
 console.log("UI audit implementation contracts passed.");
 
 
