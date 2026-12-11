@@ -47,7 +47,7 @@ import {
   type WeeklySnapshot,
 } from "../lib/faction-performance/weekly"
 import { PERSONAL_STATS_HISTORICAL_NAMES } from "../lib/torn/personalstats"
-import { classifyFactionInactivity } from "../lib/faction-performance/activity"
+import { classifyFactionInactivity, currentFallenFactionMemberIds, excludeCurrentFallenFactionEvents } from "../lib/faction-performance/activity"
 import { calculateHalloweenEventMetrics, calculateHalloweenRevitalizeMetrics, emptyHalloweenEventMetrics, sumHalloweenEventMetrics, type HalloweenAttackMetric, type HalloweenEventMetrics } from "../lib/halloween/metrics"
 import { calculateHalloweenExchangeMarketValue, type HalloweenExchangeMarketPriceRecord, type HalloweenExchangeMarketValue } from "../lib/halloween/market-value"
 import { applyChristmasTownMarketPrices, calculateChristmasTownMetrics, type ChristmasTownEventLogRow } from "../lib/christmas-town/metrics"
@@ -10596,6 +10596,11 @@ export default {
           "SELECT user_id AS userId, name, position, level, last_action_status AS lastActionStatus, last_action_timestamp AS lastActionTimestamp, status_description AS statusDescription, status_details AS statusDetails, status_state AS statusState, status_until AS statusUntil, revive_setting AS reviveSetting, is_on_wall AS isOnWall, is_in_oc AS isInOc, has_early_discharge AS hasEarlyDischarge FROM faction_member_roster_snapshots WHERE run_id = ? ORDER BY name COLLATE NOCASE, user_id"
         ).bind(latest.runId).all<ActivityRosterRow>()
         const latestRows = latestRowsResult.results ?? []
+        // A current member whose canonical Torn status.description is exactly
+        // "Fallen" is omitted from this activity view. Historical snapshots and
+        // membership intervals are deliberately retained unchanged.
+        const currentFallenUserIds = currentFallenFactionMemberIds(latestRows)
+        const visibleLatestRows = latestRows.filter((member) => !currentFallenUserIds.has(String(member.userId)))
 
         const sampledRunsCte = [
           "WITH bucketed_runs AS (",
@@ -10724,13 +10729,14 @@ export default {
         }
 
         const eventScanTruncated = (changeRows.results?.length ?? 0) >= 4000
-        const orderedEvents = events.sort((a, b) =>
+        const visibleEvents = excludeCurrentFallenFactionEvents(events, currentFallenUserIds)
+        const orderedEvents = visibleEvents.sort((a, b) =>
           Date.parse(b.occurredAt) - Date.parse(a.occurredAt) || a.id.localeCompare(b.id)
         ).slice(0, 500)
         const eventCounts = Object.fromEntries(Array.from(new Set(orderedEvents.map(event => event.eventType)))
           .map(eventType => [eventType, orderedEvents.filter(event => event.eventType === eventType).length]))
 
-        const inactivityMembers = latestRows.map((member) => {
+        const inactivityMembers = visibleLatestRows.map((member) => {
           const timestamp = typeof member.lastActionTimestamp === "number" && Number.isSafeInteger(member.lastActionTimestamp)
             ? member.lastActionTimestamp
             : null
@@ -10785,7 +10791,7 @@ export default {
           }
         }
         const allSelectedMemberEvents = selectedMember
-          ? events.filter((event) => event.userId === selectedMember.userId)
+          ? visibleEvents.filter((event) => event.userId === selectedMember.userId)
           : []
         const memberEvents = allSelectedMemberEvents.slice(0, 10)
         const memberEventsTruncated = allSelectedMemberEvents.length > memberEvents.length || eventScanTruncated
@@ -10805,11 +10811,11 @@ export default {
         return jsonResponse({
           factionId: factionId, generatedAt,
           comparisonStatus: previous ? "compared" : "waiting_for_previous_roster",
-          latestRoster: latest, previousRoster: previous,
+          latestRoster: { ...latest, memberCount: visibleLatestRows.length }, previousRoster: previous,
           historyRangeDays: rangeDays, samplingIntervalHours, sampledSnapshotCount: runs.length,
           oldestSampledAt: runs[runs.length - 1]?.capturedAt ?? null, historyTruncated,
-          eventCount: orderedEvents.length, totalObservedEventCount: events.length,
-          eventsTruncated: events.length > orderedEvents.length || eventScanTruncated,
+          eventCount: orderedEvents.length, totalObservedEventCount: visibleEvents.length,
+          eventsTruncated: visibleEvents.length > orderedEvents.length || eventScanTruncated,
           eventScanTruncated,
           eventCounts, events: orderedEvents, inactivityCounts, inactivityMembers, memberTrend,
           memberProfile, memberEvents, memberEventsTruncated,

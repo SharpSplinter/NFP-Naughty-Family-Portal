@@ -1008,6 +1008,12 @@ th.numeric-cell {
 .admin-form-grid .admin-field-label input, .admin-form-grid .admin-field-label select { box-sizing: border-box; width: 100%; max-width: none; min-width: 0; min-height: 42px; margin: 0; padding: 10px 12px; border: 1px solid var(--line, rgba(148,163,184,.24)); border-radius: 8px; background: #0b1120; color: var(--text, #f4f5ff); font: inherit; }
 .admin-form-grid .field-hint { grid-column: 1 / -1; }
 .admin-settings-list { display: grid; gap: 10px; }
+.admin-refresh-endpoint-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); align-items: stretch; gap: 10px; width: 100%; }
+.admin-refresh-endpoint-option { display: grid; grid-template-columns: minmax(0,1fr) 20px; align-items: start; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--line, rgba(148,163,184,.16)); border-radius: 10px; background: rgba(255,255,255,.018); cursor: pointer; }
+.admin-refresh-endpoint-option > span { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.admin-refresh-endpoint-option strong { color: var(--text, #f4f5ff); font-size: 12px; line-height: 1.4; }
+.admin-refresh-endpoint-option small { color: var(--muted, #94a3b8); font-size: 10px; line-height: 1.55; white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+.admin-refresh-endpoint-option input[type=\"checkbox\"] { justify-self: end; margin: 3px 0 0; width: 16px; height: 16px; }
 .admin-settings-list .admin-setting-row { grid-template-columns: 42px minmax(0,1fr) auto; gap: 14px; padding: 14px; border: 1px solid var(--line, rgba(148,163,184,.16)); border-radius: 10px; background: rgba(255,255,255,.018); }
 .admin-settings-list .admin-setting-row > span:nth-child(2) { gap: 6px; }
 .admin-settings-list .admin-setting-row strong { color: var(--text, #f4f5ff); font-size: 12px; }
@@ -1072,3 +1078,76 @@ th.numeric-cell {
 .company-overview-panel .income-grid,.company-overview-panel .overview-financial-strip{gap:0 24px}
 .company-overview-panel .company-facts,.company-overview-panel .health-grid,.company-overview-panel .ratings-grid{gap:0 24px}
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+
+/* Refined table readability and desktop identity columns. */
+.admin-subpanel .admin-table { font-size: 11px; }
+.admin-subpanel .admin-table th { font-size: 10px; padding: 11px 10px; }
+.admin-subpanel .admin-table td { padding: 11px 10px; line-height: 1.5; }
+.admin-subpanel .admin-table td small { font-size: 10px; line-height: 1.45; }
+
+.portal-feature-card-heading h5 { font-size: 12px; line-height: 1.45; }
+.portal-feature-card > p { font-size: 11px; line-height: 1.6; }
+.portal-feature-status { max-width: 132px; font-size: 9px; }
+.portal-feature-card-meta { font-size: 9px; line-height: 1.5; }
+.portal-feature-note { font-size: 10px; line-height: 1.55; }
+.portal-feature-status.planned { border-color: rgba(155,140,255,.42); background: rgba(155,140,255,.1); }
+
+.company-module .company-employee-table { min-width: 1320px; }
+.company-module .company-employee-table th:first-child,
+.company-module .company-employee-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #141d2e;
+  box-shadow: 6px 0 8px rgba(0,0,0,.16);
+}
+.company-module .company-employee-table th:first-child { z-index: 3; }
+.company-module .company-employee-table tbody tr:hover td:first-child { background: #1a2a3d; }
+.company-module .overview-star-income-heading {
+  align-items: center;
+  margin-top: 22px;
+  padding-top: 15px;
+  border-top: 1px solid rgba(148,163,184,.14);
+}
+.company-module .overview-star-income-heading h3 { font-size: 15px; }
+.company-module .overview-star-income-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 10px;
+}
+.company-module .overview-star-income-grid > div {
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid rgba(148,163,184,.16);
+  border-radius: 9px;
+  background: linear-gradient(145deg, rgba(255,255,255,.035), rgba(255,255,255,.012));
+}
+@media(max-width:700px) {
+  .company-module .overview-star-income-heading { align-items: flex-start; flex-direction: column; }
+  .company-module .company-employee-table th:first-child,
+  .company-module .company-employee-table td:first-child { position: static; }
+}
+
+
+/* Company connection settings: keep the connection state visible and panels aligned. */
+.company-connect-settings,
+.company-connect-guide { height: 100%; min-width: 0; }
+.company-connect-settings .panel-heading { align-items: center; }
+.company-connection-heading-status { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; }
+.company-connection-heading-status .status-badge { display: inline-flex; align-items: center; gap: 6px; }
+.company-connection-heading-status .status-badge i { width: 5px; height: 5px; }
+.company-connect-settings .key-store-panel {
+  padding: 14px;
+  border: 1px solid #2c4249;
+  border-radius: 9px;
+  background: linear-gradient(145deg, rgba(20,42,43,.6), rgba(12,24,32,.65));
+}
+.company-connect-settings .saved-company-list { padding-top: 10px; border-top: 1px solid rgba(148,163,184,.15); }
+.company-connect-settings .saved-company-row { padding: 8px 9px; border: 1px solid rgba(148,163,184,.14); border-radius: 7px; background: rgba(9,17,27,.35); }
+.company-connect-guide { display: flex; flex-direction: column; }
+.company-connect-guide .guide-note { margin-top: auto; }
+@media(max-width:800px) {
+  .company-connection-heading-status { flex-wrap: wrap; justify-content: flex-end; }
+  .company-connect-settings,
+  .company-connect-guide { height: auto; }
+}

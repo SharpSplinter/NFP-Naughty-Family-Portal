@@ -86,7 +86,7 @@ try {
     calculateWeeklyBattleStats,
   } = require(join(temp, "lib/faction-performance/tornstats.js"))
   const { isGymTrainingLog } = require(join(temp, "lib/gym-training/logs.js"))
-  const { classifyFactionInactivity } = require(join(temp, "lib/faction-performance/activity.js"))
+  const { classifyFactionInactivity, isFallenFactionStatus, currentFallenFactionMemberIds, excludeCurrentFallenFactionEvents } = require(join(temp, "lib/faction-performance/activity.js"))
   const {
     parseFactionRosterResponse,
     parseFactionGymEnergyResponse,
@@ -479,6 +479,36 @@ try {
       details: { title: "Used a gym item", category: "Items" }, data: {},
     }), false)
     assert.equal(isGymTrainingLog(null), false)
+  })
+
+  await test("Faction Activity excludes only the exact normalized Fallen roster status", () => {
+    assert.equal(isFallenFactionStatus("Fallen"), true)
+    assert.equal(isFallenFactionStatus("fallen"), true)
+    assert.equal(isFallenFactionStatus("  FALLEN  "), true)
+    assert.equal(isFallenFactionStatus("Fallen in battle"), false)
+    assert.equal(isFallenFactionStatus("Not Fallen"), false)
+    assert.equal(isFallenFactionStatus("Hospital"), false)
+    assert.equal(isFallenFactionStatus(null), false)
+    assert.equal(isFallenFactionStatus(undefined), false)
+
+    const currentRoster = [
+      { userId: "10", statusDescription: "Fallen" },
+      { userId: "11", statusDescription: "Okay" },
+      { userId: "12", statusDescription: "Fallen in battle" },
+    ]
+    const fallenIds = currentFallenFactionMemberIds(currentRoster)
+    assert.deepEqual([...fallenIds], ["10"])
+    const activityEvents = [
+      { userId: "10", eventType: "status_changed" },
+      { userId: "11", eventType: "member_added" },
+      { userId: "12", eventType: "position_changed" },
+      { userId: "99", eventType: "member_removed" },
+    ]
+    const visibleEvents = excludeCurrentFallenFactionEvents(activityEvents, fallenIds)
+    assert.deepEqual(visibleEvents.map(event => event.userId), ["11", "12", "99"])
+    assert.equal(visibleEvents.filter(event => event.eventType === "member_added").length, 1)
+    assert.equal(visibleEvents.filter(event => event.eventType === "status_changed").length, 0)
+    assert.equal(activityEvents.length, 4, "Filtering must not mutate the retained source event history.")
   })
 
   await test("faction inactivity classification uses UTC last-action timestamps and exact 24h/72h boundaries", () => {
@@ -5853,7 +5883,8 @@ try {
     assert.match(helperSource, /nextStarGap/)
     assert.match(helperSource, /previousStarGap/)
     assert.match(floorSource, /resolveStarIncomeProgress/)
-    assert.doesNotMatch(floorSource, /\/api\/rankings\?scope=global|globalRankingCompanies|Company Rankings/)
+    assert.doesNotMatch(floorSource, /\/api\/rankings\?scope=global|globalRankingCompanies/)
+    assert.match(floorSource, /Faction\/Company Rankings/)
     assert.match(floorSource, /NEXT STAR GAP/)
     assert.match(floorSource, /PREVIOUS STAR BUFFER/)
     assert.match(migration, /CREATE TABLE IF NOT EXISTS global_star_income_buffers/)
