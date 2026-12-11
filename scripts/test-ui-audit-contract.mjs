@@ -33,7 +33,7 @@ assert.ok(activity.includes("Show 50 more events"), "Activity timeline must prov
 assert.ok(!activity.includes('<header className="module-topbar">'), "Faction Activity must not render a duplicate portal header.");
 
 assert.ok(portal.includes('className="settings-section-nav"'), "Settings must include section jump navigation.");
-for (const id of ["api-key", "company-keys", "data-preferences", "private-live", "halloween", "christmas", "gym", "sessions"]) {
+for (const id of ["api-key", "company-connections", "data-preferences", "private-live", "halloween", "christmas", "gym", "sessions"]) {
   assert.ok(portal.includes('id="settings-' + id + '"'), "Settings section target must exist: " + id);
 }
 assert.ok(portal.includes('id="settings-sessions" className="settings-card settings-card-wide"'), "Sessions & access must use the full Settings grid width.");
