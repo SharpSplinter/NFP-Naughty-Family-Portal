@@ -86,7 +86,7 @@ try {
     calculateWeeklyBattleStats,
   } = require(join(temp, "lib/faction-performance/tornstats.js"))
   const { isGymTrainingLog } = require(join(temp, "lib/gym-training/logs.js"))
-  const { classifyFactionInactivity } = require(join(temp, "lib/faction-performance/activity.js"))
+  const { classifyFactionInactivity, isFallenFactionStatus } = require(join(temp, "lib/faction-performance/activity.js"))
   const {
     parseFactionRosterResponse,
     parseFactionGymEnergyResponse,
@@ -479,6 +479,17 @@ try {
       details: { title: "Used a gym item", category: "Items" }, data: {},
     }), false)
     assert.equal(isGymTrainingLog(null), false)
+  })
+
+  await test("Faction Activity excludes only the exact normalized Fallen roster status", () => {
+    assert.equal(isFallenFactionStatus("Fallen"), true)
+    assert.equal(isFallenFactionStatus("fallen"), true)
+    assert.equal(isFallenFactionStatus("  FALLEN  "), true)
+    assert.equal(isFallenFactionStatus("Fallen in battle"), false)
+    assert.equal(isFallenFactionStatus("Not Fallen"), false)
+    assert.equal(isFallenFactionStatus("Hospital"), false)
+    assert.equal(isFallenFactionStatus(null), false)
+    assert.equal(isFallenFactionStatus(undefined), false)
   })
 
   await test("faction inactivity classification uses UTC last-action timestamps and exact 24h/72h boundaries", () => {
