@@ -3070,7 +3070,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
       {accountNotice && <p className="settings-feedback success" role="status">{accountNotice}</p>}
       <nav className="settings-section-nav" aria-label="Settings sections">
         <span>Jump to</span>
-        <a href="#settings-api-key">Portal key</a><a href="#settings-company-keys">Company connections</a><a href="#settings-data-preferences">Data preferences</a><a href="#settings-private-live">Private live data</a><a href="#settings-halloween">Halloween</a><a href="#settings-christmas">Christmas Town</a><a href="#settings-gym">Gym history</a><a href="#settings-sessions">Sessions & access</a>
+        <a href="#settings-api-key">Portal key</a><a href="#company-connections">Company connections</a><a href="#settings-data-preferences">Data preferences</a><a href="#settings-private-live">Private live data</a><a href="#settings-halloween">Halloween</a><a href="#settings-christmas">Christmas Town</a><a href="#settings-gym">Gym history</a><a href="#settings-sessions">Sessions & access</a>
       </nav>
       <section className="settings-grid">
         <article id="settings-api-key" className="settings-card settings-card-wide">
@@ -3084,7 +3084,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
             <span className="settings-form-hint">The key is validated against your Torn player ID and current faction membership before being saved.</span>
           </form>
         </article>
-        <article id="settings-company-keys" className="settings-card settings-card-wide">
+        <article id="company-connections" className="settings-card settings-card-wide">
           <h2>Company API connections</h2>
           <p>Your primary portal key is tried first for your company. When you own multiple companies or need different access, add a secondary key for each additional company. Secondary keys are encrypted, checked against your Torn account owner ID, and used only for the matching company.</p>
           <div className="settings-connection good"><i /> {connectedCompanies.length} company connection{connectedCompanies.length === 1 ? "" : "s"} saved</div>
