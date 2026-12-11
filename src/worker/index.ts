@@ -47,7 +47,7 @@ import {
   type WeeklySnapshot,
 } from "../lib/faction-performance/weekly"
 import { PERSONAL_STATS_HISTORICAL_NAMES } from "../lib/torn/personalstats"
-import { classifyFactionInactivity, isFallenFactionStatus } from "../lib/faction-performance/activity"
+import { classifyFactionInactivity, currentFallenFactionMemberIds, excludeCurrentFallenFactionEvents } from "../lib/faction-performance/activity"
 import { calculateHalloweenEventMetrics, calculateHalloweenRevitalizeMetrics, emptyHalloweenEventMetrics, sumHalloweenEventMetrics, type HalloweenAttackMetric, type HalloweenEventMetrics } from "../lib/halloween/metrics"
 import { calculateHalloweenExchangeMarketValue, type HalloweenExchangeMarketPriceRecord, type HalloweenExchangeMarketValue } from "../lib/halloween/market-value"
 import { applyChristmasTownMarketPrices, calculateChristmasTownMetrics, type ChristmasTownEventLogRow } from "../lib/christmas-town/metrics"
@@ -10599,9 +10599,7 @@ export default {
         // A current member whose canonical Torn status.description is exactly
         // "Fallen" is omitted from this activity view. Historical snapshots and
         // membership intervals are deliberately retained unchanged.
-        const currentFallenUserIds = new Set(latestRows
-          .filter((member) => isFallenFactionStatus(member.statusDescription))
-          .map((member) => String(member.userId)))
+        const currentFallenUserIds = currentFallenFactionMemberIds(latestRows)
         const visibleLatestRows = latestRows.filter((member) => !currentFallenUserIds.has(String(member.userId)))
 
         const sampledRunsCte = [
@@ -10731,7 +10729,7 @@ export default {
         }
 
         const eventScanTruncated = (changeRows.results?.length ?? 0) >= 4000
-        const visibleEvents = events.filter((event) => !currentFallenUserIds.has(event.userId))
+        const visibleEvents = excludeCurrentFallenFactionEvents(events, currentFallenUserIds)
         const orderedEvents = visibleEvents.sort((a, b) =>
           Date.parse(b.occurredAt) - Date.parse(a.occurredAt) || a.id.localeCompare(b.id)
         ).slice(0, 500)
