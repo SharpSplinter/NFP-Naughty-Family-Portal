@@ -384,3 +384,13 @@ export function rankWeeklyMembers(
     return rankA - rankB || a.name.localeCompare(b.name)
   }).map((member) => ({ ...member, rank: ranks.get(member.userId) ?? null }))
 }
+
+/** Keep every reported member while presenting ranked rows from #1 downward. */
+export function sortRankedWeeklyMembers<T extends { rank: number | null; name: string }>(members: T[]): T[] {
+  return members.slice().sort((left, right) => {
+    if (left.rank === null && right.rank === null) return left.name.localeCompare(right.name)
+    if (left.rank === null) return 1
+    if (right.rank === null) return -1
+    return left.rank - right.rank || left.name.localeCompare(right.name)
+  })
+}
