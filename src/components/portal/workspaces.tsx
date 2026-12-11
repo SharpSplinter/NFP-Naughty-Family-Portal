@@ -1,4 +1,1864 @@
-hip observations and this member's sampled changes.</p></div>
+import { useEffect, useRef, useState } from "react"
+import { ActionButton, DataTableFrame, EmptyState, WorkspaceHeader, WorkspaceTabs } from "./ui-primitives"
+import { calculateHalloweenBoosterCooldown, calculateHalloweenDashboardBoostersReceived, calculateHalloweenDashboardBoostersUsed, calculateHalloweenEffectiveProcRate, calculateHalloweenRevitalizeProcRate, calculateHalloweenTreatMultiplierEligibleAwards, type HalloweenEventMetrics } from "../../lib/halloween/metrics"
+import type { HalloweenExchangeMarketValue } from "../../lib/halloween/market-value"
+import { filterAndSortWeeklyMembers, type WeeklyLeaderboardDirection, type WeeklyLeaderboardParticipationFilter, type WeeklyLeaderboardSortKey, type WeeklyLeaderboardStatusFilter } from "../../lib/faction-performance/leaderboard"
+import { isFallenFactionStatus } from "../../lib/faction-performance/activity"
+
+type SavedCompanySummary = {
+  company_id: string
+  company_name: string | null
+  company_type: string | null
+  fetched_at: string
+  key_last_four?: string | null
+  key_updated_at?: string | null
+  has_api_key?: boolean
+  uses_portal_key?: boolean
+  can_remove_key?: boolean
+}
+
+type HalloweenMemberEventWindow = {
+  configured: boolean
+  startMinuteOfDay: number | null
+  startTime: string | null
+  startAt: string | null
+  endAt: string | null
+  requiresConfirmation?: boolean
+  source?: string
+}
+
+type HalloweenLiveMember = {
+  playerId: string
+  playerName: string
+  eventWindowConfigured: boolean
+  startTime: string | null
+  eventStartAt: string | null
+  eventEndAt: string | null
+  currentTreats: number | null
+  totalTreats: number | null
+  upgradesUnlocked: number | null
+  upgrades: unknown[] | null
+  capturedAt: string | null
+  snapshotKind: string | null
+  sourceTimestamp: number | null
+  coverage: string
+}
+
+type HalloweenLivePayload = {
+  event: { eventYear: number; startAt: string; endAt: string; liveCollectionEnabled: number }
+  myWindow: HalloweenMemberEventWindow | null
+  leaderboard: HalloweenLiveMember[]
+  mySnapshot: HalloweenLiveMember | null
+}
+
+type HalloweenArchiveMember = {
+  playerId: string
+  playerName: string
+  eventWindowConfigured?: boolean
+  startTime?: string | null
+  keyConnected: boolean
+  collectionStatus: string
+  attackMetricsStatus?: string
+  attackOutcomesStatus?: string
+  pagesCollected: number
+  logsCollected: number
+  totalHits: number | null
+  lastCollectedAt: string | null
+  coverage: string
+  completedEventYears?: number[]
+  recordedEventYears?: number[]
+}
+
+type HalloweenArchivePayload = {
+  event: { eventYear: number; startAt: string; endAt: string } | null
+  events: Array<{ eventYear: number; startAt: string; endAt: string }>
+  eventYears: number[]
+  myWindow: HalloweenMemberEventWindow | null
+  leaderboard: HalloweenArchiveMember[]
+  myCollection: HalloweenArchiveMember | null
+  myEventMetrics: HalloweenEventMetrics | null
+  myExchangeMarketValue: HalloweenExchangeMarketValue | null
+  eventTotals: (HalloweenEventMetrics & { coveredMembers: number; revitalizeCoveredMembers: number; coveredMemberYears?: number; revitalizeCoveredMemberYears?: number }) | null
+  memberComparisons: Array<{
+    playerId: string
+    playerName: string
+    totalHits: number | null
+    coverage: string
+    attackMetricsStatus?: string
+    attackOutcomesStatus?: string
+    completedEventYears?: number[]
+    metrics: HalloweenEventMetrics | null
+  }>
+}
+
+const halloweenStartTimeOptions = Array.from({ length: 25 }, (_, index) => {
+  const totalMinutes = 10 * 60 + index * 15
+  return String(Math.floor(totalMinutes / 60)).padStart(2, "0") + ":" + String(totalMinutes % 60).padStart(2, "0")
+})
+
+const formatTctDateTime = (value: string) => new Intl.DateTimeFormat(undefined, {
+  timeZone: "UTC", dateStyle: "medium", timeStyle: "short", hour12: false,
+}).format(new Date(value))
+const formatHalloweenMarketMoney = (value: number) => "$" + Math.round(value).toLocaleString()
+const formatHalloweenMarketTimestamp = (value: number) => new Date(value * 1000).toLocaleString()
+
+type WorkspaceProps = {
+  playerName: string
+  playerId: string
+  isAdmin: boolean
+  loginKeySaved: boolean
+  companyKeySaved: boolean
+  companies: SavedCompanySummary[]
+  onNavigate: (path: string) => void
+  onSignOut: () => void
+}
+
+const workspaces = [
+  { path: "/faction", title: "Faction", description: "Members, activity and weekly rankings" },
+  { path: "/company", title: "Company", description: "Income, employees and rankings" },
+  { path: "/halloween", title: "Halloween", description: "Event standings and history" },
+  { path: "/christmas-town", title: "Christmas Town", description: "Your minigames, chests and rewards" },
+  { path: "/training-calculator", title: "Training", description: "Plan gym gains and energy use" },
+  { path: "/settings", title: "Settings", description: "API keys and privacy" },
+]
+
+export function PortalHome(props: WorkspaceProps) {
+  return (
+    <main className="portal-page">
+      <header className="portal-topbar">
+        <a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); props.onNavigate("/") }}>
+          <span className="portal-brand-mark">NF</span>
+          <span><strong>Naughty Family</strong></span>
+        </a>
+        <div className="portal-user">
+          <span className="portal-user-name">{props.playerName || "Faction member"}</span>
+          <button type="button" onClick={props.onSignOut}>Sign out</button>
+        </div>
+      </header>
+
+      <section className="portal-hero">
+        <h1>{props.playerName ? `Welcome back, ${props.playerName}` : "Welcome back"}</h1>
+        <p className="portal-status">
+          <span>Torn ID {props.playerId || "—"}</span>
+          <span><i className={props.loginKeySaved ? "is-connected" : ""} />Login key {props.loginKeySaved ? "connected" : "not saved"}</span>
+          <span>Company keys {props.companies.length || (props.companyKeySaved ? 1 : 0)}</span>
+          <button type="button" className="portal-inline-link" onClick={() => props.onNavigate("/settings")}>Manage account</button>
+        </p>
+      </section>
+
+      <nav className="portal-workspaces" aria-label="Workspaces">
+        <ul className="portal-list">
+          {workspaces.map((workspace) => (
+            <li key={workspace.path}>
+              <a href={workspace.path} onClick={(event) => { event.preventDefault(); props.onNavigate(workspace.path) }}>
+                <strong>{workspace.title}</strong>
+                <span>{workspace.description}</span>
+              </a>
+            </li>
+          ))}
+          {props.isAdmin && (
+            <li>
+              <a href="/admin" className="portal-card-admin" onClick={(event) => { event.preventDefault(); props.onNavigate("/admin") }}>
+                <strong>Administration</strong>
+                <span>Faction setup and integrations</span>
+              </a>
+            </li>
+          )}
+        </ul>
+      </nav>
+    </main>
+  )
+}
+
+type FactionDirectorSummary = {
+  playerId: string
+  directorName: string
+  companyId: string
+  companyName: string
+  companyType: string | null
+  companyTypeId: number | string | null
+  starRating: number | null
+  dailyIncome: number | null
+  weeklyIncome: number | null
+  fetchedAt: string
+}
+
+type FactionDirectoryPayload = {
+  directors: FactionDirectorSummary[]
+  weeklyStarCounts: Array<{ starRating: number; companyCount: number }>
+  weeklyStarCountsCapturedAt: string
+  generatedAt: string
+  source: string
+}
+
+type FactionDirectorHistory = {
+  director: FactionDirectorSummary
+  history: Array<{ day: string; dailyIncome: number | null; weeklyIncome: number | null; dailyProfit: number | null; stockQuantity: number | null; stock: unknown }>
+  stockHistoryAvailable: boolean
+}
+
+type FactionMemberSummary = {
+  playerId: string
+  playerName: string
+  membershipVerifiedAt: string | null
+  companyName: string | null
+  companyType: string | null
+  companyTypeId: number | string | null
+}
+
+type FactionWorkspaceProps = Pick<WorkspaceProps, "playerName" | "onNavigate"> & { apiBase: string; sessionToken: string }
+
+type FactionStatsPayload = {
+  factionId: string
+  generatedAt: string
+  snapshot: { runId: string; capturedAt: string; scheduledAt: string; status: string; returnedStatCount: number } | null
+  stats: Array<{ name: string; value: number }>
+  missingStatNames: string[]
+  unexpectedStatNames: string[]
+  collection: { lastSuccessAt: string | null; lastRunId: string | null; lastError: string | null; updatedAt: string } | null
+}
+
+type FactionWeeklyMetric =
+  | "xantaken" | "lsdtaken" | "drugsused" | "overdosed" | "alcoholused" | "boostersused"
+  | "energydrinkused" | "refills" | "statenhancersused" | "networth" | "cantaken"
+  | "exttaken" | "kettaken" | "opitaken" | "shrtaken" | "spetaken" | "pcptaken" | "victaken"
+type FactionWeeklyRankingMetric = FactionWeeklyMetric | "gymEnergy" | "battleStatsGained" | "battleStatsChangePercent"
+
+type FactionWeeklyBattleStats = {
+  battleStatsGained: number | null
+  battleStatsChangePercent: number | null
+  startingBattleStatsTotal: number | null
+  endingBattleStatsTotal: number | null
+  battleStatsBaselineCapturedAt: string | null
+  battleStatsEndingCapturedAt: string | null
+  battleStatsBaselineTimestamp: number | null
+  battleStatsEndingTimestamp: number | null
+  battleStatsStatus: "complete" | "partial" | "waiting_for_baseline" | "waiting_for_update" | "stale" | "anomaly"
+  battleStatsFreshness: "fresh" | "stale" | "unknown" | "future"
+  battleStatsAnomaly: boolean
+}
+
+type FactionWeeklyMember = {
+  userId: string
+  name: string
+  position: string | null
+  level: number | null
+  participation: "full_week" | "partial_week" | "unknown"
+  status: "complete" | "partial" | "incomplete" | "waiting_for_baseline" | "waiting_for_update" | "anomaly"
+  metrics: Record<FactionWeeklyMetric, number | null>
+  startingMetrics: Record<FactionWeeklyMetric, number | null>
+  endingMetrics: Record<FactionWeeklyMetric, number | null>
+  startingGymEnergy: number | null
+  endingGymEnergy: number | null
+  startingNetworth: number | null
+  endingNetworth: number | null
+  gymEnergy: number | null
+  battleStats: FactionWeeklyBattleStats
+  knownMetricCount: number
+  anomalyMetrics: FactionWeeklyRankingMetric[]
+  rank: number | null
+  baselineCapturedAt: string | null
+  endingCapturedAt: string | null
+  baselineSnapshotId: number | string | null
+  endingSnapshotId: number | string | null
+  endingIsBoundary: boolean
+  gymEnergyBaselineCapturedAt: string | null
+  gymEnergyEndingCapturedAt: string | null
+  gymEnergyEndingIsBoundary: boolean
+}
+
+type FactionWeeklyHistoryOption = {
+  weekStartAt: string
+  weekEndAt: string
+  status: "complete" | "partial"
+  memberCount: number
+  completeMemberCount: number
+  finalizedAt: string
+}
+type FactionWeeklyHistoryMember = FactionWeeklyMember & {
+  endingIsBoundary: boolean
+  comparison: {
+    previousValue: number | null
+    weeklyChange: number | null
+    previousRank: number | null
+    rankMovement: number | null
+  }
+}
+type FactionWeeklyHistoryPayload = {
+  report: { weekStartAt: string; weekEndAt: string; status: string; memberCount: number; completeMemberCount: number; finalizedAt: string }
+  comparedReport: { weekStartAt: string; weekEndAt: string; status: string; finalizedAt: string } | null
+  selectedMetric: FactionWeeklyRankingMetric
+  members: FactionWeeklyHistoryMember[]
+}
+
+type FactionWeeklyPayload = {
+  generatedAt: string
+  week: { startAt: string; endAt: string; secondsRemaining: number; generatedAt: string; transition?: boolean }
+  boundary: {
+    statsStatus: string
+    gymEnergyStatus: string
+    statsCompletedAt: string | null
+    gymEnergyCompletedAt: string | null
+    statsCapturedAt: string | null
+    gymEnergyCapturedAt: string | null
+    statsTimingDeviationSeconds: number | null
+    gymEnergyTimingDeviationSeconds: number | null
+    statsLate: boolean | null
+    gymEnergyLate: boolean | null
+  }
+  selectedMetric: FactionWeeklyRankingMetric
+  summary: Record<FactionWeeklyMetric, { total: number; knownMembers: number }> & {
+    gymEnergy: { total: number; knownMembers: number }
+    battleStatsGained: { total: number; knownMembers: number }
+    battleStatsChangePercent: { average: number | null; knownMembers: number }
+  }
+  tornStatsCollection: {
+    status: "not_configured" | "awaiting_first_snapshot" | "available"
+    lastCapturedAt: string | null
+    memberCount: number | null
+    battleStatsMemberCount: number | null
+    freshBattleStatsMemberCount: number | null
+    personalStatsFallbackCount: number | null
+    missingPersonalStatsCount: number | null
+  }
+  completeMembers: number
+  totalMembers: number
+  members: FactionWeeklyMember[]
+}
+
+const factionWeeklyMetricOptions: Array<{ value: FactionWeeklyRankingMetric; label: string }> = [
+  { value: "xantaken", label: "Xanax used" },
+  { value: "lsdtaken", label: "LSD used" },
+  { value: "alcoholused", label: "Alcohol consumed" },
+  { value: "boostersused", label: "Boosters used" },
+  { value: "energydrinkused", label: "Energy drinks" },
+  { value: "refills", label: "Energy refills" },
+  { value: "drugsused", label: "Total drugs used" },
+  { value: "overdosed", label: "Overdoses" },
+  { value: "statenhancersused", label: "Stat enhancers" },
+  { value: "networth", label: "Networth change" },
+  { value: "battleStatsGained", label: "Battle Stats Gained" },
+  { value: "battleStatsChangePercent", label: "% Battle Stat Change" },
+  { value: "cantaken", label: "Cannabis" },
+  { value: "exttaken", label: "Ecstasy" },
+  { value: "kettaken", label: "Ketamine" },
+  { value: "opitaken", label: "Opium" },
+  { value: "shrtaken", label: "Shrooms" },
+  { value: "spetaken", label: "Speed" },
+  { value: "pcptaken", label: "PCP" },
+  { value: "victaken", label: "Vicodin" },
+  { value: "gymEnergy", label: "Gym energy" },
+]
+
+
+type FactionReferenceCategory = "CORE" | "COMBAT" | "PHARMA" | "TRAVEL/CRIME/OTHER" | "RW"
+const factionReferenceCategoryLabels: Record<FactionReferenceCategory, string> = { CORE: "Core", COMBAT: "Combat", PHARMA: "Pharma", "TRAVEL/CRIME/OTHER": "Travel, crime and other", RW: "Ranked wars" }
+type FactionReferenceMetric = {
+  id: string
+  label: string
+  source: "battleTotal" | "battlePercent" | "weekly" | "networthPercent" | "personal"
+  weeklyKey?: string
+  aliases?: string[]
+  format?: "number" | "percent" | "hours" | "days" | "money"
+}
+type FactionReferenceWeeklyMember = {
+  userId: string
+  name: string
+  position?: string | null
+  metrics?: Record<string, number | null>
+  previousRanks?: Record<string, number | null>
+  startingNetworth?: number | null
+  endingNetworth?: number | null
+  networth?: number | null
+}
+type FactionReferenceBattleMember = {
+  userId: string
+  name: string
+  position?: string | null
+  gained?: { total: number } | null
+  percentageGained: number | null
+  personalStats?: Array<{ label: string; startingAmount: number | null; endingAmount: number | null; weeklyChange: number | null; previousWeeklyChange: number | null; startingDifference: number | null; endingDifference: number | null }>
+  source?: { startingCollectionStatus?: string; endingCollectionStatus?: string; startingPersonalStatsFresh?: boolean; endingPersonalStatsFresh?: boolean }
+}
+type FactionReferenceRankedWar = {
+  userId: string
+  name: string
+  level: number | null
+  hitsLast5: number
+  hitsLast10: number
+  hitsLast5KnownWars: number
+  hitsLast10KnownWars: number
+  hitsByWar: Record<string, number | null>
+}
+type FactionReferenceWarColumn = { warId: string; label: string; startedAt: number | null; endedAt: number | null; opponentFactionName: string | null }
+type FactionReferenceWeeklyPayload = {
+  week: { startAt: string; endAt: string; generatedAt?: string }
+  totalMembers: number
+  members: FactionReferenceWeeklyMember[]
+}
+type FactionReferenceBattlePayload = {
+  summary?: { memberCount?: number; completeBattleStatsMembers?: number; staleSpyMembers?: number; unknownSpyFreshnessMembers?: number; stalePersonalStatsMembers?: number; battleStatsCoverage?: number; personalStatLabels?: Array<{ label: string; knownMembers: number }> }
+  members: FactionReferenceBattleMember[]
+  rankings?: {
+    totalGained?: Array<{ userId: string; previousRank: number | null }>
+    percentageGained?: Array<{ userId: string; previousRank: number | null }>
+  }
+}
+type FactionReferenceWarPayload = {
+  generatedAt: string
+  wars: FactionReferenceWarColumn[]
+  members: FactionReferenceRankedWar[]
+  summary?: { memberCount?: number; warCount?: number; requestedWarCount?: number; failedWarIds?: string[]; status?: string }
+  cache?: { status?: string; capturedAt?: string | null; warning?: string }
+}
+
+const factionReferenceCategories: Record<Exclude<FactionReferenceCategory, "RW">, FactionReferenceMetric[]> = {
+  CORE: [
+    { id: "battleTotal", label: "Battle stats gained", source: "battleTotal", format: "number" },
+    { id: "battlePercent", label: "Battle stats change (%)", source: "battlePercent", format: "percent" },
+    { id: "networth", label: "Networth gained", source: "weekly", weeklyKey: "networth", format: "money" },
+    { id: "networthPercent", label: "Networth change (%)", source: "networthPercent", format: "percent" },
+    { id: "activityHours", label: "Hours active", source: "personal", aliases: ["activityhrs", "activityhours", "hoursofactivity", "hoursactive", "activitytime"], format: "hours" },
+    { id: "activeDays", label: "Active day streak", source: "personal", aliases: ["activedaysstreak", "consecutivedaysactive", "activedays"], format: "days" },
+  ],
+  COMBAT: [
+    { id: "attacksWon", label: "Attacks won", source: "personal", aliases: ["attackswon", "attacksvictories"] },
+    { id: "defendsWon", label: "Defends won", source: "personal", aliases: ["defendswon", "defenceswon", "defenseswon", "defends"] },
+    { id: "respectGained", label: "Respect gained", source: "personal", aliases: ["respectgained", "respectearned", "respectforfaction", "attacksrespect"] },
+    { id: "rankedWarHits", label: "Ranked war hits", source: "personal", aliases: ["rankedwarhits", "rankedwarattacks", "rankedhits"] },
+    { id: "mugged", label: "Mugs", source: "personal", aliases: ["attacksmug", "mugged", "mugs", "muggings"] },
+  ],
+  PHARMA: [
+    { id: "xanax", label: "Xanax", source: "weekly", weeklyKey: "xantaken" },
+    { id: "lsd", label: "LSD", source: "weekly", weeklyKey: "lsdtaken" },
+    { id: "overdoses", label: "Overdoses", source: "weekly", weeklyKey: "overdosed" },
+    { id: "alcohol", label: "Alcohol", source: "weekly", weeklyKey: "alcoholused" },
+    { id: "boosters", label: "Boosters", source: "weekly", weeklyKey: "boostersused" },
+    { id: "ecans", label: "Energy cans", source: "weekly", weeklyKey: "energydrinkused" },
+    { id: "statEnhancers", label: "Stat enhancers", source: "weekly", weeklyKey: "statenhancersused" },
+  ],
+  "TRAVEL/CRIME/OTHER": [
+    { id: "travelHours", label: "Hours travelled", source: "personal", aliases: ["traveltime", "traveltimehours", "travelhours", "hourswhiletraveling"], format: "hours" },
+    { id: "bloodBags", label: "Blood bags", source: "personal", aliases: ["bloodbags", "bloodbagsused", "bloodbagssent"] },
+    { id: "crimes", label: "Crimes", source: "personal", aliases: ["criminaloffences", "crimes", "totalcrimes"] },
+    { id: "ocs", label: "Organized crimes", source: "personal", aliases: ["organisedcrimes", "organizedcrimes", "organisedcrimescompleted", "ocsuccess", "organisedcrimesuccess"] },
+    { id: "busts", label: "Busts", source: "personal", aliases: ["busts", "membersbusted", "bustssuccessful"] },
+    { id: "racesWon", label: "Races won", source: "personal", aliases: ["raceswon", "racewins", "racesvictories"] },
+  ],
+}
+
+function factionReferenceNormalize(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "")
+}
+
+function FactionReferenceRankings({ playerName, onNavigate, apiBase, sessionToken }: FactionWorkspaceProps) {
+  const [category, setCategory] = useState<FactionReferenceCategory>("CORE")
+  const [weekly, setWeekly] = useState<FactionReferenceWeeklyPayload | null>(null)
+  const [battle, setBattle] = useState<FactionReferenceBattlePayload | null>(null)
+  const [rw, setRw] = useState<FactionReferenceWarPayload | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [refreshBusy, setRefreshBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [battleError, setBattleError] = useState("")
+  const [rwError, setRwError] = useState("")
+  const [search, setSearch] = useState("")
+  const [showDetailed, setShowDetailed] = useState(false)
+
+  const load = async (forceRefresh = false) => {
+    setBusy(true)
+    setError("")
+    setBattleError("")
+    setRwError("")
+    const headers = { Authorization: "Bearer " + sessionToken }
+    const request = async <T,>(path: string): Promise<T> => {
+      const response = await fetch(apiBase + path, { headers, cache: forceRefresh ? "no-store" : "default" })
+      const result = await response.json() as { error?: string } & T
+      if (!response.ok) throw new Error(result.error || "Could not load faction rankings.")
+      return result
+    }
+    const results = await Promise.allSettled([
+      request<FactionReferenceWeeklyPayload>("/api/faction/weekly-rankings"),
+      request<FactionReferenceBattlePayload>("/api/faction/weekly-battle-stats"),
+      request<FactionReferenceWarPayload>("/api/faction/rw-rankings" + (forceRefresh ? "?refresh=1" : "")),
+    ])
+    if (results[0].status === "fulfilled") setWeekly(results[0].value)
+    else {
+      setWeekly(null)
+      setError(results[0].reason instanceof Error ? results[0].reason.message : "Weekly member statistics are unavailable.")
+    }
+    if (results[1].status === "fulfilled") setBattle(results[1].value)
+    else {
+      setBattle(null)
+      setBattleError(results[1].reason instanceof Error ? results[1].reason.message : "TornStats battle-stat collection is not available yet.")
+    }
+    if (results[2].status === "fulfilled") setRw(results[2].value)
+    else {
+      setRw(null)
+      setRwError(results[2].reason instanceof Error ? results[2].reason.message : "Ranked War history is not available.")
+    }
+    setBusy(false)
+  }
+
+  useEffect(() => { void load() }, [apiBase, sessionToken])
+
+  const formatUtc = (value?: string | null) => value
+    ? new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value)) + " UTC"
+    : "—"
+  const formatValue = (value: number | null, format: FactionReferenceMetric["format"]) => {
+    if (value === null || !Number.isFinite(value)) return "—"
+    if (format === "percent") return value.toFixed(2) + "%"
+    if (format === "hours") return value.toFixed(1) + "h"
+    if (format === "days") return value.toFixed(0) + "d"
+    if (format === "money") return (value < 0 ? "−$" : "$") + Math.round(Math.abs(value)).toLocaleString()
+    return Math.round(value).toLocaleString()
+  }
+
+  const weeklyMembers = weekly?.members ?? []
+  const battleMembers = battle?.members ?? []
+  const battleRanks = battle?.rankings
+  const mergedMembers = new Map<string, {
+    userId: string
+    name: string
+    position: string | null
+    weekly?: FactionReferenceWeeklyMember
+    battle?: FactionReferenceBattleMember
+  }>()
+  for (const member of weeklyMembers) mergedMembers.set(member.userId, {
+    userId: member.userId, name: member.name || "Unknown member", position: member.position ?? null, weekly: member,
+  })
+  for (const member of battleMembers) {
+    const current = mergedMembers.get(member.userId)
+    mergedMembers.set(member.userId, {
+      userId: member.userId,
+      name: member.name || current?.name || "Unknown member",
+      position: member.position ?? current?.position ?? null,
+      weekly: current?.weekly,
+      battle: member,
+    })
+  }
+  const allMembers = Array.from(mergedMembers.values())
+  const metricValue = (member: typeof allMembers[number], metric: FactionReferenceMetric): number | null => {
+    if (metric.source === "battleTotal") return member.battle?.gained?.total ?? null
+    if (metric.source === "battlePercent") return member.battle?.percentageGained ?? null
+    if (metric.source === "weekly") {
+      const value = metric.weeklyKey ? member.weekly?.metrics?.[metric.weeklyKey] : null
+      if (typeof value === "number" && Number.isFinite(value)) return value
+      return null
+    }
+    if (metric.source === "networthPercent") {
+      const start = member.weekly?.startingNetworth
+      const change = member.weekly?.metrics?.networth
+      return typeof start === "number" && start > 0 && typeof change === "number" ? change / start * 100 : null
+    }
+    const wanted = new Set((metric.aliases ?? []).map(factionReferenceNormalize))
+    const found = (member.battle?.personalStats ?? []).find(stat => wanted.has(factionReferenceNormalize(stat.label)))
+    return found?.weeklyChange ?? null
+  }
+
+  const rankRows = (metric: FactionReferenceMetric) => {
+    const measured = allMembers.map(member => ({ ...member, value: metricValue(member, metric) }))
+    const known = measured.filter(row => row.value !== null)
+      .sort((a, b) => Number(b.value) - Number(a.value) || a.name.localeCompare(b.name))
+    const rankMap = new Map<string, number>()
+    let previousValue: number | null = null
+    let previousRank = 0
+    known.forEach((row, index) => {
+      const value = Number(row.value)
+      const rank = previousValue === value ? previousRank : index + 1
+      rankMap.set(row.userId, rank)
+      previousValue = value
+      previousRank = rank
+    })
+    const previousRanks = metric.source === "battleTotal"
+      ? battleRanks?.totalGained
+      : metric.source === "battlePercent" ? battleRanks?.percentageGained : null
+    const previousMap = new Map((previousRanks ?? []).map(row => [row.userId, row.previousRank]))
+    if (metric.source === "personal") {
+      const previousValues = allMembers.map(member => {
+        const wanted = new Set((metric.aliases ?? []).map(factionReferenceNormalize))
+        const found = (member.battle?.personalStats ?? []).find(stat => wanted.has(factionReferenceNormalize(stat.label)))
+        return { userId: member.userId, value: found?.previousWeeklyChange ?? null, name: member.name }
+      }).filter(row => row.value !== null)
+        .sort((a, b) => Number(b.value) - Number(a.value) || a.name.localeCompare(b.name))
+      let previousValue: number | null = null
+      let previousRank = 0
+      previousValues.forEach((row, index) => {
+        const value = Number(row.value)
+        const rank = previousValue === value ? previousRank : index + 1
+        previousMap.set(row.userId, rank)
+        previousValue = value
+        previousRank = rank
+      })
+    } else if (metric.source === "weekly" && metric.weeklyKey) {
+      for (const member of allMembers) previousMap.set(member.userId, member.weekly?.previousRanks?.[metric.weeklyKey] ?? null)
+    } else if (metric.source === "networthPercent") {
+      for (const member of allMembers) previousMap.set(member.userId, member.weekly?.previousRanks?.networthPercent ?? null)
+    }
+    const filtered = measured.filter(row => !search.trim() ||
+      row.name.toLowerCase().includes(search.trim().toLowerCase()) || row.userId.includes(search.trim()))
+    return filtered.sort((a, b) => {
+      const rankA = rankMap.get(a.userId), rankB = rankMap.get(b.userId)
+      if (rankA === undefined && rankB === undefined) return a.name.localeCompare(b.name)
+      if (rankA === undefined) return 1
+      if (rankB === undefined) return -1
+      return rankA - rankB
+    }).map(row => ({
+      ...row,
+      rank: rankMap.get(row.userId) ?? null,
+      previousRank: previousMap.get(row.userId) ?? null,
+    }))
+  }
+
+  const currentRows = category === "RW" ? [] : factionReferenceCategories[category].map(metric => ({
+    metric,
+    rows: rankRows(metric),
+    known: allMembers.filter(member => metricValue(member, metric) !== null).length,
+  }))
+  const periodLabel = weekly ? formatUtc(weekly.week.startAt) + " to " + formatUtc(weekly.week.endAt) : "This week"
+  const coverage = battle?.summary?.completeBattleStatsMembers ?? 0
+  const coverageTotal = battle?.summary?.memberCount ?? weekly?.totalMembers ?? 0
+
+  if (showDetailed) return <div className="faction-reference-detailed"><button type="button" className="faction-reference-back" onClick={() => setShowDetailed(false)}>← Back to reference rankings</button><FactionWeeklyRankings {...{ playerName, onNavigate, apiBase, sessionToken }} /></div>
+
+  return (
+    <main className="module-page faction-module faction-reference-module">
+      <section className="module-heading faction-reference-heading">
+        <h1>Weekly rankings</h1>
+        <p>Resets every Sunday at 7:10 PM EST.</p>
+      </section>
+      <section className="faction-reference-toolbar">
+        <div className="faction-reference-period">
+          <strong>{periodLabel}</strong>
+          {!weekly && <span>Waiting for this week's data</span>}
+        </div>
+        <div className="faction-reference-actions">
+          <button type="button" onClick={() => setShowDetailed(true)}>Detailed analysis</button>
+          <button type="button" onClick={() => { setRefreshBusy(true); void load(true).finally(() => setRefreshBusy(false)) }} disabled={busy || refreshBusy}>{busy || refreshBusy ? "Refreshing…" : "Refresh"}</button>
+        </div>
+      </section>
+      <section className="faction-reference-status">
+        <span>Members<strong>{weekly?.totalMembers ?? battle?.summary?.memberCount ?? "—"}</strong></span>
+        <span>Battle stats known<strong>{coverageTotal ? coverage + " / " + coverageTotal : "—"}</strong></span>
+        <span>Stale spy sources<strong>{battle?.summary?.staleSpyMembers ?? "—"}</strong></span>
+        <span>Stale personal data<strong>{battle?.summary?.stalePersonalStatsMembers ?? "—"}</strong></span>
+        <span>Ranked wars<strong>{rw?.summary?.warCount ?? rw?.wars?.length ?? "—"}</strong></span>
+        <span>Updated<strong>{weekly ? formatUtc(weekly.week.generatedAt) : "—"}</strong></span>
+      </section>
+      {error && <p className="faction-reference-error" role="alert">{error}</p>}
+      <nav className="faction-reference-tabs" aria-label="Faction weekly ranking categories">
+        {(["CORE", "COMBAT", "PHARMA", "TRAVEL/CRIME/OTHER", "RW"] as FactionReferenceCategory[]).map(item => (
+          <button type="button" key={item} className={category === item ? "active" : ""} onClick={() => setCategory(item)}>{factionReferenceCategoryLabels[item]}</button>
+        ))}
+      </nav>
+      {category === "RW" ? (
+        <section className="faction-reference-rw">
+          <div className="faction-reference-category-heading">
+            <div><h2>Ranked war hits</h2><p>Hits per member across the last 20 wars.</p></div>
+            <span>{rw?.summary?.status === "partial" ? "Partial history" : rw ? "History cached" : "Awaiting data"}</span>
+          </div>
+          {rwError && <p className="faction-reference-error" role="alert">{rwError}</p>}
+          {rw?.cache?.warning && <p className="faction-reference-warning">{rw.cache.warning}</p>}
+          {rw && rw.members.length ? (
+            <div className="faction-reference-table-wrap faction-reference-rw-wrap">
+              <table className="faction-reference-table faction-reference-rw-table">
+                <thead><tr>
+                  <th>Member ID</th><th>Name</th><th>Last 5</th><th>Last 10</th>
+                  {rw.wars.map(war => <th key={war.warId} title={war.label}>{war.warId}</th>)}
+                </tr></thead>
+                <tbody>{rw.members.filter(member => !search.trim() || member.name.toLowerCase().includes(search.trim().toLowerCase()) || member.userId.includes(search.trim())).map(member => (
+                  <tr key={member.userId}>
+                    <td>{member.userId}</td>
+                    <td><a href={"https://www.torn.com/profiles.php?XID=" + encodeURIComponent(member.userId)} target="_blank" rel="noreferrer">{member.name}</a></td>
+                    <td className="faction-reference-number">{member.hitsLast5} <small>({member.hitsLast5KnownWars}/5)</small></td>
+                    <td className="faction-reference-number">{member.hitsLast10} <small>({member.hitsLast10KnownWars}/10)</small></td>
+                    {rw.wars.map(war => <td key={war.warId} className="faction-reference-number">{member.hitsByWar[war.warId] === null ? "—" : member.hitsByWar[war.warId]}</td>)}
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : <div className="faction-reference-empty">{busy ? "Loading Ranked War history…" : "No Ranked War data has been collected yet."}</div>}
+        </section>
+      ) : (
+        <section className="faction-reference-leaderboards">
+          <div className="faction-reference-category-heading">
+            <div><h2>{factionReferenceCategoryLabels[category]}</h2></div>
+            <details className="fine-print"><summary>About these numbers</summary><p>Ranked by change since the weekly reset. Networth can shift with faction vault deposits or withdrawals. Stale or missing data is left unranked.</p></details>
+          </div>
+          {battleError && <p className="faction-reference-warning">TornStats is not ready: {battleError} Battle stats stay unavailable until the faction Donor Key is set in Organization → API Connections.</p>}
+          <label className="faction-reference-search"><span className="visually-hidden">Search members</span><input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search by name or Torn ID" /></label>
+          {currentRows.map(({ metric, rows, known }, index) => (
+            <details className="faction-reference-board" key={metric.id} open={index === 0}>
+              <summary><strong>{metric.label}</strong><span className="faction-reference-board-coverage">{known} of {allMembers.length} known</span></summary>
+              <div className="faction-reference-table-wrap">
+                <table className="faction-reference-table">
+                  <thead><tr><th>#</th><th>Last week</th><th>Member</th><th className="faction-reference-number">Change</th></tr></thead>
+                  <tbody>{rows.map(row => (
+                    <tr key={row.userId} className={row.userId === "0" ? "faction-reference-self" : ""}>
+                      <td className="faction-reference-rank">{row.rank ?? "—"}</td>
+                      <td>{row.previousRank ?? "—"}</td>
+                      <td><a href={"https://www.torn.com/profiles.php?XID=" + encodeURIComponent(row.userId)} target="_blank" rel="noreferrer">{row.name}</a></td>
+                      <td className="faction-reference-number">{formatValue(row.value, metric.format)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+                {!known && <p className="faction-reference-board-note">No data for this week yet.</p>}
+              </div>
+            </details>
+          ))}
+        </section>
+      )}
+      <footer className="module-footer"><span>{busy ? "Collecting…" : "Read-only report"}</span></footer>
+    </main>
+  )
+}
+
+export function FactionWorkspacePlaceholder(props: FactionWorkspaceProps) {
+  const [tab, setTab] = useState<"weekly" | "live" | "activity" | "stats" | "directory">("weekly")
+  return (
+    <div className="faction-workspace-switcher">
+      <WorkspaceHeader brandSubtitle="FACTION WORKSPACE" onNavigate={props.onNavigate} />
+      <WorkspaceTabs
+        ariaLabel="Faction dashboard sections"
+        className="faction-workspace-tabs"
+        items={[
+          { key: "weekly", label: "Weekly rankings" },
+          { key: "live", label: "Live member status" },
+          { key: "activity", label: "Faction activity" },
+          { key: "stats", label: "Faction totals" },
+          { key: "directory", label: "Company directory" },
+        ]}
+        activeKey={tab}
+        onChange={key => setTab(key as typeof tab)}
+      />
+      {tab === "weekly" ? <FactionReferenceRankings {...props} /> : tab === "live" ? <FactionLiveStatus {...props} /> : tab === "activity" ? <FactionActivityFeed {...props} /> : tab === "stats" ? <FactionStatsOverview {...props} /> : <FactionCompanyDirectory {...props} />}
+    </div>
+  )
+}
+
+const factionStatsLabels: Record<string, string> = {
+  "medicalitemsused": "Medical items used",
+  "criminaloffences": "Criminal offences",
+  "organisedcrimerespect": "Organised crime respect",
+  "organisedcrimemoney": "Organised crime money",
+  "organisedcrimesuccess": "Organised crimes succeeded",
+  "organisedcrimefail": "Organised crimes failed",
+  "attackswon": "Attacks won",
+  "attackslost": "Attacks lost",
+  "attacksleave": "Attacks left",
+  "attacksmug": "Attacks mugged",
+  "attackshosp": "Attacks hospitalized",
+  "bestchain": "Best chain",
+  "busts": "Busts",
+  "revives": "Revives",
+  "jails": "Times jailed",
+  "hosps": "Times hospitalized",
+  "medicalitemrecovery": "Medical item recovery",
+  "medicalcooldownused": "Medical cooldown used",
+  "candyused": "Candy used",
+  "alcoholused": "Alcohol consumed",
+  "energydrinkused": "Energy drinks used",
+  "drugsused": "Drugs used",
+  "drugoverdoses": "Drug overdoses",
+  "rehabs": "Rehabs",
+  "caymaninterest": "Cayman interest",
+  "traveltimes": "Travel trips",
+  "traveltime": "Time spent travelling",
+  "hunting": "Hunting",
+  "attacksdamagehits": "Attack damage hits",
+  "attacksdamage": "Attack damage",
+  "hosptimegiven": "Hospital time given",
+  "hosptimereceived": "Hospital time received",
+  "attacksdamaging": "Damaging attacks",
+  "attacksrunaway": "Attacks escaped",
+  "highestterritories": "Highest territories held",
+  "territoryrespect": "Territory respect"
+}
+const factionStatsGroups = [
+  {
+    "title": "Combat & territory",
+    "names": [
+      "attackswon",
+      "attackslost",
+      "attacksleave",
+      "attacksmug",
+      "attackshosp",
+      "bestchain",
+      "attacksdamagehits",
+      "attacksdamage",
+      "attacksdamaging",
+      "attacksrunaway",
+      "highestterritories",
+      "territoryrespect"
+    ]
+  },
+  {
+    "title": "Crime & medical",
+    "names": [
+      "criminaloffences",
+      "organisedcrimerespect",
+      "organisedcrimemoney",
+      "organisedcrimesuccess",
+      "organisedcrimefail",
+      "busts",
+      "jails",
+      "hosps",
+      "revives",
+      "medicalitemsused",
+      "medicalitemrecovery",
+      "medicalcooldownused",
+      "rehabs",
+      "drugoverdoses"
+    ]
+  },
+  {
+    "title": "Training & consumables",
+    "names": [
+      "candyused",
+      "alcoholused",
+      "energydrinkused",
+      "drugsused"
+    ]
+  },
+  {
+    "title": "Travel & other",
+    "names": [
+      "caymaninterest",
+      "traveltimes",
+      "traveltime",
+      "hunting",
+      "hosptimegiven",
+      "hosptimereceived"
+    ]
+  }
+]
+
+function FactionStatsOverview({ onNavigate, apiBase, sessionToken }: FactionWorkspaceProps) {
+  const [payload, setPayload] = useState<FactionStatsPayload | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState("")
+
+  const load = async () => {
+    setBusy(true)
+    setError("")
+    try {
+      const response = await fetch(apiBase + "/api/faction/stats", {
+        headers: { Authorization: "Bearer " + sessionToken },
+      })
+      const result = await response.json() as { error?: string } & Partial<FactionStatsPayload>
+      if (!response.ok) throw new Error(result.error || "Could not load faction-wide totals.")
+      if (!Array.isArray(result.stats) || !Array.isArray(result.missingStatNames) || !Array.isArray(result.unexpectedStatNames)) {
+        throw new Error("The faction stats response is incomplete.")
+      }
+      setPayload(result as FactionStatsPayload)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load faction-wide totals.")
+      setPayload(null)
+    } finally { setBusy(false) }
+  }
+
+  useEffect(() => { void load() }, [apiBase, sessionToken])
+
+  const values = new Map((payload?.stats ?? []).map(stat => [stat.name, stat.value]))
+  // Older snapshots treated membersamount as a missing field; it is not a Torn /faction/stats counter.
+  const missingStatNames = (payload?.missingStatNames ?? []).filter(name => name !== "membersamount")
+  const number = (value: number | undefined) => value === undefined
+    ? "—"
+    : new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value)
+  const capturedAt = payload?.snapshot?.capturedAt
+    ? new Intl.DateTimeFormat(undefined, { timeZone: "UTC", dateStyle: "medium", timeStyle: "short" }).format(new Date(payload.snapshot.capturedAt)) + " UTC"
+    : "Awaiting first successful capture"
+
+  return (
+    <main className="module-page faction-module faction-stats-module">
+      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
+      <section className="module-heading"><h1>Lifetime totals</h1><p>Faction-wide counters from Torn.</p></section>
+      {error && <p className="settings-feedback error" role="alert">{error}</p>}
+      <section className="faction-stats-toolbar">
+        <div><small>FACTION STATS SNAPSHOT</small><strong className="faction-stats-captured-at">{capturedAt}</strong><span>{payload?.snapshot ? payload.snapshot.returnedStatCount + " recognized counters captured" : "No saved snapshot yet"}{missingStatNames.length ? " · " + missingStatNames.length + " fields not returned" : ""}</span></div>
+        <button type="button" onClick={() => void load()} disabled={busy}>{busy ? "Refreshing…" : "Refresh ↻"}</button>
+      </section>
+      {busy && !payload ? <p className="historical-key-muted">Loading the latest faction-wide totals…</p> : payload?.snapshot ? (
+        <>
+          {factionStatsGroups.map(group => (
+            <section className="halloween-panel faction-stats-group" key={group.title}>
+              <div className="faction-directory-heading"><div><div className="halloween-status"><i /> FACTION AGGREGATES</div><h2>{group.title}</h2><p>Latest successful capture. A dash means Torn did not return that field.</p></div></div>
+              <div className="faction-stats-grid">
+                {group.names.map(name => <article key={name}><small>{factionStatsLabels[name] || name}</small><strong>{number(values.get(name))}</strong></article>)}
+              </div>
+            </section>
+          ))}
+          {(missingStatNames.length > 0 || payload.unexpectedStatNames.length > 0) && (
+            <section className="historical-empty faction-stats-schema-note">
+              <strong>API field coverage</strong>
+              <span>{missingStatNames.length ? "Not included in this capture: " + missingStatNames.join(", ") + ". " : ""}{payload.unexpectedStatNames.length ? "New, unrecognized Torn fields: " + payload.unexpectedStatNames.join(", ") + "." : ""}</span>
+            </section>
+          )}
+        </>
+      ) : (
+        <section className="historical-empty"><strong>No faction totals have been captured yet.</strong><span>The scheduled faction collector saves a timestamped snapshot every 15 minutes. Totals will appear after its first successful run.</span></section>
+      )}
+      <footer className="module-footer"><span>{payload?.generatedAt ? "Read " + new Date(payload.generatedAt).toLocaleTimeString() : "Collection status unavailable"}</span></footer>
+    </main>
+  )
+}
+
+function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }: FactionWorkspaceProps) {
+  const [payload, setPayload] = useState<FactionWeeklyPayload | null>(null)
+  const [metric, setMetric] = useState<FactionWeeklyRankingMetric>("xantaken")
+  const [search, setSearch] = useState("")
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState("")
+  const [historyWeeks, setHistoryWeeks] = useState<FactionWeeklyHistoryOption[]>([])
+  const [historyWeekStart, setHistoryWeekStart] = useState("")
+  const [compareWeekStart, setCompareWeekStart] = useState("")
+  const [historyPayload, setHistoryPayload] = useState<FactionWeeklyHistoryPayload | null>(null)
+  const [historyBusy, setHistoryBusy] = useState(false)
+  const [historyError, setHistoryError] = useState("")
+  const [statusFilter, setStatusFilter] = useState<WeeklyLeaderboardStatusFilter>("all")
+  const [participationFilter, setParticipationFilter] = useState<WeeklyLeaderboardParticipationFilter>("all")
+  const [anomaliesOnly, setAnomaliesOnly] = useState(false)
+  const [sortBy, setSortBy] = useState<WeeklyLeaderboardSortKey>("rank")
+  const [sortDirection, setSortDirection] = useState<WeeklyLeaderboardDirection>("asc")
+  const [showUnrankedRows, setShowUnrankedRows] = useState(false)
+  const [selectedMember, setSelectedMember] = useState<{
+    member: FactionWeeklyMember | FactionWeeklyHistoryMember
+    weekStartAt: string
+    weekEndAt: string
+    archived: boolean
+  } | null>(null)
+
+  const load = async () => {
+    setBusy(true)
+    setError("")
+    try {
+      const response = await fetch(apiBase + "/api/faction/weekly-rankings?metric=" + encodeURIComponent(metric), {
+        headers: { Authorization: "Bearer " + sessionToken },
+      })
+      const result = await response.json() as { error?: string } & Partial<FactionWeeklyPayload>
+      if (!response.ok) throw new Error(result.error || "Could not load faction weekly rankings.")
+      if (!result.week || !Array.isArray(result.members) || !result.summary) throw new Error("The weekly ranking response is incomplete.")
+      setPayload(result as FactionWeeklyPayload)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load faction weekly rankings.")
+      setPayload(null)
+    } finally { setBusy(false) }
+  }
+
+  const loadHistoryWeeks = async () => {
+    try {
+      const response = await fetch(apiBase + "/api/faction/weekly-history", {
+        headers: { Authorization: "Bearer " + sessionToken },
+      })
+      const result = await response.json() as { error?: string; reports?: FactionWeeklyHistoryOption[] }
+      if (!response.ok || !Array.isArray(result.reports)) throw new Error(result.error || "Could not load completed weekly reports.")
+      setHistoryWeeks(result.reports)
+      setHistoryWeekStart(current => current || result.reports?.[0]?.weekStartAt || "")
+      setCompareWeekStart(current => current || result.reports?.[1]?.weekStartAt || "")
+    } catch (caught) {
+      setHistoryError(caught instanceof Error ? caught.message : "Could not load completed weekly reports.")
+    }
+  }
+
+  const loadHistoryComparison = async () => {
+    if (!historyWeekStart) return
+    setHistoryBusy(true)
+    setHistoryError("")
+    try {
+      const query = new URLSearchParams({ weekStart: historyWeekStart, metric })
+      if (compareWeekStart && compareWeekStart < historyWeekStart) query.set("compareTo", compareWeekStart)
+      const response = await fetch(apiBase + "/api/faction/weekly-history?" + query.toString(), {
+        headers: { Authorization: "Bearer " + sessionToken },
+      })
+      const result = await response.json() as { error?: string } & Partial<FactionWeeklyHistoryPayload>
+      if (!response.ok || !result.report || !Array.isArray(result.members)) {
+        throw new Error(result.error || "Could not load that completed weekly report.")
+      }
+      setHistoryPayload(result as FactionWeeklyHistoryPayload)
+    } catch (caught) {
+      setHistoryError(caught instanceof Error ? caught.message : "Could not load completed weekly comparison.")
+      setHistoryPayload(null)
+    } finally { setHistoryBusy(false) }
+  }
+
+  useEffect(() => { void load() }, [apiBase, sessionToken, metric])
+  useEffect(() => { void loadHistoryWeeks() }, [apiBase, sessionToken])
+
+  const filtered = filterAndSortWeeklyMembers(payload?.members || [], {
+    search,
+    status: statusFilter,
+    participation: participationFilter,
+    anomaliesOnly,
+    sortBy,
+    direction: sortDirection,
+    selectedMetric: metric,
+  })
+  const selectedMetricKnownMembers = !payload ? 0 : metric === "gymEnergy"
+    ? payload.summary.gymEnergy.knownMembers
+    : metric === "battleStatsGained"
+      ? payload.summary.battleStatsGained.knownMembers
+      : metric === "battleStatsChangePercent"
+        ? payload.summary.battleStatsChangePercent.knownMembers
+        : payload.summary[metric].knownMembers
+  const noKnownSelectedMetricData = Boolean(payload?.members.length && selectedMetricKnownMembers === 0)
+  const formatNumber = (value: number | null, selected: FactionWeeklyRankingMetric = metric) => {
+    if (value === null || !Number.isFinite(value)) return "—"
+    if (selected === "networth") return (value < 0 ? "−$" : "$") + Math.round(Math.abs(value)).toLocaleString()
+    if (selected === "battleStatsChangePercent") return value.toFixed(2) + "%"
+    return Math.round(value).toLocaleString()
+  }
+  const formatUtc = (value: string) => new Intl.DateTimeFormat(undefined, {
+    timeZone: "UTC", weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(new Date(value)) + " UTC"
+  const formatEst = (value: string) => new Intl.DateTimeFormat("en-US", {
+    timeZone: "Etc/GMT+5", weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+  }).format(new Date(value)) + " EST"
+  const remaining = (seconds: number) => {
+    const days = Math.floor(seconds / 86400)
+    const hours = Math.floor((seconds % 86400) / 3600)
+    const minutes = Math.floor((seconds % 3600) / 60)
+    return days ? days + "d " + hours + "h remaining" : hours + "h " + minutes + "m remaining"
+  }
+  const statusLabel = (value: FactionWeeklyMember["status"]) => ({
+    complete: "Complete", partial: "Partial data", incomplete: "Incomplete",
+    waiting_for_baseline: "Waiting for weekly baseline", waiting_for_update: "Waiting for next sample", anomaly: "Counter anomaly",
+  })[value]
+  const metricValue = (member: FactionWeeklyMember, key: FactionWeeklyRankingMetric): number | null => {
+    if (key === "gymEnergy") return member.gymEnergy
+    if (key === "battleStatsGained" || key === "battleStatsChangePercent") return member.battleStats[key]
+    return member.metrics[key]
+  }
+  const metricTotal = (key: FactionWeeklyMetric) => {
+    const aggregate = payload?.summary[key]
+    return !aggregate || aggregate.knownMembers === 0 ? "—" : formatNumber(aggregate.total, key)
+  }
+  const gymKnownMembers = payload?.summary.gymEnergy.knownMembers ?? 0
+  const gymEnergyTotal = gymKnownMembers
+    ? formatNumber(payload?.summary.gymEnergy.total ?? 0, "drugsused")
+    : "—"
+  const timingLabel = (capturedAt: string | null | undefined, deviation: number | null | undefined, late: boolean | null | undefined) => {
+    if (!capturedAt) return "Awaiting first sample"
+    if (deviation === null || deviation === undefined) return formatUtc(capturedAt)
+    const minutes = Math.max(0, Math.ceil(deviation / 60))
+    return formatUtc(capturedAt) + (late ? " · late by " + minutes + "m" : " · within 5m")
+  }
+  const metricsStatus = payload?.boundary.statsStatus || "not_scheduled"
+  const gymStatus = payload?.boundary.gymEnergyStatus || "not_scheduled"
+  const setSort = (key: WeeklyLeaderboardSortKey) => {
+    if (sortBy === key) setSortDirection(current => current === "asc" ? "desc" : "asc")
+    else {
+      setSortBy(key)
+      setSortDirection(key === "rank" || key === "name" || key === "position" ? "asc" : "desc")
+    }
+  }
+  const sortHeader = (label: string, key: WeeklyLeaderboardSortKey) => (
+    <th aria-sort={sortBy === key ? (sortDirection === "asc" ? "ascending" : "descending") : "none"}>
+      <button type="button" className="faction-weekly-sort-button" onClick={() => setSort(key)} aria-label={"Sort by " + label}>
+        {label}<span aria-hidden="true">{sortBy === key ? (sortDirection === "asc" ? " ↑" : " ↓") : " ↕"}</span>
+      </button>
+    </th>
+  )
+
+  return (
+    <main className="module-page faction-module faction-weekly-module">
+      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
+      <section className="module-heading"><h1>Weekly rankings</h1><p>Progress since Sunday 7:10 PM EST.</p></section>
+      {error && <p className="settings-feedback error" role="alert">{error}</p>}
+      <section className="faction-weekly-toolbar">
+        <div><small>REPORTING WINDOW · FIXED EST</small><strong>{payload ? formatEst(payload.week.startAt) + " – " + formatEst(payload.week.endAt) : "Sunday 7:10 PM EST – following Sunday 7:10 PM EST"}</strong><span>{payload ? remaining(payload.week.secondsRemaining) : "Weekly 168-hour reporting window"}</span></div>
+        <div className="faction-weekly-controls">
+          <label>Rank by<select value={metric} onChange={event => { setMetric(event.target.value as FactionWeeklyRankingMetric); setShowUnrankedRows(false) }}>{factionWeeklyMetricOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+          <button type="button" onClick={() => void load()} disabled={busy}>{busy ? "Loading…" : "Refresh ↻"}</button>
+        </div>
+      </section>
+      {payload?.week.transition && <p className="field-hint">One-time schedule transition: the existing November 22 baseline is retained through Sunday, November 29 at 7:10 PM EST. The recurring Sunday 7:10 PM EST window begins at that next boundary.</p>}
+      <section className="faction-weekly-boundary-status">
+        <span>Sunday stats baseline: <strong>{metricsStatus.replace(/_/g, " ")}</strong></span>
+        <span>First stats capture: <strong>{timingLabel(payload?.boundary.statsCapturedAt, payload?.boundary.statsTimingDeviationSeconds, payload?.boundary.statsLate)}</strong></span>
+        <span>Gym-energy baseline: <strong>{gymStatus.replace(/_/g, " ")}</strong></span>
+        <span>First gym capture: <strong>{timingLabel(payload?.boundary.gymEnergyCapturedAt, payload?.boundary.gymEnergyTimingDeviationSeconds, payload?.boundary.gymEnergyLate)}</strong></span>
+        <span>TornStats: <strong>{payload?.tornStatsCollection.status.replace(/_/g, " ") || "not loaded"}</strong></span>
+        <span>Latest TornStats capture: <strong>{payload?.tornStatsCollection.lastCapturedAt ? formatUtc(payload.tornStatsCollection.lastCapturedAt) : "Awaiting snapshot"}</strong></span>
+        <span>Fresh battle-stat samples: <strong>{payload?.tornStatsCollection.freshBattleStatsMemberCount ?? "—"} / {payload?.tornStatsCollection.memberCount ?? "—"}</strong></span>
+        <span>Updated: <strong>{payload ? formatUtc(payload.generatedAt) : "—"}</strong></span>
+      </section>
+      <section className="faction-weekly-summary">
+        <article><small>FACTION MEMBERS</small><strong>{payload?.totalMembers ?? "—"}</strong><span>Current membership intervals</span></article>
+        <article><small>COMPLETE WEEKLY DATA</small><strong>{payload?.completeMembers ?? "—"}</strong><span>All 18 public counters available</span></article>
+        <article><small>KNOWN XANAX THIS WEEK</small><strong>{metricTotal("xantaken")}</strong><span>{payload?.summary.xantaken.knownMembers ?? 0} members with known deltas</span></article>
+        <article><small>KNOWN LSD THIS WEEK</small><strong>{metricTotal("lsdtaken")}</strong><span>{payload?.summary.lsdtaken.knownMembers ?? 0} members with known deltas</span></article>
+        <article><small>KNOWN ALCOHOL THIS WEEK</small><strong>{metricTotal("alcoholused")}</strong><span>{payload?.summary.alcoholused.knownMembers ?? 0} members with known deltas</span></article>
+        <article><small>KNOWN BOOSTERS THIS WEEK</small><strong>{metricTotal("boostersused")}</strong><span>{payload?.summary.boostersused.knownMembers ?? 0} members with known deltas</span></article>
+        <article><small>KNOWN ENERGY DRINKS THIS WEEK</small><strong>{metricTotal("energydrinkused")}</strong><span>{payload?.summary.energydrinkused.knownMembers ?? 0} members with known deltas</span></article>
+        <article><small>KNOWN GYM ENERGY THIS WEEK</small><strong>{gymEnergyTotal}</strong><span>{gymKnownMembers} members with known deltas</span></article>
+        <article><small>BATTLE STATS GAINED</small><strong>{formatNumber(payload?.summary.battleStatsGained.total ?? null, "battleStatsGained")}</strong><span>{payload?.summary.battleStatsGained.knownMembers ?? 0} members with fresh weekly samples</span></article>
+        <article><small>AVERAGE BATTLE STAT CHANGE</small><strong>{formatNumber(payload?.summary.battleStatsChangePercent.average ?? null, "battleStatsChangePercent")}</strong><span>{payload?.summary.battleStatsChangePercent.knownMembers ?? 0} members with a non-zero baseline</span></article>
+      </section>
+      <section className="halloween-panel faction-weekly-ranking-panel">
+        <div className="faction-directory-heading"><div><div className="halloween-status"><i /> LIVE WEEKLY LEADERBOARD</div><h2>{factionWeeklyMetricOptions.find(option => option.value === metric)?.label || "Weekly activity"}</h2><p>Sorted by weekly change, not lifetime totals. Members without a valid baseline or ending sample remain unranked.</p></div><input aria-label="Search faction members" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search member or Torn ID…" /></div>
+        <div className="faction-weekly-filter-controls">
+          <label>Data status<select value={statusFilter} onChange={event => setStatusFilter(event.target.value as WeeklyLeaderboardStatusFilter)}>
+            <option value="all">All data states</option><option value="complete">Complete</option><option value="partial">Partial</option><option value="incomplete">Incomplete</option><option value="waiting_for_baseline">Waiting for baseline</option><option value="waiting_for_update">Waiting for update</option><option value="anomaly">Counter anomaly</option>
+          </select></label>
+          <label>Participation<select value={participationFilter} onChange={event => setParticipationFilter(event.target.value as WeeklyLeaderboardParticipationFilter)}>
+            <option value="all">All participation</option><option value="full_week">Full week</option><option value="partial_week">Partial week</option><option value="unknown">Unknown</option>
+          </select></label>
+          <label className="faction-weekly-anomaly-toggle"><input type="checkbox" checked={anomaliesOnly} onChange={event => setAnomaliesOnly(event.target.checked)} /><span>Only members with counter anomalies</span></label>
+          <ActionButton onClick={() => { setSearch(""); setStatusFilter("all"); setParticipationFilter("all"); setAnomaliesOnly(false) }}>Clear filters</ActionButton>
+          <span className="faction-weekly-result-count">{filtered.length} of {payload?.members.length ?? 0} members</span>
+        </div>
+        <p className="faction-weekly-filter-help">Data status describes snapshot completeness; participation describes how much of the reporting week is represented; counter anomalies flag values that decreased between samples. Search and filters combine, so a member must match every selected condition. Clear filters restores the full list.</p>
+        {busy && !payload ? <p className="historical-key-muted">Loading weekly snapshots…</p> : noKnownSelectedMetricData && filtered.length && !showUnrankedRows ? (
+          <div className="historical-empty faction-weekly-no-metric-data" role="status">
+            <strong>No current-week values for this metric yet.</strong>
+            <span>0 of {payload?.members.length ?? 0} members have a known {factionWeeklyMetricOptions.find(option => option.value === metric)?.label || "selected metric"} value. Unknown values are not zero and cannot be ranked yet.</span>
+            <button type="button" className="secondary-button" onClick={() => setShowUnrankedRows(true)}>Show member data states</button>
+          </div>
+        ) : filtered.length ? (
+          <DataTableFrame className="historical-leaderboard" ariaLabel="Weekly faction rankings">
+            {noKnownSelectedMetricData && showUnrankedRows && <div className="faction-weekly-no-metric-data"><strong>All selected metric values are currently unknown.</strong><span>These rows expose each member's collection status and baseline coverage; the dashes are not zero-valued results.</span><button type="button" className="secondary-button" onClick={() => setShowUnrankedRows(false)}>Hide member data states</button></div>}
+            <table><thead><tr>{sortHeader("RANK", "rank")}{sortHeader("MEMBER", "name")}{sortHeader("POSITION", "position")}{sortHeader("SELECTED METRIC", "selectedMetric")}{sortHeader("XANAX", "xantaken")}{sortHeader("LSD", "lsdtaken")}{sortHeader("ALCOHOL", "alcoholused")}{sortHeader("BOOSTERS", "boostersused")}{sortHeader("ENERGY DRINKS", "energydrinkused")}{sortHeader("REFILLS", "refills")}{sortHeader("GYM ENERGY", "gymEnergy")}{sortHeader("BATTLE STATS GAINED", "battleStatsGained")}{sortHeader("% BATTLE STAT CHANGE", "battleStatsChangePercent")}{sortHeader("STARTING NETWORTH", "startingNetworth")}{sortHeader("CURRENT NETWORTH", "endingNetworth")}{sortHeader("NETWORTH CHANGE", "networth")}{sortHeader("DATA", "completeness")}</tr></thead><tbody>
+              {filtered.map(member => <tr key={member.userId}>
+                <td>{member.rank === null ? "—" : "#" + member.rank}</td>
+                <td><button type="button" className="faction-weekly-member-link" onClick={() => setSelectedMember({ member, weekStartAt: payload?.week.startAt || "", weekEndAt: payload?.week.endAt || "", archived: false })} aria-expanded={selectedMember?.member.userId === member.userId}>{member.name}</button><small>#{member.userId}</small></td>
+                <td>{member.position || "—"}</td>
+                <td><strong>{formatNumber(metricValue(member, metric), metric)}</strong></td>
+                <td>{formatNumber(member.metrics.xantaken)}</td>
+                <td>{formatNumber(member.metrics.lsdtaken)}</td>
+                <td>{formatNumber(member.metrics.alcoholused)}</td>
+                <td>{formatNumber(member.metrics.boostersused)}</td>
+                <td>{formatNumber(member.metrics.energydrinkused)}</td>
+                <td>{formatNumber(member.metrics.refills)}</td>
+                <td>{formatNumber(member.gymEnergy, "drugsused")}</td>
+                <td>{formatNumber(member.battleStats.battleStatsGained, "battleStatsGained")}</td>
+                <td>{formatNumber(member.battleStats.battleStatsChangePercent, "battleStatsChangePercent")}</td>
+                <td>{formatNumber(member.startingNetworth, "networth")}</td>
+                <td>{formatNumber(member.endingNetworth, "networth")}</td>
+                <td>{formatNumber(member.metrics.networth, "networth")}</td>
+                <td>
+                  <span className={"coverage-pill " + (member.status === "complete" ? "complete" : member.status === "anomaly" || member.status === "incomplete" ? "partial" : "collecting")}>{statusLabel(member.status)}</span>
+                  <small>{member.participation.replace(/_/g, " ")}</small>
+                  <small>{member.baselineCapturedAt ? "Base " + formatUtc(member.baselineCapturedAt) : "No baseline sample"}</small>
+                  <small>{member.endingCapturedAt ? "End " + formatUtc(member.endingCapturedAt) : "No ending sample"}</small>
+                  {member.anomalyMetrics.length > 0 && <small className="faction-weekly-anomaly">Decreased: {member.anomalyMetrics.join(", ")}</small>}
+                </td>
+              </tr>)}
+            </tbody></table>
+          </DataTableFrame>
+        ) : <EmptyState className="historical-empty" title={payload?.members.length ? "No members match these filters." : "Weekly baseline is being prepared."} description={payload?.members.length ? "Adjust your search or one or more filters, or clear filters to see the full list." : "The weekly rankings need a Sunday baseline and a later sample before members can be ranked. Values remain unknown until both samples are available."} />}
+      </section>
+      {selectedMember && (() => {
+        const member = selectedMember.member
+        const archivedComparison = "comparison" in member ? member.comparison : null
+        return (
+          <section className="faction-weekly-member-detail" aria-label={"Weekly profile for " + member.name}>
+            <div className="faction-weekly-member-detail-heading">
+              <div><small>{selectedMember.archived ? "ARCHIVED WEEKLY PROFILE" : "CURRENT WEEKLY PROFILE"}</small><h3>{member.name}</h3><span>#{member.userId} · {member.position || "Position unavailable"} · Level {member.level ?? "—"}</span></div>
+              <button type="button" onClick={() => setSelectedMember(null)}>Close profile ×</button>
+            </div>
+            <div className="faction-weekly-member-meta">
+              <article><small>REPORTING WINDOW</small><strong>{formatEst(selectedMember.weekStartAt)} – {formatEst(selectedMember.weekEndAt)}</strong></article>
+              <article><small>DATA STATUS</small><strong>{statusLabel(member.status)}</strong></article>
+              <article><small>PARTICIPATION</small><strong>{member.participation.replace(/_/g, " ")}</strong></article>
+              <article><small>KNOWN COUNTERS</small><strong>{member.knownMetricCount} / 18</strong></article>
+              <article><small>BATTLE STAT DATA</small><strong>{member.battleStats.battleStatsStatus.replace(/_/g, " ")}</strong></article>
+              <article><small>STARTING BATTLE STATS</small><strong>{formatNumber(member.battleStats.startingBattleStatsTotal, "battleStatsGained")}</strong></article>
+              <article><small>ENDING BATTLE STATS</small><strong>{formatNumber(member.battleStats.endingBattleStatsTotal, "battleStatsGained")}</strong></article>
+              <article><small>STARTING NETWORTH</small><strong>{formatNumber(member.startingNetworth, "networth")}</strong></article>
+              <article><small>ENDING NETWORTH</small><strong>{formatNumber(member.endingNetworth, "networth")}</strong></article>
+            </div>
+            <div className="faction-weekly-member-capture">
+              <span>Stats baseline: <strong>{member.baselineCapturedAt ? formatUtc(member.baselineCapturedAt) : "Unavailable"}</strong></span>
+              <span>Stats ending sample: <strong>{member.endingCapturedAt ? formatUtc(member.endingCapturedAt) : "Unavailable"}</strong></span>
+              <span>Gym baseline: <strong>{member.gymEnergyBaselineCapturedAt ? formatUtc(member.gymEnergyBaselineCapturedAt) : "Unavailable"}</strong></span>
+              <span>Gym ending sample: <strong>{member.gymEnergyEndingCapturedAt ? formatUtc(member.gymEnergyEndingCapturedAt) : "Unavailable"}</strong></span>
+              <span>Battle-stat baseline source: <strong>{member.battleStats.battleStatsBaselineTimestamp ? formatUtc(new Date(member.battleStats.battleStatsBaselineTimestamp * 1000).toISOString()) : "Unavailable"}</strong></span>
+              <span>Battle-stat ending source: <strong>{member.battleStats.battleStatsEndingTimestamp ? formatUtc(new Date(member.battleStats.battleStatsEndingTimestamp * 1000).toISOString()) : "Unavailable"}</strong></span>
+              <span>Battle-stat freshness: <strong>{member.battleStats.battleStatsFreshness}</strong></span>
+              <span>Ending source: <strong>{member.endingIsBoundary ? "Sunday boundary capture" : "Latest in-week capture"}</strong></span>
+            </div>
+            <div className="historical-leaderboard faction-weekly-snapshot-history">
+              <table>
+                <thead><tr><th>METRIC</th><th>WEEK START BASELINE</th><th>LATEST LIFETIME VALUE</th><th>WEEKLY DELTA</th><th>METRIC COVERAGE &amp; FRESHNESS</th></tr></thead>
+                <tbody>{factionWeeklyMetricOptions.map(option => {
+                  const isBattleMetric = option.value === "battleStatsGained" || option.value === "battleStatsChangePercent"
+                  const startingValue = isBattleMetric
+                    ? member.battleStats.startingBattleStatsTotal
+                    : option.value === "gymEnergy" ? member.startingGymEnergy : member.startingMetrics[option.value as FactionWeeklyMetric]
+                  const endingValue = isBattleMetric
+                    ? member.battleStats.endingBattleStatsTotal
+                    : option.value === "gymEnergy" ? member.endingGymEnergy : member.endingMetrics[option.value as FactionWeeklyMetric]
+                  const baselineAt = isBattleMetric
+                    ? member.battleStats.battleStatsBaselineCapturedAt
+                    : option.value === "gymEnergy" ? member.gymEnergyBaselineCapturedAt : member.baselineCapturedAt
+                  const endingAt = isBattleMetric
+                    ? member.battleStats.battleStatsEndingCapturedAt
+                    : option.value === "gymEnergy" ? member.gymEnergyEndingCapturedAt : member.endingCapturedAt
+                  let coverage = isBattleMetric ? member.battleStats.battleStatsStatus.replace(/_/g, " ") : "Known at both samples"
+                  if (!baselineAt) coverage = "Baseline unavailable"
+                  else if (!endingAt) coverage = "Ending sample unavailable"
+                  else if (startingValue === null) coverage = "Missing at baseline"
+                  else if (endingValue === null) coverage = "Missing at ending"
+                  else if (!isBattleMetric && member.anomalyMetrics.includes(option.value)) coverage = "Counter decreased"
+                  return <tr key={option.value}>
+                    <td>{option.label}</td>
+                    <td>{formatNumber(startingValue, isBattleMetric ? "battleStatsGained" : option.value)}</td>
+                    <td>{formatNumber(endingValue, isBattleMetric ? "battleStatsGained" : option.value)}</td>
+                    <td><strong>{formatNumber(metricValue(member, option.value), option.value)}</strong></td>
+                    <td><span>{coverage}</span><small>Baseline: {baselineAt ? formatUtc(baselineAt) : "Unavailable"}</small><small>Ending: {endingAt ? formatUtc(endingAt) : "Unavailable"}</small></td>
+                  </tr>
+                })}</tbody>
+              </table>
+            </div>
+            {member.anomalyMetrics.length > 0 && <p className="faction-weekly-profile-anomaly">Counter decreases flagged: {member.anomalyMetrics.join(", ")}. These values are excluded from positive-use rankings.</p>}
+            {member.battleStats.battleStatsAnomaly && <p className="faction-weekly-profile-anomaly">Battle-stat total decreased between snapshots. The value is withheld from positive-gain rankings pending review.</p>}
+            <div className="faction-weekly-member-metrics">
+              {factionWeeklyMetricOptions.map(option => <article key={option.value}><small>{option.label} · WEEKLY</small><strong>{formatNumber(metricValue(member, option.value), option.value)}</strong></article>)}
+            </div>
+            {archivedComparison && <div className="faction-weekly-profile-comparison"><span>Previous period value: <strong>{formatNumber(archivedComparison.previousValue)}</strong></span><span>Week-over-week change: <strong>{formatNumber(archivedComparison.weeklyChange)}</strong></span><span>Previous rank: <strong>{archivedComparison.previousRank === null ? "—" : "#" + archivedComparison.previousRank}</strong></span><span>Rank movement: <strong>{archivedComparison.rankMovement === null ? "—" : archivedComparison.rankMovement > 0 ? "↑ " + archivedComparison.rankMovement : archivedComparison.rankMovement < 0 ? "↓ " + Math.abs(archivedComparison.rankMovement) : "No change"}</strong></span></div>}
+            <p className="faction-weekly-profile-note">These are weekly changes derived from public faction snapshots, not lifetime counter totals. Missing data remains unavailable rather than zero. No private bars or cooldown data is included.</p>
+          </section>
+        )
+      })()}
+      <section className="halloween-panel faction-weekly-history-panel">
+        <div className="faction-directory-heading">
+          <div>
+            <div className="halloween-status"><i /> ARCHIVED WEEKLY REPORTS</div>
+            <h2>History &amp; week-to-week comparison</h2>
+            <p>Completed reports are immutable snapshots. Compare a member's weekly activity and ranking against an earlier Sunday 7:10 PM EST-to-EST period.</p>
+          </div>
+        </div>
+        {historyError && <p className="settings-feedback error" role="alert">{historyError}</p>}
+        {historyWeeks.length ? (
+          <>
+            <div className="faction-weekly-history-controls">
+              <label>Completed week
+                <select value={historyWeekStart} onChange={event => {
+                  const selected = event.target.value
+                  setHistoryWeekStart(selected)
+                  if (compareWeekStart && compareWeekStart >= selected) {
+                    setCompareWeekStart(historyWeeks.find(report => report.weekStartAt < selected)?.weekStartAt || "")
+                  }
+                }}>
+                  {historyWeeks.map(report => <option key={report.weekStartAt} value={report.weekStartAt}>{formatEst(report.weekStartAt)} · {report.status}</option>)}
+                </select>
+              </label>
+              <label>Compare against
+                <select value={compareWeekStart} onChange={event => setCompareWeekStart(event.target.value)}>
+                  <option value="">No comparison</option>
+                  {historyWeeks.filter(report => report.weekStartAt < historyWeekStart).map(report =>
+                    <option key={report.weekStartAt} value={report.weekStartAt}>{formatEst(report.weekStartAt)} · {report.status}</option>
+                  )}
+                </select>
+              </label>
+              <button type="button" onClick={() => void loadHistoryComparison()} disabled={historyBusy || !historyWeekStart}>
+                {historyBusy ? "Loading…" : "Load report ↗"}
+              </button>
+            </div>
+            {historyPayload ? (
+              <>
+                <div className="faction-weekly-history-meta">
+                  <span>REPORT STATUS <strong>{historyPayload.report.status}</strong></span>
+                  <span>MEMBERS <strong>{historyPayload.report.completeMemberCount}/{historyPayload.report.memberCount} complete</strong></span>
+                  <span>FINALIZED <strong>{formatUtc(historyPayload.report.finalizedAt)}</strong></span>
+                  {historyPayload.comparedReport && <span>COMPARISON <strong>{formatUtc(historyPayload.comparedReport.weekStartAt)}</strong></span>}
+                </div>
+                <div className="historical-leaderboard">
+                  <table>
+                    <thead><tr><th>RANK</th><th>MEMBER</th><th>WEEKLY VALUE</th><th>PREVIOUS WEEK</th><th>WEEK CHANGE</th><th>PREVIOUS RANK</th><th>RANK MOVEMENT</th><th>DATA</th></tr></thead>
+                    <tbody>
+                      {historyPayload.members.map(member => {
+                        const value = metricValue(member, metric)
+                        const movement = member.comparison.rankMovement
+                        return <tr key={member.userId}>
+                          <td>{member.rank === null ? "—" : "#" + member.rank}</td>
+                          <td><button type="button" className="faction-weekly-member-link" onClick={() => setSelectedMember({ member, weekStartAt: historyPayload.report.weekStartAt, weekEndAt: historyPayload.report.weekEndAt, archived: true })} aria-expanded={selectedMember?.member.userId === member.userId}>{member.name}</button><small>#{member.userId}</small></td>
+                          <td>{formatNumber(value, metric)}</td>
+                          <td>{formatNumber(member.comparison.previousValue, metric)}</td>
+                          <td>{formatNumber(member.comparison.weeklyChange, metric)}</td>
+                          <td>{member.comparison.previousRank === null ? "—" : "#" + member.comparison.previousRank}</td>
+                          <td>{movement === null ? "—" : movement > 0 ? "↑ " + movement : movement < 0 ? "↓ " + Math.abs(movement) : "—"}</td>
+                          <td><span className={"coverage-pill " + (member.status === "complete" ? "complete" : member.status === "anomaly" || member.status === "incomplete" ? "partial" : "collecting")}>{statusLabel(member.status)}</span><small>{member.participation.replace(/_/g, " ")}</small></td>
+                        </tr>
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : <div className="historical-empty"><strong>No report loaded yet.</strong><span>Choose a completed week and optionally an earlier week, then load the comparison.</span></div>}
+          </>
+        ) : <div className="historical-empty"><strong>No completed weekly reports yet.</strong><span>The first archived report is created after the following Sunday boundary collections finish. The current week remains provisional until then.</span></div>}
+      </section>
+      <footer className="module-footer"><span>Signed in as {playerName} · Public faction-key snapshots only</span></footer>
+    </main>
+  )
+}
+
+type FactionLiveMember = {
+  userId: string
+  name: string
+  position: string | null
+  level: number | null
+  daysInFaction: number | null
+  rosterCapturedAt: string
+  lastActionStatus: string | null
+  lastActionTimestamp: number | null
+  lastActionRelative: string | null
+  statusDescription: string | null
+  statusDetails: string | null
+  statusState: string | null
+  statusUntil: string | null
+  statusColor: string | null
+  isRevivable: boolean | null
+  reviveSetting: string | null
+  isOnWall: boolean | null
+  isInOc: boolean | null
+  hasEarlyDischarge: boolean | null
+  privateLive: {
+    capturedAt: string
+    bars: Record<"energy" | "nerve" | "happy" | "life", { current: number | null; maximum: number | null }>
+    cooldowns: { drug: number | null; booster: number | null; medical: number | null }
+    networth: Record<string, number> | null
+    sourceTimestamps: { capturedAt?: string; networthSourceTimestamp?: number | null } | null
+  } | null
+}
+
+type FactionLivePayload = {
+  generatedAt: string
+  roster: { runId: string; capturedAt: string; scheduledAt: string; memberCount: number } | null
+  collection: Array<{ collectionKind: string; lastSuccessAt: string | null; lastError: string | null }>
+  liveStatus: {
+    freshness: "fresh" | "stale" | "unavailable"
+    capturedAt: string | null
+    ageSeconds: number | null
+    lastAttemptAt: string | null
+    lastError: string | null
+    memberCount: number
+    refreshIntervalSeconds: number
+  }
+  members: FactionLiveMember[]
+}
+
+type FactionLiveFilter = "all" | "online" | "idle" | "offline" | "inactive24" | "inactive72" | "hospital" | "wall" | "oc" | "revivable" | "reviveEveryone" | "reviveFriendsFaction" | "reviveNoOne" | "reviveUnknown" | "unknown"
+
+function formatPrivateLiveBar(value: { current: number | null; maximum: number | null } | undefined): string {
+  if (!value || value.current === null && value.maximum === null) return "Unknown"
+  return (value.current === null ? "—" : Math.round(value.current).toLocaleString()) +
+    " / " + (value.maximum === null ? "—" : Math.round(value.maximum).toLocaleString())
+}
+
+function formatPrivateLiveSourceTime(timestampSeconds: number | null | undefined): string {
+  if (timestampSeconds === null || timestampSeconds === undefined || !Number.isFinite(timestampSeconds)) return "Source time unavailable"
+  const date = new Date(timestampSeconds * 1000)
+  if (!Number.isFinite(date.getTime())) return "Source time unavailable"
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone: "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(date) + " UTC"
+}
+
+function formatPrivateLiveCooldown(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return "Unknown"
+  if (seconds <= 0) return "Ready"
+  const total = Math.ceil(seconds)
+  const days = Math.floor(total / 86400)
+  const hours = Math.floor((total % 86400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  if (days) return days + "d " + hours + "h"
+  if (hours) return hours + "h " + minutes + "m"
+  if (minutes) return minutes + "m"
+  return total + "s"
+}
+
+function liveLastActionMs(member: FactionLiveMember): number | null {
+  return typeof member.lastActionTimestamp === "number" && Number.isFinite(member.lastActionTimestamp)
+    ? member.lastActionTimestamp * 1000
+    : null
+}
+
+function liveActivityState(member: FactionLiveMember): "online" | "idle" | "offline" | "unknown" {
+  const value = (member.lastActionStatus || "").trim().toLowerCase()
+  if (value.includes("online")) return "online"
+  if (value.includes("idle")) return "idle"
+  if (value.includes("offline")) return "offline"
+  return "unknown"
+}
+
+function liveIsHospitalized(member: FactionLiveMember): boolean {
+  return [member.statusDescription, member.statusDetails, member.statusState]
+    .some(value => String(value || "").toLowerCase().includes("hospital"))
+}
+
+function liveDurationLabel(timestampMs: number | null, nowMs: number): string {
+  if (timestampMs === null) return "Unknown"
+  const seconds = Math.max(0, Math.floor((nowMs - timestampMs) / 1000))
+  if (seconds < 60) return "Under a minute"
+  if (seconds < 3600) return Math.floor(seconds / 60) + "m"
+  const hours = Math.floor(seconds / 3600)
+  if (hours < 48) return hours + "h"
+  const days = Math.floor(hours / 24)
+  return days + "d " + hours % 24 + "h"
+}
+
+function liveRelativeTime(timestampMs: number | null, nowMs: number): string {
+  if (timestampMs === null) return "No last-action timestamp"
+  const seconds = Math.round((timestampMs - nowMs) / 1000)
+  const absolute = Math.abs(seconds)
+  const [value, unit] = absolute < 3600
+    ? [Math.round(seconds / 60), "minute"]
+    : absolute < 86400
+      ? [Math.round(seconds / 3600), "hour"]
+      : [Math.round(seconds / 86400), "day"]
+  const relativeValue = typeof value === "number" ? value : Number(value)
+  return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(relativeValue, unit as Intl.RelativeTimeFormatUnit)
+}
+
+function liveStatusUntil(value: string | null, nowMs: number): string | null {
+  if (!value) return null
+  const raw = value.trim()
+  if (!raw) return null
+  const numeric = /^\d+$/.test(raw) ? Number(raw) : null
+  const timestamp = numeric === null ? Date.parse(raw) : numeric < 100000000000 ? numeric * 1000 : numeric
+  if (!Number.isFinite(timestamp)) return null
+  const date = new Date(timestamp)
+  if (timestamp <= nowMs) return "Timer elapsed"
+  return "Until " + new Intl.DateTimeFormat(undefined, {
+    timeZone: "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(date) + " UTC"
+}
+
+function FactionLiveStatus({ playerName, onNavigate, apiBase, sessionToken }: FactionWorkspaceProps) {
+  const [payload, setPayload] = useState<FactionLivePayload | null>(null)
+  const [filter, setFilter] = useState<FactionLiveFilter>("all")
+  const [search, setSearch] = useState("")
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState("")
+  const loadInFlight = useRef(false)
+
+  const load = async (showBusy = true) => {
+    if (loadInFlight.current) return
+    loadInFlight.current = true
+    if (showBusy) setBusy(true)
+    setError("")
+    try {
+      const response = await fetch(apiBase + "/api/faction/performance?liveStatus=1", {
+        cache: "no-store",
+        headers: { Authorization: "Bearer " + sessionToken },
+      })
+      const result = await response.json() as { error?: string } & Partial<FactionLivePayload>
+      if (!response.ok) throw new Error(result.error || "Could not load the latest faction roster.")
+      if (!Array.isArray(result.members)) throw new Error("The latest faction roster is not available yet.")
+      setPayload(result as FactionLivePayload)
+    } catch (caught) {
+      // Keep the last successful capture visible; its age/freshness label remains authoritative.
+      setError(caught instanceof Error ? caught.message : "Could not refresh live member status.")
+    } finally {
+      loadInFlight.current = false
+      if (showBusy) setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    void load()
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(false)
+    }, 60_000)
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") void load(false)
+    }
+    document.addEventListener("visibilitychange", handleVisibilityChange)
+    return () => {
+      window.clearInterval(refreshTimer)
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
+    }
+  }, [apiBase, sessionToken])
+
+  const nowMs = Date.now()
+  const allMembers = payload?.members || []
+  const countInactive = (thresholdHours: number, upperHours?: number) => allMembers.filter(member => {
+    const lastAction = liveLastActionMs(member)
+    if (lastAction === null) return false
+    const hours = Math.max(0, (nowMs - lastAction) / 3600000)
+    return hours >= thresholdHours && (upperHours === undefined || hours < upperHours)
+  }).length
+  const onlineCount = allMembers.filter(member => liveActivityState(member) === "online").length
+  const idleCount = allMembers.filter(member => liveActivityState(member) === "idle").length
+  const offlineCount = allMembers.filter(member => liveActivityState(member) === "offline").length
+  const unknownCount = allMembers.filter(member => liveActivityState(member) === "unknown").length
+  const hospitalCount = allMembers.filter(liveIsHospitalized).length
+  const wallCount = allMembers.filter(member => member.isOnWall === true).length
+  const ocCount = allMembers.filter(member => member.isInOc === true).length
+  const revivableCount = allMembers.filter(member => member.isRevivable === true).length
+
+  const matchesFilter = (member: FactionLiveMember): boolean => {
+    const state = liveActivityState(member)
+    const actionMs = liveLastActionMs(member)
+    const hours = actionMs === null ? null : Math.max(0, (nowMs - actionMs) / 3600000)
+    switch (filter) {
+      case "online": return state === "online"
+      case "idle": return state === "idle"
+      case "offline": return state === "offline"
+      case "inactive24": return hours !== null && hours >= 24
+      case "inactive72": return hours !== null && hours >= 72
+      case "hospital": return liveIsHospitalized(member)
+      case "wall": return member.isOnWall === true
+      case "oc": return member.isInOc === true
+      case "revivable": return member.isRevivable === true
+      case "reviveEveryone": return member.reviveSetting === "Everyone"
+      case "reviveFriendsFaction": return member.reviveSetting === "Friends & faction"
+      case "reviveNoOne": return member.reviveSetting === "No one"
+      case "reviveUnknown": return !member.reviveSetting || member.reviveSetting === "Unknown"
+      case "unknown": return state === "unknown" || actionMs === null
+      default: return true
+    }
+  }
+  const filtered = allMembers.filter(member => {
+    const term = search.trim().toLowerCase()
+    const searchMatch = !term || [member.name, member.userId, member.position].some(value => String(value ?? "").toLowerCase().includes(term))
+    return searchMatch && matchesFilter(member)
+  }).sort((a, b) => {
+    const aTime = liveLastActionMs(a)
+    const bTime = liveLastActionMs(b)
+    if (aTime === null && bTime === null) return (a.name || "").localeCompare(b.name || "")
+    if (aTime === null) return 1
+    if (bTime === null) return -1
+    return aTime - bTime
+  })
+
+  const formatRosterCapture = (value: string) => new Intl.DateTimeFormat(undefined, {
+    timeZone: "UTC", weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(new Date(value)) + " UTC"
+  const liveStatus = payload?.liveStatus
+  const liveStatusAgeMinutes = liveStatus?.ageSeconds === null || liveStatus?.ageSeconds === undefined
+    ? null
+    : Math.floor(liveStatus.ageSeconds / 60)
+  const liveStatusCapturedAt = liveStatus?.capturedAt ?? null
+  const liveStatusFreshness = liveStatus?.freshness ?? "unavailable"
+  const liveStatusStale = liveStatusFreshness !== "fresh"
+  const statusCollection = payload?.collection.find(item => item.collectionKind === "roster")
+
+  return (
+    <main className="module-page faction-module faction-live-module">
+      <header className="module-topbar"><a className="portal-brand" href="/" onClick={(event) => { event.preventDefault(); onNavigate("/") }}><span className="portal-brand-mark">NF</span><span><strong>Naughty Family</strong></span></a><button type="button" onClick={() => onNavigate("/")}>← Return to portal</button></header>
+      <section className="module-heading"><h1>Member status</h1><p>Who is online, in hospital, or available to revive.</p></section>
+      {error && <p className="settings-feedback error" role="alert">{error}</p>}
+      <section className={"faction-live-freshness " + (liveStatusStale ? "stale" : "")}>
+        <span>Live status: <strong>{liveStatusFreshness === "fresh" ? "Current" : liveStatusFreshness === "stale" ? "Stale" : "Unavailable"}</strong></span>
+        <span>Last live update: <strong>{liveStatusCapturedAt ? formatRosterCapture(liveStatusCapturedAt) : "—"}</strong></span>
+        <span>Age: <strong>{liveStatusAgeMinutes === null ? "—" : liveStatusAgeMinutes + " min"}</strong></span>
+        <span>Refresh cadence: <strong>Every 5 minutes while this view is open</strong></span>
+        <span>History capture: <strong>{statusCollection?.lastSuccessAt ? formatRosterCapture(statusCollection.lastSuccessAt) : "not available"}</strong></span>
+        <button type="button" onClick={() => void load()} disabled={busy}>{busy ? "Refreshing…" : "Refresh ↻"}</button>
+      </section>
+      {liveStatusStale && <p className="faction-live-warning" role="status">{liveStatusFreshness === "unavailable" ? "A live Torn status capture is not available yet." : "The last successful live status capture is older than 10 minutes."} {liveStatus?.lastError ? "Last refresh: " + liveStatus.lastError : "The last saved roster remains visible; automatic refresh will retry while this view is open."}</p>}
+      {liveStatus?.lastError && !liveStatusStale && <p className="faction-live-warning" role="status">The latest refresh attempt failed, but the last successful capture is still within the freshness window: {liveStatus.lastError}</p>}
+      <section className="faction-live-summary">
+        <article><small>ROSTER MEMBERS</small><strong>{liveStatus?.memberCount ?? payload?.roster?.memberCount ?? "—"}</strong><span>Latest available public roster</span></article>
+        <article><small>ONLINE</small><strong>{payload ? onlineCount : "—"}</strong><span>Latest Torn action status</span></article>
+        <article><small>IDLE</small><strong>{payload ? idleCount : "—"}</strong><span>Latest Torn action status</span></article>
+        <article><small>INACTIVE 24H+</small><strong>{payload ? countInactive(24) : "—"}</strong><span>Based on Unix last-action time</span></article>
+        <article><small>INACTIVE 72H+</small><strong>{payload ? countInactive(72) : "—"}</strong><span>Based on Unix last-action time</span></article>
+        <article><small>HOSPITAL</small><strong>{payload ? hospitalCount : "—"}</strong><span>Current public status snapshot</span></article>
+        <article><small>ON WALL</small><strong>{payload ? wallCount : "—"}</strong><span>Public faction roster flag</span></article>
+        <article><small>IN OC</small><strong>{payload ? ocCount : "—"}</strong><span>Public faction roster flag</span></article>
+        <article><small>KEY REVIVABLE</small><strong>{payload ? revivableCount : "—"}</strong><span>{payload ? unknownCount + " unknown · " + offlineCount + " offline" : "Owner-specific API field"}</span></article>
+      </section>
+      <section className="halloween-panel faction-live-panel">
+        <div className="faction-directory-heading">
+          <div><div className="halloween-status"><i /> LATEST PUBLIC FACTION ROSTER</div><h2>Member activity</h2><p>Sorted by oldest known last action first, with unknown timestamps kept at the bottom. A missing timestamp is not treated as inactivity.</p></div>
+          <div className="faction-live-search"><input aria-label="Search faction members" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search member, position, or Torn ID…" /><select aria-label="Filter live member status" value={filter} onChange={event => setFilter(event.target.value as FactionLiveFilter)}><option value="all">All members</option><option value="online">Online</option><option value="idle">Idle</option><option value="offline">Offline</option><option value="inactive24">Inactive 24h+</option><option value="inactive72">Inactive 72h+</option><option value="hospital">Hospital</option><option value="wall">On wall</option><option value="oc">In OC</option><option value="revivable">Key revivable (owner-specific)</option><option value="reviveEveryone">Revive setting: Everyone</option><option value="reviveFriendsFaction">Revive setting: Friends &amp; faction</option><option value="reviveNoOne">Revive setting: No one</option><option value="reviveUnknown">Revive setting: Unknown</option><option value="unknown">Unknown activity</option></select></div>
+        </div>
+        {busy && !payload ? <p className="historical-key-muted">Loading the latest roster snapshot…</p> : filtered.length ? (
+          <DataTableFrame className="historical-leaderboard faction-live-table-wrap" ariaLabel="Faction live member status table">
+            <table><thead><tr><th>MEMBER</th><th>ACTIVITY</th><th>LAST ACTION</th><th>INACTIVITY</th><th>STATUS / TIMER</th><th>REVIVE SETTING</th><th>KEY REVIVABLE</th><th>FLAGS</th><th>VOLUNTARY LIVE DATA</th></tr></thead><tbody>
+              {filtered.map(member => {
+                const actionMs = liveLastActionMs(member)
+                const hospitalized = liveIsHospitalized(member)
+                const state = liveActivityState(member)
+                const timer = liveStatusUntil(member.statusUntil, nowMs)
+                return <tr key={member.userId} className={hospitalized ? "faction-live-hospital-row" : ""}>
+                  <td><strong>{member.name}</strong><small>#{member.userId} · {member.position || "No position"} · Lv {member.level ?? "—"}</small></td>
+                  <td><span className={"faction-live-pill " + state}>{state === "unknown" ? "Unknown" : state}</span></td>
+                  <td>{liveRelativeTime(actionMs, nowMs)}<small>{actionMs === null ? "Timestamp unavailable" : new Intl.DateTimeFormat(undefined, { timeZone: "UTC", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(actionMs)) + " UTC"}</small></td>
+                  <td>{liveDurationLabel(actionMs, nowMs)}</td>
+                  <td><strong>{member.statusDescription || member.statusState || "Unknown"}</strong>{member.statusDetails && <small>{member.statusDetails}</small>}{hospitalized && timer && <small>{timer}</small>}</td>
+                  <td>{member.reviveSetting || "Unknown"}</td>
+                  <td><span className={"faction-live-pill " + (member.isRevivable === true ? "yes" : member.isRevivable === false ? "no" : "unknown")}>{member.isRevivable === true ? "Yes" : member.isRevivable === false ? "No" : "Unknown"}</span></td>
+                  <td className="faction-live-flags">{member.isOnWall === true && <span>Wall</span>}{member.isInOc === true && <span>OC</span>}{member.hasEarlyDischarge === true && <span>Early discharge</span>}{member.isOnWall !== true && member.isInOc !== true && member.hasEarlyDischarge !== true ? "—" : ""}</td>
+                  <td className="faction-live-private-data">{member.privateLive ? <>
+                    <small>Updated {liveDurationLabel(Date.parse(member.privateLive.capturedAt), nowMs)} ago</small>
+                    <div className="faction-live-private-bars">
+                      <span>Energy <strong>{formatPrivateLiveBar(member.privateLive.bars?.energy)}</strong></span>
+                      <span>Nerve <strong>{formatPrivateLiveBar(member.privateLive.bars?.nerve)}</strong></span>
+                      <span>Happy <strong>{formatPrivateLiveBar(member.privateLive.bars?.happy)}</strong></span>
+                      <span>Life <strong>{formatPrivateLiveBar(member.privateLive.bars?.life)}</strong></span>
+                    </div>
+                    <div className="faction-live-private-cooldowns">
+                      <span>Drug <strong>{formatPrivateLiveCooldown(member.privateLive.cooldowns?.drug)}</strong></span>
+                      <span>Booster <strong>{formatPrivateLiveCooldown(member.privateLive.cooldowns?.booster)}</strong></span>
+                      <span>Medical <strong>{formatPrivateLiveCooldown(member.privateLive.cooldowns?.medical)}</strong></span>
+                    </div>
+                    {member.privateLive.networth && <small>Detailed networth: <strong>{member.privateLive.networth.total === undefined ? "—" : "$" + Math.round(member.privateLive.networth.total).toLocaleString()}</strong> · {formatPrivateLiveSourceTime(member.privateLive.sourceTimestamps?.networthSourceTimestamp)}</small>}
+                  </> : <span className="faction-live-private-unavailable">Not connected or not shared</span>}</td>
+                </tr>
+              })}
+            </tbody></table>
+          </DataTableFrame>
+        ) : <EmptyState className="historical-empty" title={allMembers.length ? "No members match that filter." : "No completed faction roster is available."} description={allMembers.length ? "Change the activity filter or search term." : "The scheduled roster collector will populate this view when its first full run succeeds."} />}
+      </section>
+      <footer className="module-footer"><span>Signed in as {playerName} · Public faction roster fields only</span></footer>
+    </main>
+  )
+}
+
+type FactionActivityEvent = {
+  id: string
+  eventType: "member_added" | "member_removed" | "activity_changed" | "status_changed" | "wall_changed" | "oc_changed" | "early_discharge_changed" | "revive_setting_changed" | "position_changed"
+  occurredAt: string
+  userId: string
+  memberName: string
+  detail: string
+  previousValue: string | null
+  currentValue: string | null
+}
+
+type FactionInactivityBand = "normal" | "inactive_24h" | "inactive_72h" | "unknown"
+type FactionInactivityMember = {
+  userId: string
+  name: string
+  position: string | null
+  level: number | null
+  lastActionStatus: string | null
+  lastActionAt: string | null
+  elapsedSeconds: number | null
+  classification: FactionInactivityBand
+  statusDescription: string | null
+  statusDetails: string | null
+  statusState: string | null
+  statusUntil: string | null
+  reviveSetting: string | null
+  isOnWall: boolean | null
+  isInOc: boolean | null
+  hasEarlyDischarge: boolean | null
+}
+type FactionActivityMemberProfile = FactionInactivityMember & {
+  rosterCapturedAt: string
+  estimatedJoinedAt: string | null
+  firstSeenAt: string | null
+  leftObservedAt: string | null
+  observedChangeCount: number
+  lastObservedChangeAt: string | null
+  memberEventsTruncated: boolean
+}
+type FactionInactivityTrendPoint = {
+  capturedAt: string
+  lastActionAt: string | null
+  lastActionStatus: string | null
+  elapsedSeconds: number | null
+  classification: FactionInactivityBand
+}
+
+type FactionActivityPayload = {
+  generatedAt: string
+  comparisonStatus: "compared" | "waiting_for_roster" | "waiting_for_previous_roster"
+  latestRoster: { runId: string; capturedAt: string; scheduledAt: string; memberCount: number } | null
+  previousRoster: { runId: string; capturedAt: string; scheduledAt: string; memberCount: number } | null
+  historyRangeDays: 7 | 30 | 90
+  samplingIntervalHours: number
+  sampledSnapshotCount: number
+  oldestSampledAt: string | null
+  historyTruncated: boolean
+  eventCount: number
+  totalObservedEventCount: number
+  eventsTruncated: boolean
+  eventCounts: Record<string, number>
+  events: FactionActivityEvent[]
+  inactivityCounts: Record<FactionInactivityBand, number>
+  inactivityMembers: FactionInactivityMember[]
+  memberProfile: FactionActivityMemberProfile | null
+  memberEvents: FactionActivityEvent[]
+  memberEventsTruncated: boolean
+  memberTrend: {
+    memberId: string | null
+    memberName: string | null
+    sampleCount: number
+    knownSampleCount: number
+    points: FactionInactivityTrendPoint[]
+  }
+}
+
+type FactionActivityFilter = "all" | "membership" | "status" | "flags" | "settings" | "position"
+
+const factionActivityLabels: Record<FactionActivityEvent["eventType"], string> = {
+  member_added: "Member added",
+  member_removed: "Member removed",
+  activity_changed: "Activity status",
+  status_changed: "Member status",
+  wall_changed: "Wall status",
+  oc_changed: "OC status",
+  early_discharge_changed: "Early discharge",
+  revive_setting_changed: "Revive setting",
+  position_changed: "Position changed",
+}
+
+function factionActivityCategory(type: FactionActivityEvent["eventType"]): Exclude<FactionActivityFilter, "all"> {
+  if (type === "member_added" || type === "member_removed") return "membership"
+  if (type === "activity_changed" || type === "status_changed") return "status"
+  if (type === "wall_changed" || type === "oc_changed" || type === "early_discharge_changed") return "flags"
+  if (type === "revive_setting_changed") return "settings"
+  return "position"
+}
+
+function factionInactivityLabel(classification: FactionInactivityBand): string {
+  if (classification === "inactive_72h") return "72H+ inactive"
+  if (classification === "inactive_24h") return "24H+ inactive"
+  if (classification === "normal") return "Normal"
+  return "Unknown"
+}
+
+function factionElapsedDuration(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds)) return "Unknown"
+  const safe = Math.max(0, Math.floor(seconds))
+  const days = Math.floor(safe / 86400)
+  const hours = Math.floor((safe % 86400) / 3600)
+  const minutes = Math.floor((safe % 3600) / 60)
+  if (days > 0) return days + "d " + hours + "h"
+  if (hours > 0) return hours + "h " + minutes + "m"
+  return minutes + "m"
+}
+
+function FactionActivityFeed({ playerName, apiBase, sessionToken }: FactionWorkspaceProps) {
+  const [payload, setPayload] = useState<FactionActivityPayload | null>(null)
+  const [filter, setFilter] = useState<FactionActivityFilter>("all")
+  const [search, setSearch] = useState("")
+  const [rangeDays, setRangeDays] = useState<7 | 30 | 90>(30)
+  const [selectedMemberId, setSelectedMemberId] = useState("")
+  const [visibleEventCount, setVisibleEventCount] = useState(50)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState("")
+
+  const load = async () => {
+    setBusy(true)
+    setError("")
+    try {
+      const query = "?days=" + rangeDays + (selectedMemberId ? "&memberId=" + encodeURIComponent(selectedMemberId) : "")
+      const response = await fetch(apiBase + "/api/faction/activity" + query, {
+        headers: { Authorization: "Bearer " + sessionToken },
+      })
+      const result = await response.json() as { error?: string } & Partial<FactionActivityPayload>
+      if (!response.ok) throw new Error(result.error || "Could not load faction activity.")
+      if (!Array.isArray(result.events) || !result.comparisonStatus || !result.memberTrend || !Array.isArray(result.inactivityMembers)) {
+        throw new Error("The faction activity response is incomplete.")
+      }
+      setPayload(result as FactionActivityPayload)
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load faction activity.")
+      setPayload(null)
+    } finally { setBusy(false) }
+  }
+
+  useEffect(() => { void load() }, [apiBase, sessionToken, rangeDays, selectedMemberId])
+  useEffect(() => { setVisibleEventCount(50) }, [filter, search, rangeDays])
+
+  const currentFallenIds = new Set([
+    ...(payload?.inactivityMembers ?? [])
+      .filter(member => isFallenFactionStatus(member.statusDescription))
+      .map(member => member.userId),
+    ...(payload?.memberProfile && isFallenFactionStatus(payload.memberProfile.statusDescription)
+      ? [payload.memberProfile.userId]
+      : []),
+  ])
+  const visibleInactivityMembers = (payload?.inactivityMembers ?? []).filter(member => !currentFallenIds.has(member.userId))
+  const visibleMemberProfile = payload?.memberProfile &&
+    !currentFallenIds.has(payload.memberProfile.userId) &&
+    !isFallenFactionStatus(payload.memberProfile.statusDescription)
+    ? payload.memberProfile
+    : null
+  const visibleEvents = (payload?.events ?? []).filter(event => !currentFallenIds.has(event.userId))
+  const visibleMemberEvents = (payload?.memberEvents ?? []).filter(event => !currentFallenIds.has(event.userId))
+  const visibleTrendAvailable = Boolean(payload?.memberTrend.memberId && !currentFallenIds.has(payload.memberTrend.memberId))
+  useEffect(() => {
+    if (payload && selectedMemberId && !visibleInactivityMembers.some(member => member.userId === selectedMemberId)) {
+      setSelectedMemberId("")
+    }
+  }, [payload, selectedMemberId])
+
+  const formatAt = (value: string) => {
+    const date = new Date(value)
+    if (!Number.isFinite(date.getTime())) return "Unknown time"
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: "UTC", weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+    }).format(date) + " UTC"
+  }
+  const events = visibleEvents.filter(event => {
+    const term = search.trim().toLowerCase()
+    const matchesSearch = !term || [event.memberName, event.userId, event.detail, event.previousValue, event.currentValue]
+      .some(value => String(value ?? "").toLowerCase().includes(term))
+    return matchesSearch && (filter === "all" || factionActivityCategory(event.eventType) === filter)
+  })
+  const comparisonLabel = payload?.comparisonStatus === "compared"
+    ? "Sampled completed rosters compared"
+    : payload?.comparisonStatus === "waiting_for_previous_roster"
+      ? "Waiting for a second completed roster"
+      : "Waiting for the first completed roster"
+  const typeCount = (type: FactionActivityEvent["eventType"]) => visibleEvents.filter(event => event.eventType === type).length
+  const activeMemberId = selectedMemberId || (visibleTrendAvailable ? payload?.memberTrend.memberId : "") || ""
+  const selectedMember = visibleInactivityMembers.find(member => member.userId === activeMemberId) ?? null
+  const trendPoints = visibleTrendAvailable ? payload?.memberTrend.points ?? [] : []
+  const visibleInactivityCounts = {
+    normal: visibleInactivityMembers.filter(member => member.classification === "normal").length,
+    inactive_24h: visibleInactivityMembers.filter(member => member.classification === "inactive_24h").length,
+    inactive_72h: visibleInactivityMembers.filter(member => member.classification === "inactive_72h").length,
+    unknown: visibleInactivityMembers.filter(member => member.classification === "unknown").length,
+  }
+  const trendMaximum = Math.max(1, ...trendPoints.map(point => point.elapsedSeconds ?? 0))
+
+  return (
+    <main className="module-page faction-module faction-activity-module">
+      <section className="module-heading"><h1>Activity</h1><p>Roster changes and inactivity over time.</p></section>
+      {error && <p className="settings-feedback error" role="alert">{error}</p>}
+      <section className="faction-activity-freshness">
+        <div><small>LATEST COMPLETED ROSTER</small><strong>{payload?.latestRoster ? formatAt(payload.latestRoster.capturedAt) : "—"}</strong></div>
+        <div><small>OLDEST SAMPLED ROSTER</small><strong>{payload?.oldestSampledAt ? formatAt(payload.oldestSampledAt) : "—"}</strong></div>
+        <div><small>COMPARISON</small><strong>{comparisonLabel}</strong></div>
+        <div><small>OBSERVED CHANGES</small><strong>{payload?.eventCount ?? "—"}{payload?.eventsTruncated ? "+" : ""}</strong></div>
+        <button type="button" onClick={() => void load()} disabled={busy}>{busy ? "Refreshing…" : "Refresh ↻"}</button>
+      </section>
+      <section className="faction-activity-summary">
+        <article><small>MEMBERS ADDED</small><strong>{typeCount("member_added")}</strong></article>
+        <article><small>DEPARTURES OBSERVED</small><strong>{typeCount("member_removed")}</strong></article>
+        <article><small>ACTIVITY / STATUS CHANGES</small><strong>{typeCount("activity_changed") + typeCount("status_changed")}</strong></article>
+        <article><small>WALL / OC CHANGES</small><strong>{typeCount("wall_changed") + typeCount("oc_changed")}</strong></article>
+        <article><small>REVIVE-SETTING CHANGES</small><strong>{typeCount("revive_setting_changed")}</strong></article>
+      </section>
+      <section className="faction-inactivity-workspace">
+        <div className="faction-inactivity-heading">
+          <div><div className="halloween-status"><i /> PUBLIC LAST-ACTION HISTORY</div><h2>Member inactivity trends</h2><p>Current roster counts and the selected member's recorded last-action age at each sampled snapshot.</p></div>
+          <div className="faction-inactivity-controls">
+            <label>History range<select aria-label="Activity history range" value={rangeDays} onChange={event => setRangeDays(Number(event.target.value) as 7 | 30 | 90)}><option value={7}>7 days · hourly</option><option value={30}>30 days · every 4h</option><option value={90}>90 days · daily</option></select></label>
+            <label>Member trend<select aria-label="Select member inactivity trend" value={selectedMemberId || (visibleTrendAvailable ? payload?.memberTrend.memberId : "") || ""} onChange={event => setSelectedMemberId(event.target.value)}><option value="" disabled>{visibleInactivityMembers.length ? "Select member" : "No eligible members"}</option>{visibleInactivityMembers.map(member => <option key={member.userId} value={member.userId}>{member.name} · #{member.userId}</option>)}</select></label>
+          </div>
+        </div>
+        <div className="faction-inactivity-summary">
+          <article className="normal"><small>NORMAL</small><strong>{payload ? visibleInactivityCounts.normal : "—"}</strong></article>
+          <article className="inactive_24h"><small>24H+ INACTIVE</small><strong>{payload ? visibleInactivityCounts.inactive_24h : "—"}</strong></article>
+          <article className="inactive_72h"><small>72H+ INACTIVE</small><strong>{payload ? visibleInactivityCounts.inactive_72h : "—"}</strong></article>
+          <article className="unknown"><small>UNKNOWN</small><strong>{payload ? visibleInactivityCounts.unknown : "—"}</strong></article>
+        </div>
+        <div className="faction-inactivity-trend">
+          <div className="faction-inactivity-trend-heading"><div><small>SELECTED MEMBER</small><strong>{selectedMember?.name || (visibleTrendAvailable ? payload?.memberTrend.memberName : null) || "No member available"}</strong><span>{selectedMember ? "#" + selectedMember.userId + " · " + factionInactivityLabel(selectedMember.classification) + " · " + factionElapsedDuration(selectedMember.elapsedSeconds) + " since last action" : "Waiting for public last-action samples"}</span></div><div><small>KNOWN SAMPLES</small><strong>{payload && visibleTrendAvailable ? payload.memberTrend.knownSampleCount + " / " + payload.memberTrend.sampleCount : "—"}</strong></div></div>
+          {trendPoints.length ? <div className="faction-inactivity-history-scroll" role="region" aria-label="All sampled member inactivity observations" tabIndex={0}>
+            <ol className="faction-inactivity-points">{trendPoints.map(point => <li key={point.capturedAt} className={point.classification}>
+              <div className="faction-inactivity-point-time">{formatAt(point.capturedAt)}</div>
+              <div className="faction-inactivity-point-track" aria-hidden="true"><i style={{ width: (point.elapsedSeconds === null ? 0 : Math.max(3, point.elapsedSeconds / trendMaximum * 100)) + "%" }} /></div>
+              <div className="faction-inactivity-point-value"><strong>{factionElapsedDuration(point.elapsedSeconds)}</strong><span>{factionInactivityLabel(point.classification)}</span></div>
+            </li>)}</ol>
+          </div> : <div className="historical-empty"><strong>No sampled last-action history for this member.</strong><span>Unknown timestamps remain unknown. The next completed public roster will add another observation.</span></div>}
+          <p className="faction-inactivity-footnote">Showing all {trendPoints.length} returned observations for this range{payload?.historyTruncated ? "; older samples were omitted at the 180-snapshot history cap" : ""}. Last-action age is recalculated at each snapshot; a missing timestamp is never counted as inactivity.</p>
+        </div>
+        <p className="faction-inactivity-provenance">Range: {payload?.historyRangeDays ?? rangeDays} days · sample spacing: {payload?.samplingIntervalHours ?? (rangeDays === 7 ? 1 : rangeDays === 30 ? 4 : 24)} hour(s) · {payload?.sampledSnapshotCount ?? 0} completed roster samples{payload?.historyTruncated ? " · oldest samples omitted at the history cap" : ""}.</p>
+      </section>
+      <section className="halloween-panel faction-activity-panel faction-member-drilldown" aria-label="Selected faction member profile">
+        <div className="faction-directory-heading">
+          <div><div className="halloween-status"><i /> PUBLIC MEMBER PROFILE</div><h2>Member drilldown</h2><p>Latest public roster context, recorded membership observations and this member's sampled changes.</p></div>
         </div>
         {visibleMemberProfile ? <>
           <div className="faction-weekly-member-meta">
