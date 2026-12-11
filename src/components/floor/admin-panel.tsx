@@ -767,7 +767,7 @@ const loadPrivateLiveDiagnostics = useCallback(async () => {
       <div className="admin-section-heading"><div><h2>Refresh and maintenance jobs</h2><p>Jobs are tracked in D1, prevent equivalent concurrent requests, and report final outcomes.</p></div><button type="button" className="secondary-button" onClick={() => void loadJobs()}>Refresh job list ↻</button></div>
       <section className="panel admin-subpanel">
         <div className="panel-heading"><div><h3>Admin endpoint refresh</h3><p>Select the live Torn endpoints and exactly which dashboard users should receive the refresh.</p></div><span className={settings.manualRefreshEnabled ? "admin-status good" : "admin-status danger"}>{settings.manualRefreshEnabled ? "Enabled by policy" : "Disabled by policy"}</span></div>
-        <div className="admin-settings-list">{REFRESH_ENDPOINT_OPTIONS.map((option) => <label className="admin-setting-row" key={option.value}>
+        <div className="admin-refresh-endpoint-grid">{REFRESH_ENDPOINT_OPTIONS.map((option) => <label className="admin-refresh-endpoint-option" key={option.value}>
           <span><strong>{option.label}</strong><small>{option.endpoint}</small><small>{option.description}</small></span>
           <input type="checkbox" checked={refreshEndpoints.includes(option.value)} disabled={!actionsArmed || !settings.manualRefreshEnabled || endpointRefreshBusy} onChange={(event) => setRefreshEndpoints((current) => event.target.checked ? [...current, option.value] : current.filter((value) => value !== option.value))} />
         </label>)}</div>
