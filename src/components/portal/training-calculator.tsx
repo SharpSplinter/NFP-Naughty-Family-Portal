@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { WorkspaceTabs } from "./ui-primitives"
 import "./training-calculator.css"
 import { parseGymHistoryLog } from "../../lib/gym-training/history.js"
@@ -114,42 +114,67 @@ type GymGainCalibrationProfile = {
   samples: Partial<Record<StatKey, GymGainCalibrationSample[]>>
 }
 
-function gymGainCalibrationStorageKey(playerName: string): string {
+function gymGainCalibrationStorageKey(playerId: string): string {
+  return /^[1-9]\d*$/.test(playerId) ? "nfp:gym-gain-calibration:v2:" + playerId : ""
+}
+function legacyGymGainCalibrationStorageKey(playerName: string): string {
   const normalized = playerName.trim().toLowerCase().replace(/[^a-z0-9]/g, "")
   return normalized ? "ncd:gym-gain-calibration:v1:" + normalized : ""
 }
-function readGymGainCalibrationProfile(storageKey: string): GymGainCalibrationProfile {
+function normalizeGymGainCalibrationProfile(parsed: unknown): GymGainCalibrationProfile {
   const empty: GymGainCalibrationProfile = { version: 1, samples: {} }
-  if (!storageKey || typeof window === "undefined") return empty
-  try {
-    const raw = window.localStorage.getItem(storageKey)
-    if (!raw) return empty
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed !== "object" || parsed === null || (parsed as { version?: unknown }).version !== 1) return empty
-    const source = (parsed as { samples?: unknown }).samples
-    if (typeof source !== "object" || source === null) return empty
-    const samples: Partial<Record<StatKey, GymGainCalibrationSample[]>> = {}
-    for (const stat of ["strength", "defense", "speed", "dexterity"] as StatKey[]) {
-      const entries = (source as Record<string, unknown>)[stat]
-      if (!Array.isArray(entries)) continue
-      samples[stat] = entries.filter((entry): entry is GymGainCalibrationSample => {
-        if (typeof entry !== "object" || entry === null) return false
-        const item = entry as Partial<GymGainCalibrationSample>
-        return item.modelVersion === "gym-gain-v1"
-          && item.stat === stat
-          && typeof item.logId === "string"
-          && typeof item.gymId === "string"
-          && typeof item.correctionFactor === "number"
-          && Number.isFinite(item.correctionFactor)
-          && item.correctionFactor >= 0.9 && item.correctionFactor <= 1.1
-          && typeof item.dots === "number" && Number.isFinite(item.dots)
-          && typeof item.modifier === "number" && Number.isFinite(item.modifier)
-      }).slice(-8)
-    }
-    return { version: 1, samples }
-  } catch {
-    return empty
+  if (typeof parsed !== "object" || parsed === null || (parsed as { version?: unknown }).version !== 1) return empty
+  const source = (parsed as { samples?: unknown }).samples
+  if (typeof source !== "object" || source === null) return empty
+  const samples: Partial<Record<StatKey, GymGainCalibrationSample[]>> = {}
+  for (const stat of ["strength", "defense", "speed", "dexterity"] as StatKey[]) {
+    const entries = (source as Record<string, unknown>)[stat]
+    if (!Array.isArray(entries)) continue
+    const valid = entries.filter((entry): entry is GymGainCalibrationSample => {
+      if (typeof entry !== "object" || entry === null) return false
+      const item = entry as Partial<GymGainCalibrationSample>
+      return item.modelVersion === "gym-gain-v1"
+        && item.stat === stat
+        && typeof item.logId === "string" && item.logId.trim().length > 0 && item.logId.length <= 128
+        && typeof item.gymId === "string" && item.gymId.trim().length > 0 && item.gymId.length <= 80
+        && typeof item.timestamp === "number" && Number.isFinite(item.timestamp) && item.timestamp > 0
+        && typeof item.startingHappy === "number" && Number.isFinite(item.startingHappy) && item.startingHappy >= 0 && item.startingHappy <= 99999
+        && typeof item.energyUsed === "number" && Number.isFinite(item.energyUsed) && item.energyUsed > 0 && item.energyUsed <= 10000
+        && typeof item.trains === "number" && Number.isInteger(item.trains) && item.trains > 0 && item.trains <= 1000
+        && (item.happyUsed === null || (typeof item.happyUsed === "number" && Number.isFinite(item.happyUsed) && item.happyUsed >= 0 && item.happyUsed <= 99999))
+        && typeof item.actualGain === "number" && Number.isFinite(item.actualGain) && item.actualGain > 0
+        && typeof item.expectedGain === "number" && Number.isFinite(item.expectedGain) && item.expectedGain > 0
+        && typeof item.correctionFactor === "number"
+        && Number.isFinite(item.correctionFactor)
+        && item.correctionFactor >= 0.9 && item.correctionFactor <= 1.1
+        && typeof item.dots === "number" && Number.isFinite(item.dots) && item.dots > 0 && item.dots <= 10
+        && typeof item.modifier === "number" && Number.isFinite(item.modifier) && item.modifier > 0 && item.modifier <= 100
+    })
+    const byLogId = new Map(valid.map(sample => [sample.logId, sample]))
+    samples[stat] = Array.from(byLogId.values()).sort((left, right) => left.timestamp - right.timestamp).slice(-8)
   }
+  return { version: 1, samples }
+}
+function mergeGymGainCalibrationProfiles(...profiles: GymGainCalibrationProfile[]): GymGainCalibrationProfile {
+  const samples: Partial<Record<StatKey, GymGainCalibrationSample[]>> = {}
+  for (const stat of ["strength", "defense", "speed", "dexterity"] as StatKey[]) {
+    const byLogId = new Map<string, GymGainCalibrationSample>()
+    for (const profile of profiles) for (const sample of profile.samples[stat] || []) byLogId.set(sample.logId, sample)
+    samples[stat] = Array.from(byLogId.values()).sort((left, right) => left.timestamp - right.timestamp).slice(-8)
+  }
+  return { version: 1, samples }
+}
+function readGymGainCalibrationProfile(storageKey: string, legacyStorageKey: string): GymGainCalibrationProfile {
+  if (typeof window === "undefined") return { version: 1, samples: {} }
+  const profiles: GymGainCalibrationProfile[] = []
+  for (const key of [storageKey, legacyStorageKey]) {
+    if (!key) continue
+    try {
+      const raw = window.localStorage.getItem(key)
+      if (raw) profiles.push(normalizeGymGainCalibrationProfile(JSON.parse(raw) as unknown))
+    } catch { /* Browser storage may be unavailable or contain invalid data. */ }
+  }
+  return mergeGymGainCalibrationProfiles(...profiles)
 }
 
 const STAT_OPTIONS: Array<{ value: StatKey; label: string }> = [
@@ -350,9 +375,9 @@ function prettyDate(timestamp: number): string {
   const date = new Date(timestamp * 1000)
   return Number.isFinite(date.getTime()) ? date.toLocaleString() : "Date unavailable"
 }
-type TrainingCalculatorProps = { playerName: string; apiBase: string; sessionToken: string; onNavigate: (path: string) => void }
+type TrainingCalculatorProps = { playerId: string; playerName: string; apiBase: string; sessionToken: string; onNavigate: (path: string) => void }
 
-export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken, onNavigate }: TrainingCalculatorProps) {
+export function TrainingCalculatorWorkspace({ playerId, playerName, apiBase, sessionToken, onNavigate }: TrainingCalculatorProps) {
   const [activeTab, setActiveTab] = useState<TabKey>("session")
   const [selectedStat, setSelectedStat] = useState<StatKey>("strength")
   const [selectedGymId, setSelectedGymId] = useState("")
@@ -429,19 +454,84 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
   const [projectionDays, setProjectionDays] = useState(30)
   const [dailyEnergyOverride, setDailyEnergyOverride] = useState("")
   const [priceOverrides, setPriceOverrides] = useState<Record<string, string>>({})
-  const calibrationStorageKey = gymGainCalibrationStorageKey(playerName)
+  const calibrationStorageKey = gymGainCalibrationStorageKey(playerId)
+  const legacyCalibrationStorageKey = legacyGymGainCalibrationStorageKey(playerName)
   const configStorageKey = "ncd:training-calculator-config:v1:" + playerName.trim().toLowerCase().replace(/[^a-z0-9]/g, "")
   const [calibrationProfile, setCalibrationProfile] = useState<GymGainCalibrationProfile>(
-    () => readGymGainCalibrationProfile(calibrationStorageKey),
+    () => readGymGainCalibrationProfile(calibrationStorageKey, legacyCalibrationStorageKey),
   )
+  const [calibrationHydrated, setCalibrationHydrated] = useState(false)
+  const [calibrationHydratedStorageKey, setCalibrationHydratedStorageKey] = useState("")
+  const calibrationReady = calibrationHydrated && calibrationHydratedStorageKey === calibrationStorageKey
+  const [calibrationSyncStatus, setCalibrationSyncStatus] = useState("Loading saved account calibration…")
+  const calibrationSaveQueue = useRef<Promise<void>>(Promise.resolve())
+  const calibrationLatestProfileJson = useRef("")
   const [calibrationLogId, setCalibrationLogId] = useState("")
   const [calibrationStartingHappy, setCalibrationStartingHappy] = useState("")
   const [calibrationMessage, setCalibrationMessage] = useState("")
   const [configHydrated, setConfigHydrated] = useState(false)
   useEffect(() => {
-    if (!calibrationStorageKey) return
-    try { window.localStorage.setItem(calibrationStorageKey, JSON.stringify(calibrationProfile)) } catch { /* Browser storage may be unavailable. */ }
-  }, [calibrationStorageKey, calibrationProfile])
+    let cancelled = false
+    setCalibrationHydrated(false)
+    setCalibrationHydratedStorageKey("")
+    const localProfile = readGymGainCalibrationProfile(calibrationStorageKey, legacyCalibrationStorageKey)
+    if (!sessionToken || !apiBase) {
+      setCalibrationProfile(localProfile)
+      setCalibrationHydratedStorageKey(calibrationStorageKey)
+      setCalibrationHydrated(true)
+      setCalibrationSyncStatus("Using this browser's saved calibration.")
+      return () => { cancelled = true }
+    }
+    void fetch(apiBase + "/api/me/training-calibration", {
+      headers: { Authorization: "Bearer " + sessionToken },
+      cache: "no-store",
+    }).then(async response => {
+      const payload = await response.json().catch(() => ({})) as { error?: string; profile?: unknown }
+      if (!response.ok) throw new Error(payload.error || "Could not load saved training calibration.")
+      if (cancelled) return
+      const remoteProfile = normalizeGymGainCalibrationProfile(payload.profile)
+      setCalibrationProfile(mergeGymGainCalibrationProfiles(remoteProfile, localProfile))
+      setCalibrationSyncStatus("Account calibration loaded.")
+      setCalibrationHydratedStorageKey(calibrationStorageKey)
+      setCalibrationHydrated(true)
+    }).catch(caught => {
+      if (cancelled) return
+      setCalibrationProfile(localProfile)
+      setCalibrationSyncStatus(caught instanceof Error ? "Account sync unavailable: " + caught.message : "Account sync unavailable; using browser copy.")
+      setCalibrationHydratedStorageKey(calibrationStorageKey)
+      setCalibrationHydrated(true)
+    })
+    return () => { cancelled = true }
+  }, [apiBase, sessionToken, calibrationStorageKey, legacyCalibrationStorageKey])
+
+  useEffect(() => {
+    if (!calibrationReady) return
+    if (calibrationStorageKey) {
+      try { window.localStorage.setItem(calibrationStorageKey, JSON.stringify(calibrationProfile)) } catch { /* Browser storage may be unavailable. */ }
+    }
+    if (legacyCalibrationStorageKey) {
+      try { window.localStorage.removeItem(legacyCalibrationStorageKey) } catch { /* Browser storage may be unavailable. */ }
+    }
+    if (!sessionToken || !apiBase) return
+    const profileJson = JSON.stringify(calibrationProfile)
+    calibrationLatestProfileJson.current = profileJson
+    setCalibrationSyncStatus("Saving calibration to your Torn account…")
+    calibrationSaveQueue.current = calibrationSaveQueue.current.catch(() => undefined).then(async () => {
+      const response = await fetch(apiBase + "/api/me/training-calibration", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + sessionToken, "Content-Type": "application/json" },
+        body: profileJson,
+        keepalive: true,
+      })
+      const payload = await response.json().catch(() => ({})) as { error?: string }
+      if (!response.ok) throw new Error(payload.error || "Could not save training calibration.")
+      if (calibrationLatestProfileJson.current === profileJson) setCalibrationSyncStatus("Calibration saved to your Torn account.")
+    }).catch(caught => {
+      if (calibrationLatestProfileJson.current === profileJson) {
+        setCalibrationSyncStatus(caught instanceof Error ? "Account save failed: " + caught.message : "Account save failed; browser copy retained.")
+      }
+    })
+  }, [apiBase, sessionToken, calibrationStorageKey, legacyCalibrationStorageKey, calibrationReady, calibrationProfile])
 
   const configSnapshotJson = JSON.stringify({
     version: 1,
@@ -1150,7 +1240,7 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
       delete samples[selectedStat]
       return { version: 1, samples }
     })
-    setCalibrationMessage("Removed this browser's " + selectedStat + " calibration.")
+    setCalibrationMessage("Removed this Torn account's " + selectedStat + " calibration.")
   }
   const canRefresh = !loading && Boolean(apiBase && sessionToken)
   const setPriceOverride = (key: string, value: string) => setPriceOverrides(current => ({ ...current, [key]: value }))
@@ -1698,11 +1788,11 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
         <div className="tc-calibration-panel">
           <div className="tc-history-heading"><div><span>PLAYER-SPECIFIC MODEL CORRECTION</span><h2>Calibrate against a verified Torn log</h2></div>
             <span>{gymTrainCalibration.sampleCount ? "Active for this Gym Trains setup" : "No matching calibration"}</span></div>
-          <p className="tc-muted">Choose a stored or live Torn training log matching the selected stat and gym, then enter the happiness immediately before that session. The calibration is kept locally in this browser for this player. It does not change the displayed faction or education perks and does not write to portal D1.</p>
+          <p className="tc-muted">Choose a stored or live Torn training log matching the selected stat and gym, then enter the happiness immediately before that session. The calibration is saved to this Torn account and mirrored locally for offline continuity. Each sample is tied to its stat, gym, gym dots, and live modifier; it never changes displayed faction or education perks.</p>
           <div className="tc-form-grid">
             <label className="tc-field"><span>Verified Torn training log</span>
               <select data-testid="training-calibration-log" value={selectedCalibrationCandidate?.log.logId || ""}
-                onChange={event => setCalibrationLogId(event.target.value)} disabled={!calibrationCandidates.length}>
+                onChange={event => setCalibrationLogId(event.target.value)} disabled={!calibrationReady || !calibrationCandidates.length}>
                 {calibrationCandidates.length
                   ? calibrationCandidates.map(item => <option key={item.log.logId} value={item.log.logId}>
                       {prettyDate(item.log.timestamp)} · {fmt(item.details.trains || 0)} train(s) · +{fmt(item.details.gain || 0, 2)} · #{item.log.logId}
@@ -1718,18 +1808,18 @@ export function TrainingCalculatorWorkspace({ playerName, apiBase, sessionToken,
               <strong>{gymTrainCalibration.sampleCount ? fmt(gymTrainCalibration.factor, 6) + "×" : "Not yet calibrated"}</strong>
               <small>{gymTrainCalibration.sampleCount + " matching verified log(s) · correction applies only when this Gym Trains stat, gym dots and live perk multiplier match."}</small>
             </div>
-            <div className="tc-readout-field"><span>Selected stat samples saved in this browser</span>
+            <div className="tc-readout-field"><span>Selected stat samples saved to this Torn account</span>
               <strong>{selectedStatCalibrationSamples.length}</strong>
-              <small>Up to eight log samples are retained per battle stat; the median correction is used to reduce the effect of individual train variation.</small>
+              <small>Up to eight verified log samples are retained per battle stat; the median correction is used to reduce the effect of individual train variation. {calibrationSyncStatus}</small>
             </div>
           </div>
           <button type="button" className="tc-primary-button" data-testid="training-calibration-apply"
             onClick={applyGymCalibration}
-            disabled={!selectedCalibrationCandidate || !calibrationStartingHappy.trim()}>
+            disabled={!calibrationReady || !selectedCalibrationCandidate || !calibrationStartingHappy.trim()}>
             Save calibration from selected log
           </button>
           {selectedStatCalibrationSamples.length > 0 && <button type="button" className="tc-secondary-button"
-            data-testid="training-calibration-reset" onClick={resetGymCalibration}>Reset {gymTrainStatLabel} calibration</button>}
+            data-testid="training-calibration-reset" onClick={resetGymCalibration} disabled={!calibrationReady}>Reset {gymTrainStatLabel} calibration</button>}
           {!historyConnected && <p className="tc-muted">Connect Gym Training history in Account Settings to select verified Torn logs here.</p>}
           {calibrationMessage && <p className="tc-inline-note" role="status">{calibrationMessage}</p>}
         </div>

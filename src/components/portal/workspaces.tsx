@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActionButton, DataTableFrame, EmptyState, WorkspaceHeader, WorkspaceTabs } from "./ui-primitives"
 import { calculateHalloweenBoosterCooldown, calculateHalloweenDashboardBoostersReceived, calculateHalloweenDashboardBoostersUsed, calculateHalloweenEffectiveProcRate, calculateHalloweenRevitalizeProcRate, calculateHalloweenTreatMultiplierEligibleAwards, type HalloweenEventMetrics } from "../../lib/halloween/metrics"
 import type { HalloweenExchangeMarketValue } from "../../lib/halloween/market-value"
@@ -914,6 +914,7 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
   const [historyPayload, setHistoryPayload] = useState<FactionWeeklyHistoryPayload | null>(null)
   const [historyBusy, setHistoryBusy] = useState(false)
   const [historyError, setHistoryError] = useState("")
+  const historyRequestSequence = useRef(0)
   const [statusFilter, setStatusFilter] = useState<WeeklyLeaderboardStatusFilter>("all")
   const [participationFilter, setParticipationFilter] = useState<WeeklyLeaderboardParticipationFilter>("all")
   const [anomaliesOnly, setAnomaliesOnly] = useState(false)
@@ -959,10 +960,16 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
     }
   }
 
-  const loadHistoryComparison = async () => {
-    if (!historyWeekStart) return
+  const loadHistoryComparison = useCallback(async () => {
+    if (!historyWeekStart) {
+      setHistoryPayload(null)
+      setHistoryBusy(false)
+      return
+    }
+    const requestId = ++historyRequestSequence.current
     setHistoryBusy(true)
     setHistoryError("")
+    setHistoryPayload(null)
     try {
       const query = new URLSearchParams({ weekStart: historyWeekStart, metric })
       if (compareWeekStart && compareWeekStart < historyWeekStart) query.set("compareTo", compareWeekStart)
@@ -973,15 +980,24 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
       if (!response.ok || !result.report || !Array.isArray(result.members)) {
         throw new Error(result.error || "Could not load that completed weekly report.")
       }
+      if (requestId !== historyRequestSequence.current) return
       setHistoryPayload(result as FactionWeeklyHistoryPayload)
     } catch (caught) {
+      if (requestId !== historyRequestSequence.current) return
       setHistoryError(caught instanceof Error ? caught.message : "Could not load completed weekly comparison.")
       setHistoryPayload(null)
-    } finally { setHistoryBusy(false) }
-  }
+    } finally {
+      if (requestId === historyRequestSequence.current) setHistoryBusy(false)
+    }
+  }, [apiBase, compareWeekStart, historyWeekStart, metric, sessionToken])
 
   useEffect(() => { void load() }, [apiBase, sessionToken, metric])
   useEffect(() => { void loadHistoryWeeks() }, [apiBase, sessionToken])
+  useEffect(() => {
+    if (!historyWeekStart) return
+    void loadHistoryComparison()
+    return () => { historyRequestSequence.current += 1 }
+  }, [historyWeekStart, loadHistoryComparison])
 
   const filtered = filterAndSortWeeklyMembers(payload?.members || [], {
     search,
@@ -1000,6 +1016,12 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
         ? payload.summary.battleStatsChangePercent.knownMembers
         : payload.summary[metric].knownMembers
   const noKnownSelectedMetricData = Boolean(payload?.members.length && selectedMetricKnownMembers === 0)
+  const sortedHistoryMembers = useMemo(() => (historyPayload?.members ?? []).slice().sort((left: FactionWeeklyHistoryMember, right: FactionWeeklyHistoryMember) => {
+    if (left.rank === null && right.rank === null) return left.name.localeCompare(right.name)
+    if (left.rank === null) return 1
+    if (right.rank === null) return -1
+    return left.rank - right.rank || left.name.localeCompare(right.name)
+  }), [historyPayload])
   const formatNumber = (value: number | null, selected: FactionWeeklyRankingMetric = metric) => {
     if (value === null || !Number.isFinite(value)) return "—"
     if (selected === "networth") return (value < 0 ? "−$" : "$") + Math.round(Math.abs(value)).toLocaleString()
@@ -1250,11 +1272,9 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
                   )}
                 </select>
               </label>
-              <button type="button" onClick={() => void loadHistoryComparison()} disabled={historyBusy || !historyWeekStart}>
-                {historyBusy ? "Loading…" : "Load report ↗"}
-              </button>
+              <span className="field-hint" role="status" aria-live="polite">{historyBusy ? "Updating report and week-to-week comparison…" : "Report and comparison update automatically."}</span>
             </div>
-            {historyPayload ? (
+            {historyBusy && !historyPayload ? <div className="historical-empty"><strong>Loading the selected weekly report…</strong><span>Current members will appear in rank order once the report is ready.</span></div> : historyPayload ? (
               <>
                 <div className="faction-weekly-history-meta">
                   <span>REPORT STATUS <strong>{historyPayload.report.status}</strong></span>
@@ -1262,11 +1282,12 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
                   <span>FINALIZED <strong>{formatUtc(historyPayload.report.finalizedAt)}</strong></span>
                   {historyPayload.comparedReport && <span>COMPARISON <strong>{formatUtc(historyPayload.comparedReport.weekStartAt)}</strong></span>}
                 </div>
+                <p className="field-hint">Showing all {sortedHistoryMembers.length.toLocaleString()} report members in ascending rank order. Unranked members appear after ranked members; no member limit is applied.</p>
                 <div className="historical-leaderboard">
                   <table>
                     <thead><tr><th>RANK</th><th>MEMBER</th><th>WEEKLY VALUE</th><th>PREVIOUS WEEK</th><th>WEEK CHANGE</th><th>PREVIOUS RANK</th><th>RANK MOVEMENT</th><th>DATA</th></tr></thead>
                     <tbody>
-                      {historyPayload.members.map(member => {
+                      {sortedHistoryMembers.map(member => {
                         const value = metricValue(member, metric)
                         const movement = member.comparison.rankMovement
                         return <tr key={member.userId}>
