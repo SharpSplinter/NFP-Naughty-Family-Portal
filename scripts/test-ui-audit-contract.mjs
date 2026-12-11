@@ -91,6 +91,7 @@ assert.equal(keySelections.get("sensitiveData"), "1", "The custom key must retai
 
 assert.ok(company.includes('import "../portal/responsive-overrides.css"'), "The shared responsive stylesheet must be loaded by the portal shell.");
 assert.ok(responsiveStyles.includes(".company-employee-table tbody td:nth-child(13)::before"), "The responsive employee roster must label every field in card mode.");
+assert.ok(responsiveStyles.includes("min-width: 0 !important"), "The responsive employee roster must override the desktop table minimum width.");
 assert.ok(responsiveStyles.includes("clamp(1500px, 88vw, 4200px)"), "The company dashboard content width must scale on ultra-wide screens.");
 assert.ok(responsiveStyles.includes("max-width: min(88vw, 4200px)"), "Portal modules must use fluid ultra-wide content widths.");
 assert.ok(responsiveStyles.includes(".christmas-town-module .christmas-town-collection") && responsiveStyles.includes(".halloween-panel"), "Holiday pages must have event-specific visual accents.");

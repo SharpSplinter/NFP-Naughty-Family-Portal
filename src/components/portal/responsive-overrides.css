@@ -99,6 +99,8 @@
 /* Company Employees: preserve all 13 metrics without horizontal scrolling. */
 .company-employee-table {
   width: 100%;
+  max-width: 100%;
+  min-width: 0 !important;
   table-layout: fixed;
   white-space: normal;
 }
@@ -186,6 +188,9 @@
   .company-employee-table tbody td:nth-child(12)::before { content: "WAGE"; }
   .company-employee-table tbody td:nth-child(13)::before { content: "DAYS IN COMPANY"; }
   .company-employee-table tbody td:first-child {
+    position: static;
+    left: auto;
+    box-shadow: none;
     grid-column: 1 / -1;
     padding-top: 3px;
   }
