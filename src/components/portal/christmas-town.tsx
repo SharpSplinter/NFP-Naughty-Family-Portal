@@ -109,7 +109,8 @@ function christmasTownSeasonRows(fromDate: string, toDate: string, jobs: Christm
     if (seasonEnd <= startMs || seasonStart >= endMs) continue
     const job = byYear.get(year)
     const eventEndMs = currentEvent?.eventYear === year ? Date.parse(currentEvent.endAt) : Number.NaN
-    const awaitingCompletion = !job && currentEvent?.eventYear === year && Number.isFinite(eventEndMs) && Date.now() < eventEndMs
+    const eventStartMs = currentEvent?.eventYear === year ? Date.parse(currentEvent.startAt) : Number.NaN
+    const awaitingCompletion = !job && currentEvent?.eventYear === year && Number.isFinite(eventStartMs) && Number.isFinite(eventEndMs) && Date.now() >= eventStartMs && Date.now() < eventEndMs
     seasons.push({ year, status: job?.status ?? (awaitingCompletion ? "awaiting_season_completion" : "not_collected"), job })
   }
   return seasons
