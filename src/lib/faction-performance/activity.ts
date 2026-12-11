@@ -6,6 +6,11 @@ export type FactionInactivityAssessment = {
   lastActionAt: string | null
 }
 
+/** Torn's canonical faction roster status.description label for a fallen member. */
+export function isFallenFactionStatus(statusDescription: string | null | undefined): boolean {
+  return typeof statusDescription === "string" && statusDescription.trim().toLocaleLowerCase() === "fallen"
+}
+
 /**
  * Classifies the age of Torn's public last_action timestamp at an observation time.
  * Missing/invalid inputs remain unknown; future timestamps are clamped to zero age.
