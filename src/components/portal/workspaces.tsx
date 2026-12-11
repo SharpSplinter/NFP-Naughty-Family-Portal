@@ -1115,6 +1115,7 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
           </div>
         ) : filtered.length ? (
           <DataTableFrame className="historical-leaderboard" ariaLabel="Weekly faction rankings">
+            {noKnownSelectedMetricData && showUnrankedRows && <div className="faction-weekly-no-metric-data"><strong>All selected metric values are currently unknown.</strong><span>These rows expose each member's collection status and baseline coverage; the dashes are not zero-valued results.</span><button type="button" className="secondary-button" onClick={() => setShowUnrankedRows(false)}>Hide member data states</button></div>}
             <table><thead><tr>{sortHeader("RANK", "rank")}{sortHeader("MEMBER", "name")}{sortHeader("POSITION", "position")}{sortHeader("SELECTED METRIC", "selectedMetric")}{sortHeader("XANAX", "xantaken")}{sortHeader("LSD", "lsdtaken")}{sortHeader("ALCOHOL", "alcoholused")}{sortHeader("BOOSTERS", "boostersused")}{sortHeader("ENERGY DRINKS", "energydrinkused")}{sortHeader("REFILLS", "refills")}{sortHeader("GYM ENERGY", "gymEnergy")}{sortHeader("BATTLE STATS GAINED", "battleStatsGained")}{sortHeader("% BATTLE STAT CHANGE", "battleStatsChangePercent")}{sortHeader("STARTING NETWORTH", "startingNetworth")}{sortHeader("CURRENT NETWORTH", "endingNetworth")}{sortHeader("NETWORTH CHANGE", "networth")}{sortHeader("DATA", "completeness")}</tr></thead><tbody>
               {filtered.map(member => <tr key={member.userId}>
                 <td>{member.rank === null ? "—" : "#" + member.rank}</td>
@@ -1724,7 +1725,7 @@ function factionElapsedDuration(seconds: number | null): string {
   return minutes + "m"
 }
 
-function FactionActivityFeed({ playerName, onNavigate, apiBase, sessionToken }: FactionWorkspaceProps) {
+function FactionActivityFeed({ playerName, apiBase, sessionToken }: FactionWorkspaceProps) {
   const [payload, setPayload] = useState<FactionActivityPayload | null>(null)
   const [filter, setFilter] = useState<FactionActivityFilter>("all")
   const [search, setSearch] = useState("")
