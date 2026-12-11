@@ -15,12 +15,12 @@ const [worker, authOptimizations, migration, orgMigration, adminPanel, organizat
   readFile(new URL("../src/components/floor/portal-feature-catalog.tsx", import.meta.url), "utf8"),
 ])
 
-assert.match(accountSettings, /<DiscordDmSettingsCard apiBase=\\{props\\.apiBase\\} sessionToken=\\{props\\.sessionToken\\} \\/>/, "Account Settings must render the Discord private DM controls")
-assert.match(discordDmSettings, /\\/api\\/me\\/discord-link-code/, "Account Settings must generate secure one-time Discord link codes")
-assert.match(discordDmSettings, /\\/api\\/me\\/discord-link/, "Account Settings must read and update the linked Discord account")
-assert.match(discordDmSettings, /alertsEnabled/, "Account Settings must expose the daily private DM opt-in")
-assert.match(discordDmSettings, /Reconnect Discord/, "Linked Discord accounts must be reconnectable from Account Settings")
-assert.match(discordDmSettings, /\\/link-code/, "The link panel must explain the Discord redemption command")
+assert.ok(accountSettings.includes('<DiscordDmSettingsCard apiBase={props.apiBase} sessionToken={props.sessionToken} />'), "Account Settings must render the Discord private DM controls")
+assert.ok(discordDmSettings.includes("/api/me/discord-link-code"), "Account Settings must generate secure one-time Discord link codes")
+assert.ok(discordDmSettings.includes("/api/me/discord-link"), "Account Settings must read and update the linked Discord account")
+assert.ok(discordDmSettings.includes("alertsEnabled"), "Account Settings must expose the daily private DM opt-in")
+assert.ok(discordDmSettings.includes("Reconnect Discord"), "Linked Discord accounts must be reconnectable from Account Settings")
+assert.ok(discordDmSettings.includes("/link-code"), "The link panel must explain the Discord redemption command")
 
 assert.match(migration, /CREATE TABLE IF NOT EXISTS administrators/)
 assert.match(migration, /player_id TEXT PRIMARY KEY REFERENCES players/)
