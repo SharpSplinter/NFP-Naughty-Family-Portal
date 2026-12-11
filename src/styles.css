@@ -1127,3 +1127,27 @@ th.numeric-cell {
   .company-module .company-employee-table th:first-child,
   .company-module .company-employee-table td:first-child { position: static; }
 }
+
+
+/* Company connection settings: keep the connection state visible and panels aligned. */
+.company-connect-settings,
+.company-connect-guide { height: 100%; min-width: 0; }
+.company-connect-settings .panel-heading { align-items: center; }
+.company-connection-heading-status { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; }
+.company-connection-heading-status .status-badge { display: inline-flex; align-items: center; gap: 6px; }
+.company-connection-heading-status .status-badge i { width: 5px; height: 5px; }
+.company-connect-settings .key-store-panel {
+  padding: 14px;
+  border: 1px solid #2c4249;
+  border-radius: 9px;
+  background: linear-gradient(145deg, rgba(20,42,43,.6), rgba(12,24,32,.65));
+}
+.company-connect-settings .saved-company-list { padding-top: 10px; border-top: 1px solid rgba(148,163,184,.15); }
+.company-connect-settings .saved-company-row { padding: 8px 9px; border: 1px solid rgba(148,163,184,.14); border-radius: 7px; background: rgba(9,17,27,.35); }
+.company-connect-guide { display: flex; flex-direction: column; }
+.company-connect-guide .guide-note { margin-top: auto; }
+@media(max-width:800px) {
+  .company-connection-heading-status { flex-wrap: wrap; justify-content: flex-end; }
+  .company-connect-settings,
+  .company-connect-guide { height: auto; }
+}
