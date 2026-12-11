@@ -935,6 +935,8 @@ async function main() {
             await control.selectOption(String(historicalYear));
             await page.getByRole("heading", { name: "Historical event records" }).waitFor({ state: "visible", timeout: 20000 });
             recordAssertion("Halloween: choosing a year switches to its historical archive", await control.inputValue() === String(historicalYear), String(historicalYear));
+            await page.screenshot({ path: path.join(artifactDir, "halloween-historical-year.png"), fullPage: true, animations: "disabled" });
+            recordAssertion("Halloween: selected historical year receives a dedicated full-page capture", true, String(historicalYear));
             const memberButton = page.locator(".historical-member-link").first();
             await memberButton.waitFor({ state: "visible", timeout: 20000 });
             await memberButton.click();
