@@ -31,7 +31,7 @@
 .portal-inline-link{border:0;background:none;padding:0;color:#9be3cf;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .portal-brand strong,.portal-user button{white-space:nowrap}
 @media(max-width:600px){.portal-user-name{display:none}.portal-list a{flex-direction:column;gap:4px;padding:16px 4px}.portal-list strong{flex:none}}
-.portal-footer,.module-footer{max-width:1140px;margin:30px auto 0;padding-top:17px;border-top:1px solid #ffffff14;display:flex;justify-content:space-between;color:#667d8b;font-size:8px;letter-spacing:.14em}
+.portal-footer,.module-footer{max-width:1140px;margin:30px auto 0;padding-top:17px;border-top:1px solid #ffffff14;display:flex;justify-content:space-between;color:#8297a3;font-size:9px;letter-spacing:.14em}
 .module-page{padding-bottom:35px}
 .module-topbar{max-width:1140px;margin:0 auto}
 .module-heading{max-width:1140px;margin:0 auto;padding:40px 0 24px}
@@ -142,7 +142,7 @@
 
 .settings-card>button{display:block;margin-top:13px;border:0;background:transparent;color:#b7e7d7;padding:0;font-size:10px}
 .module-footer{align-items:center}
-@media(max-width:760px){.faction-toolbar,.faction-directory-heading{align-items:stretch;flex-direction:column}.faction-metric-grid{grid-template-columns:1fr}.faction-star-panel{grid-template-columns:1fr}.faction-directory-heading input{width:100%}.portal-topbar,.module-topbar{height:66px}.settings-grid{grid-template-columns:1fr}.coverage-grid{grid-template-columns:1fr}.halloween-panel{padding:18px}.portal-footer,.module-footer{font-size:7px;letter-spacing:.08em}.portal-footer span:last-child{text-align:right}.settings-member-card{align-items:flex-start}.settings-badge{margin-top:4px}}
+@media(max-width:760px){.faction-toolbar,.faction-directory-heading{align-items:stretch;flex-direction:column}.faction-metric-grid{grid-template-columns:1fr}.faction-star-panel{grid-template-columns:1fr}.faction-directory-heading input{width:100%}.portal-topbar,.module-topbar{height:66px}.settings-grid{grid-template-columns:1fr}.coverage-grid{grid-template-columns:1fr}.halloween-panel{padding:18px}.portal-footer,.module-footer{font-size:8px;letter-spacing:.08em}.portal-footer span:last-child{text-align:right}.settings-member-card{align-items:flex-start}.settings-badge{margin-top:4px}}
 
 .admin-role-indicator{display:inline-flex;align-items:center;border:1px solid #53af9675;border-radius:6px;padding:6px 8px;color:#91e2c9;font-size:8px;font-weight:700;letter-spacing:.12em;background:#1d443a55}
 
