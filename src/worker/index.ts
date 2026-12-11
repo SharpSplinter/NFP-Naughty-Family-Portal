@@ -31,6 +31,7 @@ import {
 import {
   calculateWeeklyMemberResult,
   rankWeeklyMembers,
+  sortRankedWeeklyMembers,
   FIRST_EST_WEEKLY_BOUNDARY_AT,
   isWeeklyFactionBoundary,
   weeklyFactionBoundaryStart,
@@ -53,6 +54,7 @@ import { calculateHalloweenExchangeMarketValue, type HalloweenExchangeMarketPric
 import { applyChristmasTownMarketPrices, calculateChristmasTownMetrics, type ChristmasTownEventLogRow } from "../lib/christmas-town/metrics"
 import { isGymTrainingLog } from "../lib/gym-training/logs"
 import { parseGymHistoryLog } from "../lib/gym-training/history.js"
+import { validateTrainingCalibrationProfile } from "../lib/gym-training/calibration-profile"
 import { parseTornUserBattleStats } from "../lib/gym-training/battle-stats-refresh.js"
 import { parsePrivateLiveBars, parsePrivateLiveCooldowns, parsePrivateLiveNetworth } from "../lib/faction-performance/private-live"
 import { officialSnapshotSourceTime, manualRecoverySnapshotSourceTime } from "./snapshot-provenance"
@@ -65,6 +67,7 @@ import { withDailySnapshotReadCache, type DailyReadCacheKV } from "./daily-read-
 import { D1RequestReadMeter, type D1Database } from "./d1-read-accounting"
 import { loadSessionAccess, sessionAccessIsDenied, readAutomationPreferences, reserveHalloweenRequestSlot, type SessionAccessMetadata } from "./d1-optimizations"
 import { evaluateIncomeDrop, evaluateIncomeIncrease, evaluatePercentageDrop, evaluateRosterChange, isSnapshotStale, normalizeWebhookUrl, normalizeAlertThreshold, normalizeCooldownHours } from "../lib/automation/rules"
+import { buildOrganizationDataCsv, hasRecentlyVerifiedFactionExportPosition, type OrganizationDataExportFaction, type OrganizationExportRecord } from "./organization-export"
 
 type QueueProducer = { send(message: unknown, options?: { delaySeconds?: number }): Promise<unknown> }
 type QueueMessage = { body: unknown; attempts?: number; ack(): void; retry(options?: { delaySeconds?: number }): void }
@@ -94,6 +97,8 @@ type Session = {
   organization_type?: string | null
   organization_role?: string | null
   faction_name?: string | null
+  faction_position?: string | null
+  faction_position_verified_at?: string | null
 }
 
 const jsonHeaders = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
@@ -279,10 +284,10 @@ function rankFactionWeeklyMembers(
       })),
       metric,
     )
-    return ranked.map(({ battleStatsRank, ...member }) => ({ ...member, rank: battleStatsRank }))
+    return sortRankedWeeklyMembers(ranked.map(({ battleStatsRank, ...member }) => ({ ...member, rank: battleStatsRank })))
   }
   const ranks = new Map(rankWeeklyMembers(members, metric).map((member) => [member.userId, member.rank]))
-  return members.map((member) => ({ ...member, rank: ranks.get(member.userId) ?? null }))
+  return sortRankedWeeklyMembers(members.map((member) => ({ ...member, rank: ranks.get(member.userId) ?? null })))
 }
 
 function factionWeeklyMetricValue(
@@ -6580,7 +6585,15 @@ async function restoreAdminBackup(env: WorkerEnv, targetPlayerId: string, parsed
   const storage = parsed.storage as Record<string, unknown>
   await db.prepare("CREATE TABLE IF NOT EXISTS user_page_data (player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, page_key TEXT NOT NULL, data_json TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (player_id, page_key))").run()
   await db.prepare("CREATE TABLE IF NOT EXISTS company_sharing_recipients (owner_player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, recipient_player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, share_financial_data INTEGER NOT NULL DEFAULT 0 CHECK (share_financial_data IN (0, 1)), share_employee_data INTEGER NOT NULL DEFAULT 0 CHECK (share_employee_data IN (0, 1)), share_trend_data INTEGER NOT NULL DEFAULT 0 CHECK (share_trend_data IN (0, 1)), updated_at TEXT NOT NULL, PRIMARY KEY (owner_player_id, recipient_player_id), CHECK (owner_player_id != recipient_player_id))").run()
-  const pageAllowlist = new Set(["company", "employees", "charts", "rankings", "references", "settings"])
+  const pageAllowlist = new Set(["company", "employees", "charts", "rankings", "references", "settings", "dashboard-layout", "training-calibration"])
+  const backupPageData = Array.isArray(storage.pageData) ? storage.pageData : []
+  const calibrationPageEntry = backupPageData.find((item) => isRecord(item) && item.pageKey === "training-calibration")
+  const validatedCalibration = isRecord(calibrationPageEntry)
+    ? validateTrainingCalibrationProfile(calibrationPageEntry.data)
+    : null
+  if (validatedCalibration && !validatedCalibration.profile) {
+    throw new Error("The member backup contains invalid Training Calculator calibration: " + (validatedCalibration.error || "invalid profile"))
+  }
   const counts = adminBackupCounts(storage)
   for (const item of (Array.isArray(storage.companies) ? storage.companies : []).slice(0, 100)) {
     if (!isRecord(item)) continue
@@ -6618,9 +6631,13 @@ async function restoreAdminBackup(env: WorkerEnv, targetPlayerId: string, parsed
     const fetchedAt = typeof item.fetchedAt === "string" && !Number.isNaN(Date.parse(item.fetchedAt)) ? item.fetchedAt : new Date().toISOString()
     await db.prepare("INSERT OR IGNORE INTO faction_director_snapshots (player_id, company_id, snapshot_day, profile_json, stock_json, fetched_at) VALUES (?, ?, ?, ?, ?, ?)").bind(targetPlayerId, String(companyId), day, asJson(item.profile), item.stock == null ? null : asJson(item.stock), fetchedAt).run()
   }
-  for (const item of (Array.isArray(storage.pageData) ? storage.pageData : []).slice(0, 20)) {
-    if (!isRecord(item) || typeof item.pageKey !== "string" || !pageAllowlist.has(item.pageKey)) continue
+  for (const item of backupPageData.slice(0, 20)) {
+    if (!isRecord(item) || typeof item.pageKey !== "string" || !pageAllowlist.has(item.pageKey) || item.pageKey === "training-calibration") continue
     await db.prepare("INSERT INTO user_page_data (player_id, page_key, data_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(player_id, page_key) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at").bind(targetPlayerId, item.pageKey, asJson(item.data), new Date().toISOString()).run()
+  }
+  if (validatedCalibration?.profile) {
+    await db.prepare("INSERT INTO user_page_data (player_id, page_key, data_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(player_id, page_key) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at")
+      .bind(targetPlayerId, "training-calibration", asJson(validatedCalibration.profile), new Date().toISOString()).run()
   }
   for (const item of (Array.isArray(storage.sharingPreferences) ? storage.sharingPreferences : []).slice(0, 1000)) {
     if (!isRecord(item)) continue
@@ -6847,10 +6864,35 @@ async function handleUserInsightsRequest(request: Request, env: WorkerEnv, origi
   const rosterPath = url.pathname === "/api/me/member-insights"
   const layoutPath = url.pathname === "/api/me/dashboard-layout"
   const insightStatesPath = url.pathname === "/api/me/insight-states"
-  if (!healthPath && !historyMatch && !rosterPath && !layoutPath && !insightStatesPath) return null
+  const trainingCalibrationPath = url.pathname === "/api/me/training-calibration"
+  if (!healthPath && !historyMatch && !rosterPath && !layoutPath && !insightStatesPath && !trainingCalibrationPath) return null
   const session = await authenticate(request, env)
   if (!session) return jsonResponse({ error: "Session expired. Sign in again with your Torn API key." }, 401, origin)
   const db = requireDb(env)
+
+  if (trainingCalibrationPath && (request.method === "GET" || request.method === "POST")) {
+    const key = "training-calibration"
+    await db.prepare("CREATE TABLE IF NOT EXISTS user_page_data (player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, page_key TEXT NOT NULL, data_json TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (player_id, page_key))").run()
+    if (request.method === "GET") {
+      const row = await db.prepare("SELECT data_json AS dataJson, updated_at AS updatedAt FROM user_page_data WHERE player_id = ? AND page_key = ?")
+        .bind(session.player_id, key).first<{ dataJson: string; updatedAt: string }>()
+      let profile: unknown = { version: 1, samples: {} }
+      try { profile = row?.dataJson ? JSON.parse(row.dataJson) : profile } catch { /* A corrupt private profile falls back to an empty calibration. */ }
+      return jsonResponse({ profile, updatedAt: row?.updatedAt ?? null }, 200, origin, { "cache-control": "private, no-store" })
+    }
+
+    const rawBody = await request.text()
+    if (rawBody.length > 48_000) return jsonResponse({ error: "Training calibration data is too large." }, 413, origin)
+    let body: unknown
+    try { body = JSON.parse(rawBody) as unknown } catch { return jsonResponse({ error: "Provide a valid training calibration profile." }, 400, origin) }
+    const validated = validateTrainingCalibrationProfile(body)
+    if (!validated.profile) return jsonResponse({ error: validated.error || "Training calibration profile is invalid." }, 400, origin)
+    const profile = validated.profile
+    const now = new Date().toISOString()
+    await db.prepare("INSERT INTO user_page_data (player_id, page_key, data_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(player_id, page_key) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at")
+      .bind(session.player_id, key, asJson(profile), now).run()
+    return jsonResponse({ saved: true, profile, updatedAt: now }, 200, origin, { "cache-control": "private, no-store" })
+  }
 
   if (healthPath && request.method === "GET") {
     const probeStartedAt = Date.now()
@@ -7120,6 +7162,9 @@ async function handleOrganizationRequest(
     ? session.organization_role
     : null
   const actorCanManage = actorIsGlobalAdmin || role !== null
+  const currentFactionPosition = typeof session.faction_position === "string" ? session.faction_position : null
+  const actorCanExportFaction = hasRecentlyVerifiedFactionExportPosition(currentFactionPosition, session.faction_position_verified_at)
+  const actorCanExportOrganization = actorCanManage || actorCanExportFaction
 
   const contextPayload = async () => {
     if (!scope) {
@@ -7137,6 +7182,8 @@ async function handleOrganizationRequest(
         organization: null,
         role: null,
         canManage: false,
+        canExportData: false,
+        exportScope: null,
         factions: [],
         administrators: [],
       }
@@ -7162,8 +7209,11 @@ async function handleOrganizationRequest(
       },
       role: role || (actorIsGlobalAdmin ? "global_admin" : null),
       canManage: actorCanManage,
-      factions: factions.results ?? [],
-      administrators: administrators.results ?? [],
+      canExportData: actorCanExportOrganization || actorCanExportFaction,
+      exportScope: actorCanExportOrganization ? "organization" : actorCanExportFaction ? "faction" : null,
+      factionPosition: currentFactionPosition,
+      factions: actorCanExportOrganization ? factions.results ?? [] : (factions.results ?? []).filter((faction) => String(faction.factionId) === factionId),
+      administrators: actorCanManage ? administrators.results ?? [] : [],
       featureHealth: {
         factionWeekly: {
           available: factionId === NAUGHTY_SOULS_FACTION_ID,
@@ -7203,6 +7253,193 @@ async function handleOrganizationRequest(
 
   if (url.pathname === "/api/organization/context" && request.method === "GET") {
     return jsonResponse(await contextPayload(), 200, origin, { "cache-control": "private, no-store" })
+  }
+
+  if (url.pathname === "/api/organization/export" && request.method === "GET") {
+    if (!scope) return jsonResponse({ error: "This faction does not have an active organization workspace." }, 403, origin)
+    if (!actorCanExportOrganization && !actorCanExportFaction) {
+      await writeAdminAudit(env, session, "organization.data_export_denied", "organization", scope.organizationId, "denied", "A faction member without a leadership or staff position attempted to export faction data.")
+      return jsonResponse({ error: "Faction leader, admin, or staff access is required to export faction data." }, 403, origin)
+    }
+    const format = (url.searchParams.get("format") || "json").trim().toLowerCase()
+    if (format !== "json" && format !== "csv") return jsonResponse({ error: "Choose CSV or JSON export format." }, 400, origin)
+    try {
+      const exportScope = actorCanExportOrganization ? "organization" as const : "faction" as const
+      const factionRows = actorCanExportOrganization
+        ? await db.prepare("SELECT faction_id AS factionId, faction_name AS factionName, relationship FROM organization_factions WHERE organization_id = ? AND status = 'active' ORDER BY CASE WHEN relationship = 'primary' THEN 0 ELSE 1 END, faction_name COLLATE NOCASE").bind(scope.organizationId).all<{ factionId: string; factionName: string; relationship: string }>()
+        : { results: [{ factionId: scope.factionId, factionName: scope.factionName, relationship: "current" }] }
+      const factionMetadata = factionRows.results ?? []
+      const exportFactionIds = factionMetadata.map((row) => String(row.factionId)).filter((id) => /^[1-9]\d*$/.test(id))
+      if (!exportFactionIds.length) return jsonResponse({ error: "No active factions are available for this export." }, 404, origin)
+      // Query the active organization faction set directly instead of binding one
+      // placeholder per sister faction. Alliances may have more factions than a
+      // provider's SQL parameter limit without losing export coverage.
+      const activeOrganizationFactionFilter = "(SELECT faction_id FROM organization_factions WHERE organization_id = ? AND status = 'active')"
+      const [
+        membershipRows, rosterRows, rosterMemberRows, weeklyReportRows, weeklyResultRows,
+        directoryRows, liveStatusRows, performanceStateRows, tornStatsStateRows,
+        companyRankingRows, directorySyncRows, factionStatsRows, factionStatsStateRows,
+        weeklyStarCountRows, memberStatRows, gymEnergyRows, battleStatRows, rankedWarRows,
+        weeklyBoundaryRows,
+      ] = await Promise.all([
+        db.prepare("SELECT faction_id AS factionId, interval_id AS intervalId, user_id AS userId, member_name AS memberName, position, level, days_in_faction AS daysInFaction, estimated_joined_at AS estimatedJoinedAt, first_seen_at AS firstSeenAt, last_seen_at AS lastSeenAt, left_observed_at AS leftObservedAt FROM faction_membership_intervals WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id, first_seen_at, user_id").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("WITH ranked AS (SELECT snapshot_id AS snapshotId, run_id AS runId, faction_id AS factionId, captured_at AS capturedAt, scheduled_at AS scheduledAt, member_count AS memberCount, response_version AS responseVersion, ROW_NUMBER() OVER (PARTITION BY faction_id ORDER BY captured_at DESC, run_id DESC) AS sampleRank FROM faction_roster_snapshots WHERE faction_id IN " + activeOrganizationFactionFilter + ") SELECT snapshotId, runId, factionId, capturedAt, scheduledAt, memberCount, responseVersion FROM ranked WHERE sampleRank <= 180 ORDER BY factionId, capturedAt DESC").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("WITH ranked AS (SELECT faction_id AS factionId, run_id AS runId, ROW_NUMBER() OVER (PARTITION BY faction_id ORDER BY captured_at DESC, run_id DESC) AS sampleRank FROM faction_roster_snapshots WHERE faction_id IN " + activeOrganizationFactionFilter + ") SELECT m.snapshot_id AS snapshotId, m.run_id AS runId, m.faction_id AS factionId, m.user_id AS userId, m.captured_at AS capturedAt, m.name, m.position, m.level, m.days_in_faction AS daysInFaction, m.last_action_status AS lastActionStatus, m.last_action_timestamp AS lastActionTimestamp, m.last_action_relative AS lastActionRelative, m.status_description AS statusDescription, m.status_details AS statusDetails, m.status_state AS statusState, m.status_until AS statusUntil, m.status_color AS statusColor, m.is_revivable AS isRevivable, m.revive_setting AS reviveSetting, m.is_on_wall AS isOnWall, m.is_in_oc AS isInOc, m.has_early_discharge AS hasEarlyDischarge FROM faction_member_roster_snapshots m JOIN ranked r ON r.factionId = m.faction_id AND r.runId = m.run_id WHERE r.sampleRank <= 180 ORDER BY m.faction_id, m.captured_at DESC, m.user_id").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT faction_id AS factionId, week_start_at AS weekStartAt, week_end_at AS weekEndAt, report_status AS status, stats_start_captured_at AS statsStartCapturedAt, stats_end_captured_at AS statsEndCapturedAt, gym_start_captured_at AS gymStartCapturedAt, gym_end_captured_at AS gymEndCapturedAt, member_count AS memberCount, complete_member_count AS completeMemberCount, summary_json AS summaryJson, finalized_at AS finalizedAt, created_at AS createdAt FROM faction_weekly_reports WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id, week_start_at DESC").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT faction_id AS factionId, week_start_at AS weekStartAt, user_id AS userId, member_name AS memberName, position, level, participation, result_status AS status, metrics_json AS metricsJson, starting_networth AS startingNetworth, ending_networth AS endingNetworth, gym_energy AS gymEnergy, known_metric_count AS knownMetricCount, anomaly_metrics_json AS anomalyMetricsJson, baseline_captured_at AS baselineCapturedAt, ending_captured_at AS endingCapturedAt, ending_is_boundary AS endingIsBoundary, gym_baseline_captured_at AS gymBaselineCapturedAt, gym_ending_captured_at AS gymEndingCapturedAt, gym_ending_is_boundary AS gymEndingIsBoundary FROM faction_weekly_member_results WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id, week_start_at DESC, member_name COLLATE NOCASE, user_id").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT player_id AS playerId, player_name AS playerName, faction_id AS factionId, checked_at AS checkedAt, is_director AS isDirector, company_id AS companyId, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, company_rating AS companyRating, daily_income AS dailyIncome, weekly_income AS weeklyIncome, updated_at AS updatedAt FROM faction_member_cache WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id, is_director DESC, weekly_income DESC, player_name COLLATE NOCASE").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT faction_id AS factionId, captured_at AS capturedAt, member_count AS memberCount, members_json AS membersJson FROM faction_live_member_status_cache WHERE faction_id IN " + activeOrganizationFactionFilter + "").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT faction_id AS factionId, collection_kind AS collectionKind, last_success_at AS lastSuccessAt, last_run_id AS lastRunId, updated_at AS updatedAt FROM faction_performance_collection_state WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id, collection_kind").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT faction_id AS factionId, last_success_at AS lastSuccessAt, last_run_id AS lastRunId, updated_at AS updatedAt FROM faction_tornstats_collection_state WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT reporting_day AS reportingDay, faction_id AS factionId, company_id AS companyId, player_id AS playerId, member_checked_at AS memberCheckedAt, director_name AS directorName, company_name AS companyName, company_type AS companyType, company_type_id AS companyTypeId, faction_rank AS factionRank, type_rank AS typeRank, star_rating AS starRating, weekly_income AS weeklyIncome, daily_income AS dailyIncome, source_fetched_at AS sourceFetchedAt, captured_at AS capturedAt, source FROM faction_company_rank_snapshots WHERE faction_id IN " + activeOrganizationFactionFilter + " AND reporting_day >= date('now', '-365 days') ORDER BY faction_id, reporting_day DESC, faction_rank").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT faction_id AS factionId, checked_at AS checkedAt, member_count AS memberCount, processed_count AS processedCount, pending_count AS pendingCount, invalid_member_count AS invalidMemberCount, complete FROM faction_directory_sync_state WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("WITH ranked AS (SELECT snapshot_id AS snapshotId, run_id AS runId, faction_id AS factionId, captured_at AS capturedAt, scheduled_at AS scheduledAt, stats_json AS statsJson, missing_stat_names_json AS missingStatNamesJson, unexpected_stat_names_json AS unexpectedStatNamesJson, returned_stat_count AS returnedStatCount, response_version AS responseVersion, ROW_NUMBER() OVER (PARTITION BY faction_id ORDER BY captured_at DESC, snapshot_id DESC) AS sampleRank FROM faction_stats_snapshots WHERE faction_id IN " + activeOrganizationFactionFilter + ") SELECT snapshotId, runId, factionId, capturedAt, scheduledAt, statsJson, missingStatNamesJson, unexpectedStatNamesJson, returnedStatCount, responseVersion FROM ranked WHERE sampleRank <= 365 ORDER BY factionId, capturedAt DESC").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT faction_id AS factionId, last_success_at AS lastSuccessAt, last_run_id AS lastRunId, last_error AS lastError, updated_at AS updatedAt FROM faction_stats_collection_state WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT faction_id AS factionId, week_key AS weekKey, star_rating AS starRating, company_count AS companyCount, captured_at AS capturedAt FROM faction_star_weekly_counts WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id, week_key DESC, star_rating").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("WITH ranked AS (SELECT snapshot_id AS snapshotId, run_id AS runId, faction_id AS factionId, user_id AS userId, captured_at AS capturedAt, scheduled_at AS scheduledAt, response_variant AS responseVariant, collection_status AS collectionStatus, xantaken, lsdtaken, drugsused, overdosed, alcoholused, boostersused, energydrinkused, refills, statenhancersused, networth, cantaken, exttaken, kettaken, opitaken, shrtaken, spetaken, pcptaken, victaken, missing_metrics_json AS missingMetricsJson, torn_error_code AS tornErrorCode, ROW_NUMBER() OVER (PARTITION BY faction_id, user_id ORDER BY captured_at DESC, snapshot_id DESC) AS sampleRank FROM faction_member_stat_snapshots WHERE faction_id IN " + activeOrganizationFactionFilter + ") SELECT snapshotId, runId, factionId, userId, capturedAt, scheduledAt, responseVariant, collectionStatus, xantaken, lsdtaken, drugsused, overdosed, alcoholused, boostersused, energydrinkused, refills, statenhancersused, networth, cantaken, exttaken, kettaken, opitaken, shrtaken, spetaken, pcptaken, victaken, missingMetricsJson, tornErrorCode FROM ranked WHERE sampleRank <= 180 ORDER BY factionId, capturedAt DESC, userId").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("WITH ranked AS (SELECT snapshot_id AS snapshotId, run_id AS runId, faction_id AS factionId, user_id AS userId, captured_at AS capturedAt, gym_energy_total AS gymEnergyTotal, in_faction AS inFaction, collection_status AS collectionStatus, ROW_NUMBER() OVER (PARTITION BY faction_id, user_id ORDER BY captured_at DESC, snapshot_id DESC) AS sampleRank FROM faction_gym_energy_snapshots WHERE faction_id IN " + activeOrganizationFactionFilter + ") SELECT snapshotId, runId, factionId, userId, capturedAt, gymEnergyTotal, inFaction, collectionStatus FROM ranked WHERE sampleRank <= 180 ORDER BY factionId, capturedAt DESC, userId").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("WITH ranked AS (SELECT snapshot_id AS snapshotId, run_id AS runId, faction_id AS factionId, boundary_at AS boundaryAt, user_id AS userId, member_name AS memberName, strength, defense, speed, dexterity, total, spy_type AS spyType, spy_difference AS spyDifference, spy_timestamp_seconds AS spyTimestampSeconds, spy_age_seconds AS spyAgeSeconds, personal_stats_timestamp_seconds AS personalStatsTimestampSeconds, personal_stats_count AS personalStatsCount, collected_at AS collectedAt, collection_status AS collectionStatus, error_status AS errorStatus, ROW_NUMBER() OVER (PARTITION BY faction_id, user_id ORDER BY boundary_at DESC, snapshot_id DESC) AS sampleRank FROM faction_battle_stat_snapshots WHERE faction_id IN " + activeOrganizationFactionFilter + ") SELECT snapshotId, runId, factionId, boundaryAt, userId, memberName, strength, defense, speed, dexterity, total, spyType, spyDifference, spyTimestampSeconds, spyAgeSeconds, personalStatsTimestampSeconds, personalStatsCount, collectedAt, collectionStatus, errorStatus FROM ranked WHERE sampleRank <= 52 ORDER BY factionId, boundaryAt DESC, userId").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT faction_id AS factionId, wars_json AS warsJson, member_count AS memberCount, war_count AS warCount, captured_at AS capturedAt, cache_status AS cacheStatus, last_error AS lastError FROM faction_ranked_war_cache WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id").bind(scope.organizationId).all<OrganizationExportRecord>(),
+        db.prepare("SELECT faction_id AS factionId, boundary_at AS boundaryAt, stats_run_id AS statsRunId, gym_energy_run_id AS gymEnergyRunId, battle_stats_run_id AS battleStatsRunId, created_at AS createdAt FROM faction_weekly_boundary_runs WHERE faction_id IN " + activeOrganizationFactionFilter + " ORDER BY faction_id, boundary_at DESC").bind(scope.organizationId).all<OrganizationExportRecord>(),
+      ])
+
+      const factionsById = new Map<string, OrganizationDataExportFaction>(factionMetadata.map((row) => [String(row.factionId), {
+        factionId: String(row.factionId), factionName: String(row.factionName), relationship: String(row.relationship),
+        membershipIntervals: [], rosterSnapshots: [], rosterMembers: [], weeklyReports: [], weeklyMemberResults: [],
+        companyDirectory: [], companyRankingSnapshots: [], companyDirectorySyncState: [], factionStatsSnapshots: [],
+        factionStatsCollectionState: [], weeklyStarCounts: [], memberStatSnapshots: [], gymEnergySnapshots: [],
+        battleStatsSnapshots: [], rankedWarCache: null, weeklyBoundaryRuns: [], liveMemberStatus: null,
+        performanceCollectionState: [], tornStatsCollectionState: [],
+      }]))
+      const addRows = (rows: OrganizationExportRecord[] | undefined, key: "membershipIntervals" | "rosterSnapshots" | "rosterMembers" | "weeklyReports" | "weeklyMemberResults" | "companyDirectory" | "companyRankingSnapshots" | "companyDirectorySyncState" | "factionStatsSnapshots" | "factionStatsCollectionState" | "weeklyStarCounts" | "memberStatSnapshots" | "gymEnergySnapshots" | "battleStatsSnapshots" | "weeklyBoundaryRuns" | "performanceCollectionState" | "tornStatsCollectionState") => {
+        for (const row of rows ?? []) {
+          const faction = factionsById.get(String(row.factionId ?? ""))
+          if (faction) faction[key].push(row)
+        }
+      }
+      addRows(membershipRows.results, "membershipIntervals")
+      addRows(rosterRows.results, "rosterSnapshots")
+      addRows(rosterMemberRows.results, "rosterMembers")
+      addRows(weeklyReportRows.results, "weeklyReports")
+      addRows(weeklyResultRows.results, "weeklyMemberResults")
+      addRows(directoryRows.results, "companyDirectory")
+      addRows(companyRankingRows.results, "companyRankingSnapshots")
+      addRows(directorySyncRows.results, "companyDirectorySyncState")
+      addRows(factionStatsStateRows.results, "factionStatsCollectionState")
+      addRows(weeklyStarCountRows.results, "weeklyStarCounts")
+      addRows(memberStatRows.results, "memberStatSnapshots")
+      addRows(gymEnergyRows.results, "gymEnergySnapshots")
+      addRows(battleStatRows.results, "battleStatsSnapshots")
+      addRows(performanceStateRows.results, "performanceCollectionState")
+      addRows(tornStatsStateRows.results, "tornStatsCollectionState")
+      for (const row of factionStatsRows.results ?? []) {
+        const faction = factionsById.get(String(row.factionId ?? ""))
+        if (!faction) continue
+        let stats: unknown = null
+        let missingStatNames: unknown = []
+        let unexpectedStatNames: unknown = []
+        try { stats = JSON.parse(String(row.statsJson ?? "null")) as unknown } catch { /* Keep the aggregate row even if an optional JSON field is corrupt. */ }
+        try { missingStatNames = JSON.parse(String(row.missingStatNamesJson ?? "[]")) as unknown } catch { /* Leave empty fallback. */ }
+        try { unexpectedStatNames = JSON.parse(String(row.unexpectedStatNamesJson ?? "[]")) as unknown } catch { /* Leave empty fallback. */ }
+        faction.factionStatsSnapshots.push({ ...row, stats, missingStatNames, unexpectedStatNames })
+      }
+      for (const row of rankedWarRows.results ?? []) {
+        const faction = factionsById.get(String(row.factionId ?? ""))
+        if (!faction) continue
+        let wars: unknown = []
+        try { wars = JSON.parse(String(row.warsJson ?? "[]")) as unknown } catch { /* Preserve status/timestamp if the cached matrix is corrupt. */ }
+        faction.rankedWarCache = {
+          memberCount: row.memberCount, warCount: row.warCount, capturedAt: row.capturedAt,
+          cacheStatus: row.cacheStatus, lastError: row.lastError, wars,
+        }
+      }
+      addRows(weeklyBoundaryRows.results, "weeklyBoundaryRuns")
+      for (const row of liveStatusRows.results ?? []) {
+        const faction = factionsById.get(String(row.factionId ?? ""))
+        if (!faction) continue
+        let members: unknown[] = []
+        try {
+          const parsed = JSON.parse(String(row.membersJson ?? "[]")) as unknown
+          if (Array.isArray(parsed)) members = parsed
+        } catch { /* A corrupt live cache must not prevent the rest of the export. */ }
+        faction.liveMemberStatus = {
+          capturedAt: typeof row.capturedAt === "string" ? row.capturedAt : null,
+          memberCount: Number(row.memberCount ?? members.length),
+          members,
+        }
+      }
+
+      const exportedAt = new Date().toISOString()
+      const payload = {
+        format: "nfp-organization-data-export" as const,
+        version: 1 as const,
+        exportedAt,
+        exportScope,
+        organization: {
+          id: scope.organizationId,
+          name: scope.organizationName,
+          type: scope.organizationType === "alliance" ? "alliance" as const : "faction" as const,
+        },
+        exportedBy: {
+          playerId: session.player_id,
+          playerName: session.player_name,
+          factionId,
+          factionPosition: currentFactionPosition,
+          organizationRole: role || (actorIsGlobalAdmin ? "global_admin" : null),
+        },
+        factions: Array.from(factionsById.values()),
+        exclusions: [
+          "Torn and TornStats API credentials, encrypted credential material, member API keys, and dashboard sessions.",
+          "Private live bars, cooldowns, detailed networth, and other member-private live snapshots.",
+          "Member-owned company stock, employee records, and private company history snapshots.",
+          "Member-private Halloween, Christmas Town, and gym-training event/log histories.",
+        ],
+        historyNotes: [
+          "Faction Activity roster history contains the latest 180 completed roster snapshots per faction, matching the portal's bounded history window.",
+          "Completed weekly report metadata and member results include all retained faction-scoped rows.",
+          "Faction company ranking history covers the latest 365 reporting days; company directory rows contain summary fields only.",
+          "Faction member-stat and gym-energy snapshots contain the latest 180 observations per member; normalized battle-stat estimates contain the latest 52 weekly boundaries per member. Raw member personal-stat spy payloads are excluded.",
+          "Faction aggregate counters, weekly star distributions, Ranked War matrix, directory sync state, and weekly boundary provenance are included where available.",
+          "Private company profile, employee, stock, and member-owned history payloads are excluded."
+        ],
+      }
+      const safeOrganizationName = scope.organizationName.toLocaleLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "organization"
+      const filename = `nfp-${safeOrganizationName}-${exportScope}-data-${exportedAt.slice(0, 10)}.${format}`
+      const body = format === "csv" ? buildOrganizationDataCsv(payload) : JSON.stringify(payload, null, 2)
+      await writeAdminAudit(env, session, "organization.data_exported", "organization", scope.organizationId, "succeeded", "Exported faction-scoped organization data.", {
+        format,
+        exportScope,
+        factionIds: exportFactionIds,
+        membershipIntervals: membershipRows.results?.length ?? 0,
+        rosterSnapshots: rosterRows.results?.length ?? 0,
+        rosterMembers: rosterMemberRows.results?.length ?? 0,
+        weeklyReports: weeklyReportRows.results?.length ?? 0,
+        weeklyMemberResults: weeklyResultRows.results?.length ?? 0,
+        companyDirectory: directoryRows.results?.length ?? 0,
+        companyRankSnapshots: companyRankingRows.results?.length ?? 0,
+        factionStatsSnapshots: factionStatsRows.results?.length ?? 0,
+        memberStatSnapshots: memberStatRows.results?.length ?? 0,
+        gymEnergySnapshots: gymEnergyRows.results?.length ?? 0,
+        battleStatsSnapshots: battleStatRows.results?.length ?? 0,
+      })
+      return new Response(body, {
+        status: 200,
+        headers: {
+          ...jsonHeaders,
+          "content-type": format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8",
+          "content-disposition": `attachment; filename="${filename}"`,
+          "cache-control": "private, no-store",
+          "access-control-allow-origin": origin,
+          "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+          "access-control-allow-headers": "Authorization, Content-Type, X-Admin-Confirm-Restore",
+          "access-control-expose-headers": "Content-Disposition, Content-Type",
+          vary: "Origin",
+        },
+      })
+    } catch {
+      await writeAdminAudit(env, session, "organization.data_export_failed", "organization", scope.organizationId, "failed", "A faction-scoped organization data export failed.")
+      return jsonResponse({ error: "Faction data export failed. Refresh the organization context and try again." }, 503, origin)
+    }
   }
 
   if (url.pathname === "/api/organization/bootstrap" && request.method === "POST") {
@@ -8670,12 +8907,14 @@ export default {
         const token = randomToken()
         const expiresAt = Math.floor(Date.now() / 1000) + 30 * DAY
         await db.prepare("INSERT INTO sessions (token_hash, player_id, expires_at, created_at) VALUES (?, ?, ?, ?)").bind(await sha256(token), player.id, expiresAt, now).run()
-        const [meta, portalConsent, organization] = await Promise.all([
+        const [meta, portalConsent, organization, factionMembership] = await Promise.all([
           db.prepare("SELECT last_four, updated_at FROM api_keys WHERE player_id = ?").bind(player.id).first<{ last_four: string; updated_at: string }>(),
           db.prepare("SELECT consent_version AS consentVersion, policy_version AS policyVersion, api_key_usage_accepted AS apiKeyUsageAccepted, api_key_consent_fingerprint AS apiKeyConsentFingerprint FROM portal_user_consents WHERE player_id = ?")
             .bind(player.id).first<PortalConsentRecord>(),
           db.prepare("SELECT f.organization_id AS organizationId, m.organization_role AS organizationRole, o.organization_name AS organizationName, o.organization_type AS organizationType FROM organization_factions f JOIN organizations o ON o.organization_id = f.organization_id AND o.status = 'active' LEFT JOIN organization_members m ON m.organization_id = f.organization_id AND m.player_id = ? AND m.revoked_at IS NULL WHERE f.faction_id = ? AND f.status = 'active' LIMIT 1")
             .bind(player.id, player.factionId).first<{ organizationId: string; organizationRole: string | null; organizationName: string; organizationType: string }>(),
+          db.prepare("SELECT position, last_seen_at AS lastSeenAt FROM faction_membership_intervals WHERE faction_id = ? AND user_id = ? AND left_observed_at IS NULL LIMIT 1")
+            .bind(player.factionId, player.id).first<{ position: string | null; lastSeenAt: string | null }>(),
         ])
         return jsonResponse({
           token,
@@ -8683,6 +8922,7 @@ export default {
           player,
           isAdmin: Boolean(adminRole) || isBuiltInPortalAdministrator(player.id),
           canManageOrganization: Boolean(organizationRoleIsAdmin(organization?.organizationRole) || adminRole || isBuiltInPortalAdministrator(player.id)),
+          canExportFactionData: hasRecentlyVerifiedFactionExportPosition(factionMembership?.position, factionMembership?.lastSeenAt),
           organizationSetupRequired: !organization,
           organization: organization ? {
             organizationId: organization.organizationId,
@@ -8706,6 +8946,7 @@ export default {
         player: { id: session.player_id, name: session.player_name },
         isAdmin: session.is_admin === 1,
         canManageOrganization: session.is_admin === 1 || session.organization_role === "owner" || session.organization_role === "admin",
+        canExportFactionData: hasRecentlyVerifiedFactionExportPosition(session.faction_position, session.faction_position_verified_at),
         organizationSetupRequired: !session.organization_id,
         organization: session.organization_id ? {
           organizationId: session.organization_id,
@@ -11858,7 +12099,7 @@ export default {
       await db.prepare("CREATE TABLE IF NOT EXISTS user_page_data (player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, page_key TEXT NOT NULL, data_json TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (player_id, page_key))").run()
       await db.prepare("CREATE TABLE IF NOT EXISTS company_sharing_recipients (owner_player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, recipient_player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE, share_financial_data INTEGER NOT NULL DEFAULT 0 CHECK (share_financial_data IN (0, 1)), share_employee_data INTEGER NOT NULL DEFAULT 0 CHECK (share_employee_data IN (0, 1)), share_trend_data INTEGER NOT NULL DEFAULT 0 CHECK (share_trend_data IN (0, 1)), updated_at TEXT NOT NULL, PRIMARY KEY (owner_player_id, recipient_player_id), CHECK (owner_player_id != recipient_player_id))").run()
       const parseStored = (value: unknown): unknown => { try { return JSON.parse(String(value)) as unknown } catch { return null } }
-      const allowedPages = new Set(["company", "employees", "charts", "rankings", "references", "settings", "dashboard-layout"])
+      const allowedPages = new Set(["company", "employees", "charts", "rankings", "references", "settings", "dashboard-layout", "training-calibration"])
       const upsertPageData = async (pageKey: string, value: unknown) => {
         const now = new Date().toISOString()
         await db.prepare("INSERT INTO user_page_data (player_id, page_key, data_json, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(player_id, page_key) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at").bind(session.player_id, pageKey, asJson(value), now).run()
@@ -11920,12 +12161,14 @@ export default {
         const charts = pageData.find((row) => row.pageKey === "charts")?.data ?? null
         const rankings = pageData.find((row) => row.pageKey === "rankings")?.data ?? {}
         const references = pageData.find((row) => row.pageKey === "references")?.data ?? {}
+        const dashboardLayout = pageData.find((row) => row.pageKey === "dashboard-layout")?.data ?? {}
+        const trainingCalibration = pageData.find((row) => row.pageKey === "training-calibration")?.data ?? { version: 1, samples: {} }
         const settings = pageData.find((row) => row.pageKey === "settings")?.data ?? {}
         const backup = {
           format: "naughty-company-dashboard-backup", version: 1, exportedAt: new Date().toISOString(), player: { id: session.player_id, name: session.player_name },
           pages: {
             company: { companies, financials }, employees: { companies }, charts: { history: charts, companySnapshots, directorSnapshots },
-            rankings, references, settings: { sharingPreferences, preferences: settings },
+            rankings, references, "dashboard-layout": dashboardLayout, "training-calibration": trainingCalibration, settings: { sharingPreferences, preferences: settings },
           },
           storage: { companies, financials, companySnapshots, directorSnapshots, pageData, sharingPreferences },
           excluded: ["Torn API keys and session tokens are intentionally never exported."],
@@ -11947,6 +12190,17 @@ export default {
         const pages = isRecord(parsed.pages) ? parsed.pages : {}
         const chartPage = isRecord(pages.charts) ? pages.charts : {}
         const chartHistory = chartPage.history
+        const storedPageData = Array.isArray(storage.pageData) ? storage.pageData : []
+        const calibrationPageEntry = storedPageData.find((item) => isRecord(item) && item.pageKey === "training-calibration")
+        const calibrationBackupValue = pages["training-calibration"] !== undefined
+          ? pages["training-calibration"]
+          : isRecord(calibrationPageEntry) ? calibrationPageEntry.data : undefined
+        const validatedCalibrationBackup = calibrationBackupValue === undefined
+          ? null
+          : validateTrainingCalibrationProfile(calibrationBackupValue)
+        if (validatedCalibrationBackup && !validatedCalibrationBackup.profile) {
+          return jsonResponse({ error: "The Training Calculator calibration in this backup is invalid: " + (validatedCalibrationBackup.error || "invalid profile") }, 400, origin)
+        }
         await restoreCompanies(storage.companies)
         await restoreFinancials(storage.financials)
         if (Array.isArray(storage.companySnapshots)) {
@@ -11969,9 +12223,12 @@ export default {
             await db.prepare("INSERT OR IGNORE INTO faction_director_snapshots (player_id, company_id, snapshot_day, profile_json, stock_json, fetched_at) VALUES (?, ?, ?, ?, ?, ?)").bind(session.player_id, companyId, day, asJson(item.profile), item.stock === undefined ? null : asJson(item.stock), fetchedAt).run()
           }
         }
-        const pageData = Array.isArray(storage.pageData) ? storage.pageData : []
-        for (const item of pageData.slice(0, 20)) if (isRecord(item) && typeof item.pageKey === "string" && allowedPages.has(item.pageKey)) await upsertPageData(item.pageKey, item.data)
-        for (const key of ["rankings", "references", "settings"] as const) if (pages[key] !== undefined) await upsertPageData(key, pages[key])
+        for (const item of storedPageData.slice(0, 20)) {
+          if (!isRecord(item) || typeof item.pageKey !== "string" || !allowedPages.has(item.pageKey) || item.pageKey === "training-calibration") continue
+          await upsertPageData(item.pageKey, item.data)
+        }
+        for (const key of ["rankings", "references", "settings", "dashboard-layout"] as const) if (pages[key] !== undefined) await upsertPageData(key, pages[key])
+        if (validatedCalibrationBackup?.profile) await upsertPageData("training-calibration", validatedCalibrationBackup.profile)
         if (chartHistory !== undefined && chartHistory !== null) await upsertPageData("charts", chartHistory)
         const settingsPage = isRecord(pages.settings) ? pages.settings : {}
         await restoreSharing(storage.sharingPreferences ?? settingsPage.sharingPreferences)
@@ -11991,6 +12248,10 @@ export default {
         if (!isRecord(data)) return jsonResponse({ error: "Settings import must be a JSON object." }, 400, origin)
         if (Array.isArray(data.sharingPreferences)) await restoreSharing(data.sharingPreferences)
         await upsertPageData("settings", data)
+      } else if (pageKey === "training-calibration") {
+        const validated = validateTrainingCalibrationProfile(data)
+        if (!validated.profile) return jsonResponse({ error: "The Training Calculator calibration import is invalid: " + (validated.error || "invalid profile") }, 400, origin)
+        await upsertPageData("training-calibration", validated.profile)
       } else {
         await upsertPageData(pageKey, data)
       }
