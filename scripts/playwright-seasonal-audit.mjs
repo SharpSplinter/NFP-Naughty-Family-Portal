@@ -898,12 +898,16 @@ async function main() {
               ornamentTiles: document.querySelectorAll(".christmas-town-ornament-tile").length,
               bucks: document.querySelector(".christmas-town-currency-pair")?.textContent || "",
               coupons: document.querySelector(".christmas-town-coupon-summary")?.textContent || "",
+              nameCards: document.querySelectorAll(".christmas-town-name-list > div").length,
+              potItemCards: document.querySelectorAll(".christmas-town-pot-item-card").length,
+              receivedItemCards: document.querySelectorAll(".christmas-town-item-card").length,
             }));
             recordAssertion("Christmas Town: all minigames share one compact card", minigameLayout.tiles === 10 && minigameLayout.gamesInOnePanel && minigameLayout.otherGamesLabels === 0, JSON.stringify(minigameLayout));
             recordAssertion("Christmas Town: Santa remains a separate card", minigameLayout.santaCards === 1, JSON.stringify(minigameLayout));
             recordAssertion("Christmas Town: keys and all chest tiers share one table", minigameLayout.tierRows === 4, JSON.stringify(minigameLayout));
             recordAssertion("Christmas Town: ornament decorations render in collection tiles", minigameLayout.ornamentTiles === 3, JSON.stringify(minigameLayout));
             recordAssertion("Christmas Town: season currency and coupons render nonzero metrics", /4,500/.test(minigameLayout.bucks) && /1,800/.test(minigameLayout.bucks) && /5/.test(minigameLayout.coupons) && /2/.test(minigameLayout.coupons), JSON.stringify(minigameLayout));
+            recordAssertion("Christmas Town: text-only item breakdowns render inside cards", minigameLayout.nameCards >= 3 && minigameLayout.potItemCards >= 2 && minigameLayout.receivedItemCards >= 3, JSON.stringify(minigameLayout));
             await page.waitForFunction((expected) => {
               const select = document.querySelector("#christmas-town-year");
               return select && select.value === expected;
