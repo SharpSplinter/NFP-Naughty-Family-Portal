@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActionButton, DataTableFrame, EmptyState, WorkspaceHeader, WorkspaceTabs } from "./ui-primitives"
+import { DiscordDmSettingsCard } from "./discord-dm-settings"
 import { calculateHalloweenBoosterCooldown, calculateHalloweenDashboardBoostersReceived, calculateHalloweenDashboardBoostersUsed, calculateHalloweenEffectiveProcRate, calculateHalloweenRevitalizeProcRate, calculateHalloweenTreatMultiplierEligibleAwards, type HalloweenEventMetrics } from "../../lib/halloween/metrics"
 import type { HalloweenExchangeMarketValue } from "../../lib/halloween/market-value"
 import { filterAndSortWeeklyMembers, type WeeklyLeaderboardDirection, type WeeklyLeaderboardParticipationFilter, type WeeklyLeaderboardSortKey, type WeeklyLeaderboardStatusFilter } from "../../lib/faction-performance/leaderboard"
@@ -3234,6 +3235,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
             <button type="button" disabled={eventHistoryBusy} onClick={() => void startGymTrainingCollection()}>{eventHistoryBusy ? "Queueing…" : "Retry gym training history"}</button>
           ) : null}
         </article>
+        <DiscordDmSettingsCard apiBase={props.apiBase} sessionToken={props.sessionToken} />
         <article id="settings-sessions" className="settings-card settings-card-wide">
           <h2>Sessions & access</h2>
           <p>Revoke all active sessions when you suspect another device may still have access. You will be signed out here as well.</p>

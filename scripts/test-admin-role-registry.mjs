@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 
-const [worker, authOptimizations, migration, orgMigration, adminPanel, organizationAdminPanel, app, accountSettings, factionKeyPermissions, portalFeatureCatalog] = await Promise.all([
+const [worker, authOptimizations, migration, orgMigration, adminPanel, organizationAdminPanel, app, accountSettings, discordDmSettings, factionKeyPermissions, portalFeatureCatalog] = await Promise.all([
   readFile(new URL("../src/worker/index.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/worker/d1-optimizations.ts", import.meta.url), "utf8"),
   readFile(new URL("../migrations/auth/0012_administrator_registry.sql", import.meta.url), "utf8"),
@@ -10,9 +10,17 @@ const [worker, authOptimizations, migration, orgMigration, adminPanel, organizat
   readFile(new URL("../src/components/floor/organization-admin-panel.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/components/floor/floor-app.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/components/portal/workspaces.tsx", import.meta.url), "utf8"),
+  readFile(new URL("../src/components/portal/discord-dm-settings.tsx", import.meta.url), "utf8"),
   readFile(new URL("../src/lib/torn/faction-key-permissions.ts", import.meta.url), "utf8"),
   readFile(new URL("../src/components/floor/portal-feature-catalog.tsx", import.meta.url), "utf8"),
 ])
+
+assert.ok(accountSettings.includes('<DiscordDmSettingsCard apiBase={props.apiBase} sessionToken={props.sessionToken} />'), "Account Settings must render the Discord private DM controls")
+assert.ok(discordDmSettings.includes("/api/me/discord-link-code"), "Account Settings must generate secure one-time Discord link codes")
+assert.ok(discordDmSettings.includes("/api/me/discord-link"), "Account Settings must read and update the linked Discord account")
+assert.ok(discordDmSettings.includes("alertsEnabled"), "Account Settings must expose the daily private DM opt-in")
+assert.ok(discordDmSettings.includes("Reconnect Discord"), "Linked Discord accounts must be reconnectable from Account Settings")
+assert.ok(discordDmSettings.includes("/link-code"), "The link panel must explain the Discord redemption command")
 
 assert.match(migration, /CREATE TABLE IF NOT EXISTS administrators/)
 assert.match(migration, /player_id TEXT PRIMARY KEY REFERENCES players/)
