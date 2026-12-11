@@ -88,7 +88,7 @@ export function DiscordDmSettingsCard({ apiBase, sessionToken }: DiscordDmSettin
   }
 
   return (
-    <article className="settings-card settings-card-wide">
+    <article id="settings-discord-dm" className="settings-card settings-card-wide">
       <h2>Discord private DM controls</h2>
       <p>Link your Discord account securely and choose whether to receive the consolidated daily company summary as a private direct message. No company information is posted to a shared Discord channel.</p>
       <span className={status?.linked ? "settings-connection good" : "settings-connection"}>

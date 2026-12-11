@@ -3111,7 +3111,7 @@ export function AccountSettingsWorkspace(props: AccountSettingsProps) {
       {accountNotice && <p className="settings-feedback success" role="status">{accountNotice}</p>}
       <nav className="settings-section-nav" aria-label="Settings sections">
         <span>Jump to</span>
-        <a href="#settings-api-key">Portal key</a><a href="#settings-company-connections">Company connections</a><a href="#settings-data-preferences">Data preferences</a><a href="#settings-private-live">Private live data</a><a href="#settings-halloween">Halloween</a><a href="#settings-christmas">Christmas Town</a><a href="#settings-gym">Gym history</a><a href="#settings-sessions">Sessions & access</a>
+        <a href="#settings-api-key">Portal key</a><a href="#settings-company-connections">Company connections</a><a href="#settings-data-preferences">Data preferences</a><a href="#settings-private-live">Private live data</a><a href="#settings-halloween">Halloween</a><a href="#settings-christmas">Christmas Town</a><a href="#settings-gym">Gym history</a><a href="#settings-discord-dm">Discord DMs</a><a href="#settings-sessions">Sessions & access</a>
       </nav>
       <section className="settings-grid">
         <article id="settings-api-key" className="settings-card settings-card-wide">
