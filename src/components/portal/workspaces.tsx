@@ -874,7 +874,7 @@ function FactionStatsOverview({ onNavigate, apiBase, sessionToken }: FactionWork
       <section className="module-heading"><h1>Lifetime totals</h1><p>Faction-wide counters from Torn.</p></section>
       {error && <p className="settings-feedback error" role="alert">{error}</p>}
       <section className="faction-stats-toolbar">
-        <div><small>FACTION STATS SNAPSHOT</small><strong>{capturedAt}</strong><span>{payload?.snapshot ? payload.snapshot.returnedStatCount + " recognized counters captured" : "No saved snapshot yet"}{missingStatNames.length ? " · " + missingStatNames.length + " fields not returned" : ""}</span></div>
+        <div><small>FACTION STATS SNAPSHOT</small><strong className="faction-stats-captured-at">{capturedAt}</strong><span>{payload?.snapshot ? payload.snapshot.returnedStatCount + " recognized counters captured" : "No saved snapshot yet"}{missingStatNames.length ? " · " + missingStatNames.length + " fields not returned" : ""}</span></div>
         <button type="button" onClick={() => void load()} disabled={busy}>{busy ? "Refreshing…" : "Refresh ↻"}</button>
       </section>
       {busy && !payload ? <p className="historical-key-muted">Loading the latest faction-wide totals…</p> : payload?.snapshot ? (
@@ -2043,7 +2043,7 @@ function FactionCompanyDirectory({ playerName, onNavigate, apiBase, sessionToken
               <td>{member.companyType || "—"}</td>
               <td>{member.membershipVerifiedAt ? new Date(member.membershipVerifiedAt).toLocaleString() : "Not verified"}</td>
             </tr>)}
-          </tbody></table> : <div className="historical-empty"><strong>No matching faction members.</strong><span>{members.length ? "Try another name, Torn ID, or company search." : "No active verified member accounts are available in the roster yet."}</span></div>}
+          </tbody></table> : <div className="historical-empty"><strong>No matching faction members.</strong><span>{members.length ? "Try another name, Torn ID, or company search." : "No active dashboard accounts are currently associated with this faction."}</span></div>}
         </div>
       </section>
       <section className="faction-star-panel">
