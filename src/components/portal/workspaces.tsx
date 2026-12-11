@@ -2000,7 +2000,7 @@ function FactionCompanyDirectory({ playerName, onNavigate, apiBase, sessionToken
         <div className="live-toolbar-actions"><button type="button" onClick={() => void loadDirectory()} disabled={busy}>{busy ? "Refreshing cache…" : "Reload directory ↻"}</button><button type="button" onClick={() => void refreshDirectory()} disabled={refreshBusy}>{refreshBusy ? "Syncing Torn…" : "Sync from Torn"}</button></div>
       </section>
       <section className="faction-metric-grid">
-        <article><small>ACTIVE FACTION MEMBERS</small><strong>{members.length || (busy ? "—" : 0)}</strong><span>Verified and enabled member accounts</span></article>
+        <article><small>ACTIVE FACTION MEMBERS</small><strong>{members.length || (busy ? "—" : 0)}</strong><span>Active portal accounts associated with this faction</span></article>
         <article><small>KNOWN DAILY INCOME</small><strong>{directory ? money(totalDailyIncome) : "—"}</strong><span>{knownDaily} of {directory?.directors.length ?? 0} with income data</span></article>
         <article><small>KNOWN WEEKLY INCOME</small><strong>{directory ? money(totalWeeklyIncome) : "—"}</strong><span>{knownWeekly} of {directory?.directors.length ?? 0} with income data</span></article>
       </section>
