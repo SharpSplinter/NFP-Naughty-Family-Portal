@@ -1870,7 +1870,7 @@ function FactionActivityFeed({ playerName, apiBase, sessionToken }: FactionWorks
             <article><small>REVIVE SETTING</small><strong>{visibleMemberProfile.reviveSetting || "Unknown"}</strong><span>{visibleMemberProfile.observedChangeCount} changes observed in this range{visibleMemberProfile.lastObservedChangeAt ? " · latest " + formatAt(visibleMemberProfile.lastObservedChangeAt) : ""}</span></article>
           </div>
           <div className="faction-weekly-member-capture">
-            <span>Last-action trend: <strong>{payload.memberTrend.knownSampleCount} known / {payload.memberTrend.sampleCount} samples</strong></span>
+            <span>Last-action trend: <strong>{payload?.memberTrend.knownSampleCount ?? "—"} known / {payload?.memberTrend.sampleCount ?? "—"} samples</strong></span>
             <span>Latest roster: <strong>{formatAt(visibleMemberProfile.rosterCapturedAt)}</strong></span>
             {visibleMemberProfile.leftObservedAt && <span>Departure observed: <strong>{formatAt(visibleMemberProfile.leftObservedAt)}</strong></span>}
           </div>
