@@ -87,10 +87,10 @@ jobs:
             const status = response?.status() ?? 0;
             const title = await page.title().catch(() => '');
             const rootExists = await page.locator('#root, [data-reactroot], main').count().catch(() => 0);
-            const loginHeading = page.getByRole('heading', { name: 'Naughty Family Portal' });
+            const loginHeading = page.getByRole('heading', { name: 'Sign in' });
             const loginInput = page.locator('#login-api-key');
-            const signInButton = page.getByRole('button', { name: /Sign in securely/ });
-            const demoButton = page.getByRole('button', { name: /Explore the demo dashboard/ });
+            const signInButton = page.getByRole('button', { name: 'Sign in', exact: true });
+            const demoButton = page.getByRole('button', { name: 'Try the demo', exact: true });
             const loginVisible = await loginHeading.isVisible().catch(() => false);
             const keyInputVisible = await loginInput.isVisible().catch(() => false);
             const signInVisible = await signInButton.isVisible().catch(() => false);
