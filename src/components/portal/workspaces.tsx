@@ -1734,28 +1734,45 @@ function FactionActivityFeed({ playerName, apiBase, sessionToken }: FactionWorks
   const [visibleEventCount, setVisibleEventCount] = useState(50)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState("")
+  const activityRequestSequence = useRef(0)
 
-  const load = async () => {
+  const load = async (signal?: AbortSignal) => {
+    const requestId = ++activityRequestSequence.current
+    const requestedRangeDays = rangeDays
     setBusy(true)
     setError("")
     try {
-      const query = "?days=" + rangeDays + (selectedMemberId ? "&memberId=" + encodeURIComponent(selectedMemberId) : "")
+      const query = "?days=" + requestedRangeDays + (selectedMemberId ? "&memberId=" + encodeURIComponent(selectedMemberId) : "")
       const response = await fetch(apiBase + "/api/faction/activity" + query, {
+        cache: "no-store",
         headers: { Authorization: "Bearer " + sessionToken },
+        signal,
       })
       const result = await response.json() as { error?: string } & Partial<FactionActivityPayload>
+      if (signal?.aborted || requestId !== activityRequestSequence.current) return
       if (!response.ok) throw new Error(result.error || "Could not load faction activity.")
       if (!Array.isArray(result.events) || !result.comparisonStatus || !result.memberTrend || !Array.isArray(result.inactivityMembers)) {
         throw new Error("The faction activity response is incomplete.")
       }
+      const expectedSamplingIntervalHours = requestedRangeDays === 7 ? 1 : requestedRangeDays === 30 ? 4 : 24
+      if (result.historyRangeDays !== requestedRangeDays || result.samplingIntervalHours !== expectedSamplingIntervalHours) {
+        throw new Error("Faction Activity returned history with a different range or sample spacing than selected. Refresh to try again.")
+      }
       setPayload(result as FactionActivityPayload)
     } catch (caught) {
+      if (signal?.aborted || requestId !== activityRequestSequence.current) return
       setError(caught instanceof Error ? caught.message : "Could not load faction activity.")
       setPayload(null)
-    } finally { setBusy(false) }
+    } finally {
+      if (!signal?.aborted && requestId === activityRequestSequence.current) setBusy(false)
+    }
   }
 
-  useEffect(() => { void load() }, [apiBase, sessionToken, rangeDays, selectedMemberId])
+  useEffect(() => {
+    const controller = new AbortController()
+    void load(controller.signal)
+    return () => controller.abort()
+  }, [apiBase, sessionToken, rangeDays, selectedMemberId])
   useEffect(() => { setVisibleEventCount(50) }, [filter, search, rangeDays])
 
   const currentFallenIds = new Set([
@@ -1833,8 +1850,8 @@ function FactionActivityFeed({ playerName, apiBase, sessionToken }: FactionWorks
         <div className="faction-inactivity-heading">
           <div><div className="halloween-status"><i /> PUBLIC LAST-ACTION HISTORY</div><h2>Member inactivity trends</h2><p>Current roster counts and the selected member's recorded last-action age at each sampled snapshot.</p></div>
           <div className="faction-inactivity-controls">
-            <label>History range<select aria-label="Activity history range" value={rangeDays} onChange={event => setRangeDays(Number(event.target.value) as 7 | 30 | 90)}><option value={7}>7 days · hourly</option><option value={30}>30 days · every 4h</option><option value={90}>90 days · daily</option></select></label>
-            <label>Member trend<select aria-label="Select member inactivity trend" value={selectedMemberId || (visibleTrendAvailable ? payload?.memberTrend.memberId : "") || ""} onChange={event => setSelectedMemberId(event.target.value)}><option value="" disabled>{visibleInactivityMembers.length ? "Select member" : "No eligible members"}</option>{visibleInactivityMembers.map(member => <option key={member.userId} value={member.userId}>{member.name} · #{member.userId}</option>)}</select></label>
+            <label>History range<select aria-label="Activity history range" value={rangeDays} onChange={event => { const nextRangeDays = Number(event.target.value) as 7 | 30 | 90; if (nextRangeDays !== rangeDays) { activityRequestSequence.current += 1; setPayload(null); setRangeDays(nextRangeDays) } }}><option value={7}>7 days · hourly</option><option value={30}>30 days · every 4h</option><option value={90}>90 days · daily</option></select></label>
+            <label>Member trend<select aria-label="Select member inactivity trend" value={selectedMemberId || (visibleTrendAvailable ? payload?.memberTrend.memberId : "") || ""} onChange={event => { const nextMemberId = event.target.value; if (nextMemberId !== selectedMemberId) { activityRequestSequence.current += 1; setPayload(null); setSelectedMemberId(nextMemberId) } }}><option value="" disabled>{visibleInactivityMembers.length ? "Select member" : "No eligible members"}</option>{visibleInactivityMembers.map(member => <option key={member.userId} value={member.userId}>{member.name} · #{member.userId}</option>)}</select></label>
           </div>
         </div>
         <div className="faction-inactivity-summary">

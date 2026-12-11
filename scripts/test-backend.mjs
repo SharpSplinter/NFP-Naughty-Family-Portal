@@ -2313,6 +2313,16 @@ try {
     assert.ok(workerSource.includes("const FACTION_ROSTER_COLLECTION_INTERVAL_MS = 60 * 60 * 1000"))
     assert.ok(workerSource.includes("const FACTION_ROSTER_COLLECTION_TICK_INTERVAL"))
     assert.ok(workerSource.includes("schedulerBucket % FACTION_ROSTER_COLLECTION_TICK_INTERVAL === 0"))
+    const activityStart = workerSource.indexOf('if (url.pathname === "/api/faction/activity" && request.method === "GET")')
+    const activityEnd = workerSource.indexOf('if (url.pathname === "/api/faction/weekly-history"', activityStart)
+    assert.ok(activityStart >= 0 && activityEnd > activityStart, "Faction Activity must expose its dedicated history handler.")
+    const activityHandler = workerSource.slice(activityStart, activityEnd)
+    assert.ok(activityHandler.includes("const samplingIntervalSeconds = rangeDays === 7 ? 3600 : rangeDays === 30 ? 4 * 3600 : 24 * 3600"),
+      "7-, 30-, and 90-day selections must map to hourly, four-hour, and daily sample spacing.")
+    assert.equal([...activityHandler.matchAll(/PARTITION BY CAST\(strftime\('%s', s\.captured_at\) AS INTEGER\) \/ \?/g)].length, 2,
+      "Both the roster summary and member trend must downsample snapshots using the selected interval.")
+    assert.ok(activityHandler.includes(".bind(samplingIntervalSeconds, factionId, rangeStartAt)"),
+      "The selected interval must be bound into the SQL sample bucketing queries.")
     assert.ok(workerSource.includes("const FACTION_STATS_COLLECTION_INTERVAL_MS = 4 * 60 * 60 * 1000"))
     assert.ok(workerSource.includes("schedulerBucket % FACTION_STATS_COLLECTION_TICK_INTERVAL === 0"))
     assert.ok(workerSource.includes('enqueueOneFactionPerformanceRun(env, scheduledTime, "roster", FACTION_ROSTER_COLLECTION_INTERVAL_MS, factionId)'))
