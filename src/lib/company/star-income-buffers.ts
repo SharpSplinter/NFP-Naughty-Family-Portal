@@ -10,6 +10,10 @@ export type GlobalStarIncomeBuffer = {
 }
 export type GlobalStarIncomeBufferPage = GlobalStarIncomeBuffer & { lowestWeeklyIncomes: number[] }
 export type StarIncomeProgress = {
+  currentStarRating: number | null
+  currentStarIncome: number | null
+  currentStarGap: number | null
+  currentStarCompanyCount: number | null
   nextStarRating: number | null
   nextStarIncome: number | null
   nextStarGap: number | null
@@ -151,17 +155,27 @@ export function resolveStarIncomeProgress(buffers: readonly GlobalStarIncomeBuff
     ? row.companyTypeId === id
     : name !== "" && row.companyType.trim().toLocaleLowerCase() === name)
   if (starRating == null || !Number.isFinite(starRating)) return {
+    currentStarRating: null, currentStarIncome: null, currentStarGap: null, currentStarCompanyCount: null,
     nextStarRating: null, nextStarIncome: null, nextStarGap: null, nextStarCompanyCount: null,
     previousStarRating: null, previousStarIncome: null, previousStarGap: null, previousStarCompanyCount: null,
   }
+  const current = matching.find(row => row.starRating === starRating) ?? null
   const next = matching.filter(row => row.starRating > starRating).sort((a, b) => a.starRating - b.starRating)[0] ?? null
   const previous = matching.filter(row => row.starRating < starRating).sort((a, b) => b.starRating - a.starRating)[0] ?? null
   const income = typeof weeklyIncome === "number" && Number.isFinite(weeklyIncome) ? weeklyIncome : null
+  // The lowest income in the current rank band is the observed minimum needed
+  // to retain the current star slot at the next weekly lock-in. A positive gap
+  // means the company's current weekly income is already below that boundary.
+  const currentIncome = current?.minWeeklyIncome ?? null
   // Exact rank-band boundaries: lowest income in the next band and highest
   // income in the previous band. No third-lowest proxy or observed-star bucket.
   const nextIncome = next?.minWeeklyIncome ?? null
   const previousIncome = previous?.maxWeeklyIncome ?? null
   return {
+    currentStarRating: current?.starRating ?? null,
+    currentStarIncome: currentIncome,
+    currentStarGap: current && income !== null && currentIncome !== null ? Math.max(0, currentIncome - income) : null,
+    currentStarCompanyCount: current?.companyCount ?? null,
     nextStarRating: next?.starRating ?? null,
     nextStarIncome: nextIncome,
     nextStarGap: next && income !== null && nextIncome !== null ? Math.max(0, nextIncome - income) : null,

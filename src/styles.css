@@ -1122,6 +1122,14 @@ th.numeric-cell {
   border-radius: 9px;
   background: linear-gradient(145deg, rgba(255,255,255,.035), rgba(255,255,255,.012));
 }
+.company-module .overview-star-income-grid > .star-retention-at-risk {
+  border-color: rgba(248, 113, 113, .52);
+  background: linear-gradient(145deg, rgba(127, 29, 29, .24), rgba(127, 29, 29, .08));
+}
+.company-module .overview-star-income-grid > .star-retention-at-risk > small,
+.company-module .overview-star-income-grid > .star-retention-at-risk > strong {
+  color: #fecaca;
+}
 @media(max-width:700px) {
   .company-module .overview-star-income-heading { align-items: flex-start; flex-direction: column; }
   .company-module .company-employee-table th:first-child,

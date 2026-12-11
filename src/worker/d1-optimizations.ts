@@ -20,6 +20,8 @@ export type SessionAccessMetadata = {
   organization_type?: string | null
   organization_role?: string | null
   faction_name?: string | null
+  faction_position?: string | null
+  faction_position_verified_at?: string | null
 }
 
 /**
@@ -39,6 +41,8 @@ export const SESSION_ACCESS_SQL = `
     org.organization_name AS organization_name,
     org.organization_type AS organization_type,
     orgf.faction_name AS faction_name,
+    fm.position AS faction_position,
+    fm.last_seen_at AS faction_position_verified_at,
     om.organization_role AS organization_role,
     st.disabled_at AS disabled_at,
     maintenance.value_json AS maintenance_mode_json
@@ -49,6 +53,8 @@ export const SESSION_ACCESS_SQL = `
     ON orgf.faction_id = p.faction_id AND orgf.status = 'active'
   LEFT JOIN organizations org
     ON org.organization_id = orgf.organization_id AND org.status = 'active'
+  LEFT JOIN faction_membership_intervals fm
+    ON fm.faction_id = p.faction_id AND fm.user_id = p.player_id AND fm.left_observed_at IS NULL
   LEFT JOIN organization_members om
     ON om.organization_id = orgf.organization_id AND om.player_id = p.player_id AND om.revoked_at IS NULL
   LEFT JOIN dashboard_member_status st

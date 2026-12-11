@@ -55,6 +55,7 @@ The original Naughty Souls Worker environment bindings remain a backwards-compat
 - **Global platform administrator:** existing global member management, data governance, history/backups, maintenance, operations, weekly-boundary recovery, and append-only audit log.
 - **Organization owner:** manage linked factions, provider credentials, and organization admins; ownership cannot be revoked using the admin-revocation endpoint.
 - **Organization admin:** manage linked factions and provider credentials, and grant/revoke other admins. Only an owner or global platform admin can revoke an organization admin.
+- **Verified faction Leader/Co-leader/Admin/Staff:** may download the active faction/alliance export in CSV or JSON. Export eligibility uses an active membership interval with a faction-position observation no older than 48 hours. This export permission does not grant organization management, credential access, or admin-role changes.
 - **Faction member:** use their authorized personal portal features; cannot link factions or alter shared integrations.
 
 Organization roles do not grant global platform access. The existing global \`administrators\` table and primary SharpSplinter account remain separate.
@@ -73,7 +74,15 @@ The current Battle Stats CORE snapshots are tenant-scoped by faction. The legacy
 
 The global Administration Portal retains its existing tabs: Overview, Members, Private Live, Data & Consent, Global Administrators, Operations, History & Backups, Global Settings, Weekly Boundaries, and Audit Log. It adds **Organizations & APIs**, which embeds the same tenant administration workspace used by faction/alliance admins.
 
-The organization workspace has Overview, Factions & Sisters, API Connections, Admins & Roles, and Portal Features sections. Feature readiness is explicitly scoped and distinguishes faction-owned integrations from member-owned personal modules.
+The organization workspace has Overview, Factions & Sisters, API Connections, Admins & Roles, Portal Features, and Export Data sections. Feature readiness is explicitly scoped and distinguishes faction-owned integrations from member-owned personal modules. Owners and organization admins can export the entire active organization; verified faction leaders/admins/staff receive an export-only view and cannot manage organization settings.
+
+### Faction/alliance CSV and JSON export
+
+`GET /api/organization/export?format=json|csv` creates an audited download for every active faction linked to the current organization. The server derives the allowed organization from the signed-in member's current faction and verifies the role; the browser cannot choose arbitrary faction IDs. The export includes membership intervals, the latest 180 roster/activity captures, all retained finalized weekly reports and member rankings, faction-visible company directory summaries, the latest 365 reporting days of director/company rank snapshots, faction-wide stats and their latest 365 captures, weekly star distributions, the latest 180 personal-stat and gym-energy observations per member, the latest 52 normalized battle-stat boundaries per member, Ranked War cache, current public live-member status, collection state, and weekly-boundary provenance.
+
+CSV is UTF-8 with a BOM and includes sortable common fields plus a `detailsJson` column to preserve full row detail. JSON is a versioned structured archive. Export audit records include format, scope, faction IDs, and dataset counts.
+
+Exports deliberately omit Torn/TornStats keys, encrypted credentials, sessions, private-live bars/cooldowns/networth, raw member personal-stat spy payloads, member-owned company profiles/employee/stock histories, and member-private Halloween, Christmas Town, and gym-training event histories. High-volume snapshot tables are bounded as stated above; the JSON `historyNotes` identifies those bounds. Removed or suspended factions are not included.
 
 ## Deployment gates
 

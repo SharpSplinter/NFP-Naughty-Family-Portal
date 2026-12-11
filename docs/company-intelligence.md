@@ -35,3 +35,18 @@ Findings are review prompts, not predictions or automatic personnel decisions. U
 
 
 Insight finding statuses are stored per signed-in user and connected company through `GET/POST /api/me/insight-states?companyId=...`. Existing browser-local statuses are migrated on first load when no server state exists. A local fallback remains available during network failures; server persistence is the cross-device source of truth. The API validates company ownership and status values and reuses the existing `user_page_data` table, so no additional D1 migration is required.
+
+
+## Company star-level retention buffer
+
+The Faction/Company Rankings and Company Details views show a **Current Star Retention Gap** separately from the next-star upgrade gap and previous-star buffer. The retention floor is the minimum observed weekly income in the company's current star-rating band from the latest complete global company CSV snapshot. When the company's saved weekly income falls below that floor, the dashboard shows the additional weekly income needed to reach the observed floor before the next weekly lock-in. A zero gap means the saved income is at or above the current observed floor; a missing value means the current band or its income floor is not available in that snapshot. This is a daily refreshed observed benchmark, not a guaranteed future cutoff—other companies' income can move before lock-in.
+
+## Faction weekly history ordering
+
+Detailed Analysis automatically loads the newest completed weekly report and the preceding report for week-to-week comparison. All returned report members remain visible and are sorted by calculated rank ascending (`#1`, `#2`, `#3`, and onward); unranked members follow ranked entries. The view does not truncate the report to 100 rows. Changing the reporting week, comparison week, or selected metric reloads the report automatically.
+
+## Training Calculator happy calibration persistence
+
+Happy calibration samples are saved to the authenticated Torn account, keyed by Torn player ID, and mirrored in browser storage for offline continuity. Each sample is scoped to its stat, gym ID, gym dots, live modifier, and source training log. The calculator uses the median of up to eight accepted samples per stat only when the active gym/dots/modifier match. Calibration is private to that member and is not included in faction/alliance exports. Personal Master Import/Export and global-admin member backups include the calibration profile; both restore paths validate its model version, parameters, and correction bounds before applying it.
+
+The personal Import/Export page now includes Dashboard Layout and Training Calibration as separate page-level JSON archives in addition to the existing Company, Employees, Trends & Charts, Rankings, References, Settings, and Master backup options. Global-admin member backup restore accepts the current Dashboard Layout and Training Calibration page records as well.

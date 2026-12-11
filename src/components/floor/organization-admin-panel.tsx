@@ -33,6 +33,9 @@ type OrganizationContext = {
   } | null
   role: string | null
   canManage: boolean
+  canExportData?: boolean
+  exportScope?: "organization" | "faction" | null
+  factionPosition?: string | null
   factions: OrganizationFaction[]
   administrators: OrganizationAdministrator[]
   featureHealth?: PortalFeatureSignals
@@ -63,7 +66,7 @@ type Props = {
   initialTab?: OrganizationTab
 }
 
-type OrganizationTab = "overview" | "factions" | "integrations" | "members" | "features"
+type OrganizationTab = "overview" | "factions" | "integrations" | "members" | "features" | "exports"
 
 async function organizationFetch<T>(
   apiBase: string,
@@ -113,6 +116,8 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  const [exportFormat, setExportFormat] = useState<"json" | "csv">("json")
+  const [exporting, setExporting] = useState(false)
 
   const activeFaction = useMemo(
     () => context?.factions.find((faction) => faction.factionId === selectedFactionId)
@@ -140,7 +145,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
   }, [apiBase, sessionToken])
 
   const loadCredentials = useCallback(async (factionId: string) => {
-    if (!factionId || !context?.organization) return
+    if (!factionId || !context?.organization || !context.canManage) return
     try {
       const payload = await organizationFetch<{ credentials: OrganizationCredential[] }>(
         apiBase, sessionToken, "/api/organization/credentials?factionId=" + encodeURIComponent(factionId),
@@ -164,8 +169,8 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
 
   useEffect(() => { void loadContext() }, [loadContext])
   useEffect(() => {
-    if (activeFaction) void loadCredentials(activeFaction.factionId)
-  }, [activeFaction?.factionId, loadCredentials])
+    if (activeFaction && context?.canManage) void loadCredentials(activeFaction.factionId)
+  }, [activeFaction?.factionId, context?.canManage, loadCredentials])
   useEffect(() => {
     if (tab === "members" && context?.organization) void loadMembers()
   }, [tab, context?.organization, loadMembers])
@@ -305,6 +310,36 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
     </section>
   }
 
+  const exportOrganizationData = async () => {
+    if (!context?.canExportData || exporting) return
+    setExporting(true); setError(""); setNotice("")
+    try {
+      const response = await fetch(apiBase + "/api/organization/export?format=" + exportFormat, {
+        headers: { Authorization: "Bearer " + sessionToken },
+      })
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as { error?: string }
+        throw new Error(payload.error || "Could not export faction data (" + response.status + ").")
+      }
+      const blob = await response.blob()
+      if (blob.size === 0) throw new Error("The export file was empty. Try again after refreshing organization data.")
+      const disposition = response.headers.get("content-disposition") || ""
+      const match = disposition.match(/filename="?([^";]+)"?/i)
+      const filename = match?.[1] || "nfp-faction-data." + exportFormat
+      const downloadUrl = URL.createObjectURL(blob)
+      const anchor = document.createElement("a")
+      anchor.href = downloadUrl
+      anchor.download = filename
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000)
+      setNotice((context.exportScope === "organization" ? "Organization" : "Faction") + " data exported as " + exportFormat.toUpperCase() + ".")
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not export faction data.")
+    } finally { setExporting(false) }
+  }
+
   if (context?.setupRequired) {
     return <section className={embedded ? "admin-section-stack" : "admin-console"}>
       <div className="admin-section-heading">
@@ -330,26 +365,29 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
 
   return <section className={embedded ? "admin-section-stack" : "admin-console"}>
     <div className="admin-section-heading">
-      <div><h2>Organization administration</h2><p>{context?.organization?.organizationName} · {context?.organization?.organizationType === "alliance" ? "Alliance workspace" : "Faction workspace"} · {context?.role?.replaceAll("_", " ") || "Member"}</p></div>
+      <div><h2>Organization administration</h2><p>{context?.organization?.organizationName} · {context?.organization?.organizationType === "alliance" ? "Alliance workspace" : "Faction workspace"} · {context?.role?.replaceAll("_", " ") || context?.factionPosition || "Member"}</p></div>
       <button type="button" className="secondary-button" onClick={() => void loadContext()} disabled={loading}>Refresh organization ↻</button>
     </div>
     {error && <div className="error-banner" role="alert">{error}</div>}
     {notice && <p className="admin-notice" role="status">{notice}</p>}
     <nav className="admin-tabs" aria-label="Organization administration sections">
-      {([
+      {(context?.canManage ? [
         ["overview", "Overview", "◫"],
         ["factions", "Factions & Sisters", "♜"],
         ["integrations", "API Connections", "⌁"],
         ["members", "Admins & Roles", "♛"],
         ["features", "Portal Features", "▦"],
-      ] as Array<[OrganizationTab, string, string]>).map(([key, label, icon]) =>
-        <button key={key} type="button" aria-current={tab === key ? "page" : undefined} className={tab === key ? "admin-tab active" : "admin-tab"} onClick={() => setTab(key)}>
+        ...(context.canExportData ? [["exports", "Export Data", "⇩"] as [OrganizationTab, string, string]] : []),
+      ] : context?.canExportData ? [
+        ["exports", "Faction/Alliance Data Export", "⇩"] as [OrganizationTab, string, string],
+      ] : []) .map(([key, label, icon]) =>
+        <button key={key} type="button" aria-current={tab === key ? "page" : undefined} className={tab === key ? "admin-tab active" : "admin-tab"} onClick={() => setTab(key as OrganizationTab)}>
           <span aria-hidden="true">{icon}</span>{label}
         </button>,
       )}
     </nav>
 
-    {tab === "overview" && <div className="admin-section-stack">
+    {tab === "overview" && context?.canManage && <div className="admin-section-stack">
       <div className="admin-metric-grid">
         <article className="admin-metric-card"><small>FACTIONS</small><strong>{context?.factions.length ?? 0}</strong></article>
         <article className="admin-metric-card"><small>ORGANIZATION ADMINS</small><strong>{context?.administrators.length ?? 0}</strong></article>
@@ -362,7 +400,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
       </section>
     </div>}
 
-    {tab === "factions" && <div className="admin-section-stack">
+    {tab === "factions" && context?.canManage && <div className="admin-section-stack">
       <section className="panel admin-subpanel">
         <div className="panel-heading"><div><h3>Linked factions</h3><p>Each faction is independently verified and has its own server-side credential slots.</p></div><span className="count-chip">{context?.factions.length ?? 0} linked</span></div>
         <div className="table-scroll" tabIndex={0} role="region" aria-label="Linked organization factions">
@@ -389,7 +427,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
       </section>
     </div>}
 
-    {tab === "integrations" && <div className="admin-section-stack">
+    {tab === "integrations" && context?.canManage && <div className="admin-section-stack">
       <section className="panel admin-subpanel">
         <div className="panel-heading"><div><h3>Faction integration credentials</h3><p>Choose the faction whose server-side Torn and TornStats credentials you want to configure.</p></div></div>
         <label className="admin-field-label">Faction<select value={activeFaction?.factionId ?? ""} onChange={(event) => setSelectedFactionId(event.target.value)}>{(context?.factions ?? []).map((faction) => <option key={faction.factionId} value={faction.factionId}>{faction.factionName} · #{faction.factionId}</option>)}</select></label>
@@ -424,7 +462,7 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
       </section>
     </div>}
 
-    {tab === "members" && <div className="admin-section-stack">
+    {tab === "members" && context?.canManage && <div className="admin-section-stack">
       <section className="panel admin-subpanel">
         <div className="panel-heading"><div><h3>Organization administrators</h3><p>Grant admin access only to players who have signed in with their own Torn API key. NFP checks their current faction membership with Torn when you grant access; their faction must be linked to this organization. Sister-faction leaders are added automatically when their faction is linked.</p></div></div>
         <form className="admin-detail-actions" onSubmit={grantAdministrator}>
@@ -445,7 +483,20 @@ export function OrganizationAdminPanel({ apiBase, sessionToken, playerId, player
       </section>
     </div>}
 
-    {tab === "features" && <div className="admin-section-stack">
+    {tab === "exports" && context?.canExportData && <div className="admin-section-stack">
+      <section className="panel admin-subpanel">
+        <div className="panel-heading"><div><h3>{context.exportScope === "organization" ? "Export faction / alliance data" : "Export faction data"}</h3><p>{context.exportScope === "organization" ? "Exports all active factions linked to this organization, including sister factions." : "Exports only the faction where your staff position is currently verified."}</p></div><span className="count-chip">{context.exportScope === "organization" ? (context.factions.length + " linked factions") : "Current faction only"}</span></div>
+        <div className="admin-form-grid">
+          <label className="admin-field-label">Export format<select value={exportFormat} onChange={(event) => setExportFormat(event.target.value as "json" | "csv")} disabled={exporting}><option value="json">JSON · structured archive</option><option value="csv">CSV · spreadsheet compatible</option></select></label>
+          <div className="field-hint"><strong>Included</strong><p>Faction membership/activity history, faction-wide counters, complete retained weekly rankings and comparisons, company director/rank history, weekly star distributions, gym-energy and battle-stat history, Ranked War cache, and current public member-status snapshot.</p></div>
+          <div className="field-hint"><strong>Excluded for privacy and credential safety</strong><p>Torn/TornStats keys, dashboard sessions, private live bars/cooldowns, raw member spy personal-stat payloads, member-owned company profiles/stock/employees, and personal Halloween, Christmas Town, and gym-training histories.</p></div>
+          <div className="field-hint">{context.exportScope === "organization" ? "This export includes each active linked faction. Removed or suspended factions are excluded. Company rank history covers 365 days; faction activity snapshots cover 180 captures; per-member stat/gym history covers 180 observations; battle-stat estimates cover 52 weekly boundaries." : "This export is limited to " + context.currentFaction.factionName + " (#" + context.currentFaction.factionId + "). Your verified faction position is " + (context.factionPosition || "not shown") + "."}</div>
+          <button type="button" className="primary-button" disabled={exporting || !context.canExportData} onClick={() => void exportOrganizationData()}>{exporting ? "Preparing export…" : "Export " + (context.exportScope === "organization" ? "organization" : "faction") + " data ↓"}</button>
+        </div>
+      </section>
+    </div>}
+
+    {tab === "features" && context?.canManage && <div className="admin-section-stack">
       <div className="admin-section-heading">
         <div><h3>Portal feature inventory</h3><p>Feature availability, tenant boundaries, personal-data ownership, and planned work across the entire portal.</p></div>
         <button type="button" className="secondary-button" onClick={() => void loadContext()} disabled={loading}>Refresh feature status ↻</button>

@@ -8,6 +8,8 @@ const adminPanel = read("src/components/floor/admin-panel.tsx");
 const adminStyles = read("src/styles.css");
 const portal = read("src/components/portal/workspaces.tsx");
 const portalStyles = read("src/components/portal/workspaces.css");
+const organizationPanel = read("src/components/floor/organization-admin-panel.tsx");
+const trainingCalculator = read("src/components/portal/training-calculator.tsx");
 const christmas = read("src/components/portal/christmas-town.tsx");
 const seasonalAudit = read("scripts/playwright-seasonal-audit.mjs");
 
@@ -66,3 +68,13 @@ assert.ok(adminStyles.includes(".portal-feature-status.planned"), "Planned featu
 assert.ok(seasonalAudit.includes("halloween-historical-year.png"), "Seasonal visual audit must capture the selected Halloween historical year.");
 
 console.log("UI audit implementation contracts passed.");
+
+
+assert.ok(portal.includes("sortedHistoryMembers"), "Detailed weekly analysis must explicitly sort the complete historical member report.");
+assert.ok(portal.includes("left.rank - right.rank"), "Historical weekly member rows must be displayed from rank #1 upward.");
+assert.ok(portal.includes("all {sortedHistoryMembers.length.toLocaleString()} report members"), "Detailed analysis must disclose all historical report rows without a top-100 limit.");
+assert.ok(portal.includes("void loadHistoryComparison()") && !portal.includes("Load report ↗"), "Historical report and week-to-week comparison must load automatically without a manual Load report button.");
+assert.ok(company.includes("CURRENT STAR RETENTION GAP") && company.includes("currentStarProgress.currentStarGap"), "Company Star Gap must display the weekly-income shortfall to retain the current star level.");
+assert.ok(organizationPanel.includes("/api/organization/export?format=") && organizationPanel.includes("Export Data"), "Organization administration must expose real faction/alliance CSV and JSON exports.");
+assert.ok(trainingCalculator.includes("/api/me/training-calibration") && trainingCalculator.includes("Calibration saved to your Torn account."), "Happy calibration corrections must persist to the member's account.");
+assert.ok(company.includes('key: "training-calibration"'), "Personal Import / Export must include Training Calculator calibration data.");
