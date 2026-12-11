@@ -919,6 +919,7 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
   const [anomaliesOnly, setAnomaliesOnly] = useState(false)
   const [sortBy, setSortBy] = useState<WeeklyLeaderboardSortKey>("rank")
   const [sortDirection, setSortDirection] = useState<WeeklyLeaderboardDirection>("asc")
+  const [showUnrankedRows, setShowUnrankedRows] = useState(false)
   const [selectedMember, setSelectedMember] = useState<{
     member: FactionWeeklyMember | FactionWeeklyHistoryMember
     weekStartAt: string
@@ -991,6 +992,14 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
     direction: sortDirection,
     selectedMetric: metric,
   })
+  const selectedMetricKnownMembers = !payload ? 0 : metric === "gymEnergy"
+    ? payload.summary.gymEnergy.knownMembers
+    : metric === "battleStatsGained"
+      ? payload.summary.battleStatsGained.knownMembers
+      : metric === "battleStatsChangePercent"
+        ? payload.summary.battleStatsChangePercent.knownMembers
+        : payload.summary[metric].knownMembers
+  const noKnownSelectedMetricData = Boolean(payload?.members.length && selectedMetricKnownMembers === 0)
   const formatNumber = (value: number | null, selected: FactionWeeklyRankingMetric = metric) => {
     if (value === null || !Number.isFinite(value)) return "—"
     if (selected === "networth") return (value < 0 ? "−$" : "$") + Math.round(Math.abs(value)).toLocaleString()
@@ -1057,7 +1066,7 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
       <section className="faction-weekly-toolbar">
         <div><small>REPORTING WINDOW · FIXED EST</small><strong>{payload ? formatEst(payload.week.startAt) + " – " + formatEst(payload.week.endAt) : "Sunday 7:10 PM EST – following Sunday 7:10 PM EST"}</strong><span>{payload ? remaining(payload.week.secondsRemaining) : "Weekly 168-hour reporting window"}</span></div>
         <div className="faction-weekly-controls">
-          <label>Rank by<select value={metric} onChange={event => setMetric(event.target.value as FactionWeeklyRankingMetric)}>{factionWeeklyMetricOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+          <label>Rank by<select value={metric} onChange={event => { setMetric(event.target.value as FactionWeeklyRankingMetric); setShowUnrankedRows(false) }}>{factionWeeklyMetricOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
           <button type="button" onClick={() => void load()} disabled={busy}>{busy ? "Loading…" : "Refresh ↻"}</button>
         </div>
       </section>
@@ -1098,7 +1107,13 @@ function FactionWeeklyRankings({ playerName, onNavigate, apiBase, sessionToken }
           <span className="faction-weekly-result-count">{filtered.length} of {payload?.members.length ?? 0} members</span>
         </div>
         <p className="faction-weekly-filter-help">Data status describes snapshot completeness; participation describes how much of the reporting week is represented; counter anomalies flag values that decreased between samples. Search and filters combine, so a member must match every selected condition. Clear filters restores the full list.</p>
-        {busy && !payload ? <p className="historical-key-muted">Loading weekly snapshots…</p> : filtered.length ? (
+        {busy && !payload ? <p className="historical-key-muted">Loading weekly snapshots…</p> : noKnownSelectedMetricData && filtered.length && !showUnrankedRows ? (
+          <div className="historical-empty faction-weekly-no-metric-data" role="status">
+            <strong>No current-week values for this metric yet.</strong>
+            <span>0 of {payload?.members.length ?? 0} members have a known {factionWeeklyMetricOptions.find(option => option.value === metric)?.label || "selected metric"} value. Unknown values are not zero and cannot be ranked yet.</span>
+            <button type="button" className="secondary-button" onClick={() => setShowUnrankedRows(true)}>Show member data states</button>
+          </div>
+        ) : filtered.length ? (
           <DataTableFrame className="historical-leaderboard" ariaLabel="Weekly faction rankings">
             <table><thead><tr>{sortHeader("RANK", "rank")}{sortHeader("MEMBER", "name")}{sortHeader("POSITION", "position")}{sortHeader("SELECTED METRIC", "selectedMetric")}{sortHeader("XANAX", "xantaken")}{sortHeader("LSD", "lsdtaken")}{sortHeader("ALCOHOL", "alcoholused")}{sortHeader("BOOSTERS", "boostersused")}{sortHeader("ENERGY DRINKS", "energydrinkused")}{sortHeader("REFILLS", "refills")}{sortHeader("GYM ENERGY", "gymEnergy")}{sortHeader("BATTLE STATS GAINED", "battleStatsGained")}{sortHeader("% BATTLE STAT CHANGE", "battleStatsChangePercent")}{sortHeader("STARTING NETWORTH", "startingNetworth")}{sortHeader("CURRENT NETWORTH", "endingNetworth")}{sortHeader("NETWORTH CHANGE", "networth")}{sortHeader("DATA", "completeness")}</tr></thead><tbody>
               {filtered.map(member => <tr key={member.userId}>
