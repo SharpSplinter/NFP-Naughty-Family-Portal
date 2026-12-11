@@ -1008,6 +1008,12 @@ th.numeric-cell {
 .admin-form-grid .admin-field-label input, .admin-form-grid .admin-field-label select { box-sizing: border-box; width: 100%; max-width: none; min-width: 0; min-height: 42px; margin: 0; padding: 10px 12px; border: 1px solid var(--line, rgba(148,163,184,.24)); border-radius: 8px; background: #0b1120; color: var(--text, #f4f5ff); font: inherit; }
 .admin-form-grid .field-hint { grid-column: 1 / -1; }
 .admin-settings-list { display: grid; gap: 10px; }
+.admin-refresh-endpoint-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); align-items: stretch; gap: 10px; width: 100%; }
+.admin-refresh-endpoint-option { display: grid; grid-template-columns: minmax(0,1fr) 20px; align-items: start; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--line, rgba(148,163,184,.16)); border-radius: 10px; background: rgba(255,255,255,.018); cursor: pointer; }
+.admin-refresh-endpoint-option > span { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.admin-refresh-endpoint-option strong { color: var(--text, #f4f5ff); font-size: 12px; line-height: 1.4; }
+.admin-refresh-endpoint-option small { color: var(--muted, #94a3b8); font-size: 10px; line-height: 1.55; white-space: normal; overflow-wrap: anywhere; word-break: normal; }
+.admin-refresh-endpoint-option input[type=\"checkbox\"] { justify-self: end; margin: 3px 0 0; width: 16px; height: 16px; }
 .admin-settings-list .admin-setting-row { grid-template-columns: 42px minmax(0,1fr) auto; gap: 14px; padding: 14px; border: 1px solid var(--line, rgba(148,163,184,.16)); border-radius: 10px; background: rgba(255,255,255,.018); }
 .admin-settings-list .admin-setting-row > span:nth-child(2) { gap: 6px; }
 .admin-settings-list .admin-setting-row strong { color: var(--text, #f4f5ff); font-size: 12px; }
