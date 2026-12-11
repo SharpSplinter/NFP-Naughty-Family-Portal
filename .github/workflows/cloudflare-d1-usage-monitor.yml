@@ -23,7 +23,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       - name: Test D1 monitor calculations
         run: node scripts/test-cloudflare-d1-usage-monitor.mjs
       - name: Validate monitor script syntax
