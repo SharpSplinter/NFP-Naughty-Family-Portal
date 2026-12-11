@@ -627,6 +627,7 @@
 .faction-inactivity-trend-heading small { color:#829a9e; font-size:8px; letter-spacing:.12em; font-weight:700; }
 .faction-inactivity-trend-heading strong { margin-top:5px; color:#e0eee7; font:600 14px 'Space Grotesk',sans-serif; }
 .faction-inactivity-trend-heading span { margin-top:4px; color:#9cb0b2; font-size:9px; }
+.faction-inactivity-history-scroll { max-height:min(34rem, 60vh); overflow-y:auto; overscroll-behavior:contain; padding-right:8px; scrollbar-gutter:stable; }
 .faction-inactivity-points { display:flex; flex-direction:column; gap:10px; margin:15px 0 0; padding:0; list-style:none; }
 .faction-inactivity-points li { display:grid; grid-template-columns:minmax(125px,1.2fr) minmax(80px,1fr) minmax(115px,.8fr); align-items:center; gap:12px; }
 .faction-inactivity-point-time { color:#91a7ab; font-size:8px; }
