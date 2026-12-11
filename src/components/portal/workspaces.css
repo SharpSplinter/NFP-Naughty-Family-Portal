@@ -985,3 +985,41 @@
   .faction-reference-search input{width:100%}
   .faction-reference-rw-wrap{max-height:65vh}
 }
+
+
+/* Christmas Town detail lists: convert previously unframed values into compact cards. */
+.christmas-town-big-number { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; min-width: 0; }
+.christmas-town-big-number strong { display: inline-block; line-height: 1.15; }
+.christmas-town-big-number > span { display: inline-block; color: #a9c0b4; font-size: 10px; line-height: 1.45; }
+.christmas-town-name-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 7px; margin-top: 10px; }
+.christmas-town-name-list > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; padding: 9px 10px; border: 1px solid #ffffff17; border-radius: 8px; background: linear-gradient(145deg, #1d3332, #14242b); }
+.christmas-town-name-list > div > span { min-width: 0; color: #d5e5dc; font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }
+.christmas-town-name-list > div > strong { flex: 0 0 auto; color: #a8eab3; font-size: 11px; font-variant-numeric: tabular-nums; }
+.christmas-town-pot-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.christmas-town-pot-grid > div { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 12px; border: 1px solid #ffffff17; border-radius: 9px; background: linear-gradient(145deg, #1d3533, #14252d); }
+.christmas-town-pot-grid small { color: #9fc5b0; font-size: 8px; font-weight: 800; letter-spacing: .1em; }
+.christmas-town-pot-grid strong { color: #f0f5ee; font: 600 20px 'Space Grotesk', sans-serif; }
+.christmas-town-pot-grid span { color: #a9c0b4; font-size: 9px; line-height: 1.45; }
+.christmas-town-pot-lists { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-top: 10px; }
+.christmas-town-pot-lists > div { display: grid; grid-template-columns: 1fr; gap: 6px; align-content: start; min-width: 0; padding: 11px; border: 1px solid #ffffff16; border-radius: 9px; background: rgba(8,18,24,.48); }
+.christmas-town-pot-lists > div > strong { margin-bottom: 2px; color: #d9e9df; font-size: 10px; }
+.christmas-town-pot-item-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 7px 8px; border: 1px solid #ffffff12; border-radius: 7px; background: #1a2c31; color: #b9cec2; font-size: 9px; line-height: 1.4; }
+.christmas-town-pot-item-card b { flex: 0 0 auto; color: #a4edb2; font-size: 10px; }
+.christmas-town-item-groups { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 10px; }
+.christmas-town-item-group { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 11px; border: 1px solid #ffffff17; border-radius: 10px; background: linear-gradient(145deg, rgba(30,49,48,.78), rgba(15,28,35,.82)); }
+.christmas-town-item-group h3 { margin: 0 0 2px; color: #a9d8b8; font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.christmas-town-item-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.christmas-town-item-card { padding: 8px 9px; border: 1px solid #ffffff14; border-radius: 8px; background: rgba(8,18,24,.62); }
+.christmas-town-item-row > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.christmas-town-item-row > div > strong { color: #e3eee6; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+.christmas-town-item-row > div > small { color: #9db5a8; font-size: 8px; line-height: 1.45; }
+.christmas-town-item-row > strong { flex: 0 0 auto; color: #a4edb2; font-size: 10px; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+@media(max-width:700px) {
+  .christmas-town-item-groups { grid-template-columns: 1fr; }
+  .christmas-town-pot-lists { grid-template-columns: 1fr; }
+}
+@media(max-width:480px) {
+  .christmas-town-pot-grid { grid-template-columns: 1fr; }
+  .christmas-town-name-list { grid-template-columns: 1fr; }
+  .christmas-town-item-row { align-items: flex-start; }
+}
